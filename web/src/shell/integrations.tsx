@@ -64,6 +64,7 @@ export const PROVIDERS: ProviderDescriptor[] = [
       { app: "Invoices", does: "Pay links, and pay requests emailed to the customer" },
       { app: "Guss", does: "Debt pay links (/paylink) that mark the debt paid" },
       { app: "Online shop", does: "Checkout" },
+      { app: "People", does: "Payroll and pay-back claims paid to staff M-Pesa or bank (Transfers)" },
     ],
     docAnchor: "paystack",
     webhook: "paste",
