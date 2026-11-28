@@ -1,4 +1,5 @@
 from html import escape as html_escape
+import asyncio
 import logging
 import uuid
 from types import SimpleNamespace
@@ -64,8 +65,10 @@ from .schemas import (
 from friday_common.access import APPROVAL_HEADER, Scope, check_approval, require, sale_approver, scope_for
 from friday_common.etims import normalize_pin
 from friday_common.clock import business_tz, day_bounds, local_date, local_midnight
-from friday_common.etims.kernel import get_etims_config
+from friday_common.etims.kernel import automation_on, get_etims_config
 
+from . import etims_digitax
+from .etims_routes import receipt_etims
 from .etims_routes import router as etims_router
 from .paystack_pay import manual_tenders, refund_share
 from .paystack_pay import router as paystack_router
@@ -938,8 +941,10 @@ async def record_pos_sale(
             raise
         return InvoiceOut.from_model(existing)
     await session.refresh(invoice, attribute_names=["lines", "payments"])
-
-    return InvoiceOut.from_model(invoice)
+    out = InvoiceOut.from_model(invoice)
+    if automation_on():  # one local kernel call, only where eTIMS can be automatic
+        out.etims_receipt = receipt_etims(invoice, vat_cfg or await get_etims_config(principal.org_id))
+    return out
 
 
 @pos_router.post("/sales/pay-with-pesapal", response_model=PayWithPesapalOut, status_code=201)
@@ -1977,3 +1982,18 @@ app.include_router(statements.hooks)
 app.include_router(sms.router)
 app.include_router(webhooks_router)
 app.include_router(external_router)
+app.include_router(etims_digitax.hooks)
+
+
+@app.on_event("startup")
+async def _start_etims_sender() -> None:
+    # DigiTax filing in the background; nothing runs without ETIMS_AUTOMATION=1.
+    if automation_on():
+        app.state.etims_task = asyncio.create_task(etims_digitax.run_digitax())
+
+
+@app.on_event("shutdown")
+async def _stop_etims_sender() -> None:
+    task = getattr(app.state, "etims_task", None)
+    if task:
+        task.cancel()

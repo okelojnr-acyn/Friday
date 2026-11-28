@@ -278,6 +278,61 @@ wallet.
   `last_updated_at`, and the page shows "prices from HH:MM"); with
   nothing cached it is a 503, not a 500. Prices are in USD.
 
+## Tax
+
+### DigiTax
+
+- Client: `friday_common/etims/digitax.py` (`DigitaxClient`), next to the
+  OSCU client, which stays. DigiTax (Namiri Technology) is a KRA-approved
+  eTIMS integrator: it runs the control unit and files with KRA. API
+  `https://api.digitax.tech/ke/v2`, header `X-API-Key`, one key per
+  business (the key decides the business; TEST and LIVE keys use the
+  same address).
+- Not stored as an integration key: the card opens the eTIMS settings
+  (kernel `core.org_etims`, `PUT /orgs/etims`): mode **DigiTax**, the API
+  key and webhook secret (write-only, sealed at rest with
+  `FRIDAY_SECRETS_KEY` like integration credentials, the CMC key too;
+  opened only for `/internal/etims/{org}`), the DigiTax business id (asked
+  from `GET /etims-info` when the key is saved: a key DigiTax refuses, or
+  one for another KRA PIN than Tax settings, is not saved), and who
+  manages it (`managed_by`).
+- Three ways in, one pipeline:
+  - **The business pastes its own key** (`managed_by = business`).
+  - **Friday Host sets it up** (`managed_by = platform`): staff run
+    `kernel etims-digitax <org id> <staff name>` with the key and webhook
+    secret on stdin (one per line, never on the command line);
+    `... <staff name> off` hands it back. The business sees "Managed by
+    Friday Host" and can't change it. Every change, by an owner or by
+    staff, is in `core.org_etims_log` (who, when, what; never a key).
+  - `managed_by = partner` is reserved for onboarding through a DigiTax
+    partner account. DigiTax has no API to create a business or a key
+    yet, so nothing writes it and there is no screen for it.
+- What it does in Friday:
+  - **Till**: each paid sale filed with KRA; the receipt's QR checks it
+    (DigiTax's offline link `https://receipt.dg.tax/r/<business>/<number>`
+    until KRA confirms it, then KRA's own page);
+  - **Invoices**: each invoice filed when it's sent;
+  - **Returns**: credit notes (`/credit-notes-with-barcode`) against
+    DigiTax's id of the original sale, once that sale is filed;
+  - **eTIMS filing**: Pending, Failed and Filed, with Retry.
+- How it sends (`apps/invoicing/app/etims_digitax.py`): never inside a
+  request. A background loop every 30 s takes the businesses the kernel
+  lists (`GET /internal/etims-digitax`) and sends their due documents
+  oldest first (`POST /sales-with-items`, items inline, the barcode is
+  the Friday product id). `trader_invoice_number` is Friday's own number:
+  a resend after a lost answer gets 409 and is found through `GET
+  /sales`, never filed twice. DigiTax down: again after 1 min, 5 min,
+  30 min, 2 h, then every 6 h. A document is **Filed** only when DigiTax
+  says COMPLETED; until then it is pending.
+- Callback: `POST /external/webhooks/digitax/<org id>` (Friday sends it
+  as `callback_url` with each sale when it has a public https address).
+  Signed per Standard Webhooks with the business's webhook secret,
+  checked on the raw body (5 minutes' leeway), then confirmed with `GET
+  /sales/{id}`: the body is never trusted. A document still pending
+  after 10 minutes is asked about anyway.
+- Only with `ETIMS_AUTOMATION=1` on the server. See `docs/ETIMS.md` for
+  the owner's steps.
+
 ## Adding a provider
 
 1. Use (or add) an interface in `base.py`, and add `<provider>.py` with

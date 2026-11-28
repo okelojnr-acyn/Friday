@@ -23,7 +23,7 @@ import { PosNumpad } from "./PosNumpad";
 import { PosPayment, type OnlineMethod, type Tender } from "./PosPayment";
 import { OnlinePayment } from "./OnlinePayment";
 import { kePhoneDigits } from "./phone";
-import { printReceipt, type Receipt } from "./receipt";
+import { printReceipt, type Receipt, type ReceiptEtims } from "./receipt";
 import { BuyerPin, type Buyer } from "./BuyerPin";
 import { lineTotalCents, tillTotals } from "./tax";
 import { fmtQty, unitLabel, useUnits } from "../../lib/units";
@@ -508,9 +508,12 @@ export function PosPage({
     if (hasCash && drawer === "printer") printReceipt(receipt);
 
     try {
-      await api.post("/api/invoicing/pos/sales", sale);
+      const saved = await api.post<{ etims_receipt?: ReceiptEtims | null }>("/api/invoicing/pos/sales", sale);
       queue.mark_synced(sale.client_sale_id);
       persistQueue();
+      // Filing through DigiTax: "Print again" carries the eTIMS check QR.
+      const etims = saved?.etims_receipt;
+      if (etims) setPaid((p) => (p?.receipt === receipt ? { ...p, receipt: { ...receipt, etims } } : p));
     } catch (err) {
       setError(
         err instanceof ApiError && err.status !== 0

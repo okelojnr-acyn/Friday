@@ -8,7 +8,7 @@ import { SaveRow } from "./SaveRow";
 interface EtimsSettings {
   enabled: boolean;
   environment: "sandbox" | "production";
-  mode: "oscu" | "vscu";
+  mode: "oscu" | "vscu" | "digitax";
   branch_id: string;
   device_serial: string;
   vscu_url: string;
@@ -16,14 +16,28 @@ interface EtimsSettings {
   automation_available: boolean;
   updated_at: string | null;
   tax_pin: string;
+  // DigiTax; absent from a kernel older than the web (press Update).
+  digitax_key_set?: boolean;
+  digitax_secret_set?: boolean;
+  digitax_business_id?: string;
+  managed_by?: "business" | "platform" | "partner";
 }
 
-/** Business settings > eTIMS: how this business reaches KRA's
- * electronic tax invoice system (kernel /orgs/etims). The CMC key is
- * write-only: the page says whether one is stored, never shows it. */
+const MANAGED: Record<string, string> = {
+  platform: "Friday Host set up DigiTax for this business and manages it. Ask Friday Host support to change it.",
+  partner: "Set up automatically through Friday Host's DigiTax partner account. Ask Friday Host support to change it.",
+};
+
+/** Business settings > eTIMS (also the DigiTax card on Apps &
+ * integrations): how this business reaches KRA's electronic tax invoice
+ * system (kernel /orgs/etims). By hand, through DigiTax (a KRA-approved
+ * integrator), or straight to KRA (OSCU/VSCU). Keys are write-only: the
+ * page says whether one is stored, never shows it. */
 export function EtimsSection({ canEdit }: { canEdit: boolean }) {
   const [v, setV] = useState<EtimsSettings | null>(null);
   const [cmcKey, setCmcKey] = useState("");
+  const [dtKey, setDtKey] = useState("");
+  const [dtSecret, setDtSecret] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -47,6 +61,10 @@ export function EtimsSection({ canEdit }: { canEdit: boolean }) {
     return <div className="card card-padded">{error ? <div className="error-banner">{error}</div> : "Loading…"}</div>;
   }
 
+  // An older kernel doesn't know DigiTax: offer it only after Update.
+  const digitaxKnown = v.digitax_key_set !== undefined;
+  const managed = v.managed_by && v.managed_by !== "business" ? MANAGED[v.managed_by] : "";
+  const digitax = v.mode === "digitax";
   const set = <K extends keyof EtimsSettings>(k: K, val: EtimsSettings[K]) => setV((x) => (x ? { ...x, [k]: val } : x));
 
   async function save(extra?: { clear_cmc_key?: boolean }) {
@@ -65,8 +83,12 @@ export function EtimsSection({ canEdit }: { canEdit: boolean }) {
         ...extra,
       };
       if (cmcKey.trim()) body.cmc_key = cmcKey.trim();
+      if (dtKey.trim()) body.digitax_api_key = dtKey.trim();
+      if (dtSecret.trim()) body.digitax_webhook_secret = dtSecret.trim();
       setV(await api.put<EtimsSettings>("/orgs/etims", body));
       setCmcKey("");
+      setDtKey("");
+      setDtSecret("");
       setNotice("Saved.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save.");
@@ -82,9 +104,11 @@ export function EtimsSection({ canEdit }: { canEdit: boolean }) {
       <div style={{ display: "grid", gap: 8 }}>
         <h2 style={{ fontSize: 18, margin: 0 }}>How sales reach KRA</h2>
         <p style={{ maxWidth: "60ch", margin: 0 }}>
-          {v.enabled
-            ? "Friday sends each sale to KRA and prints KRA's receipt number and signature."
-            : "By hand: enter each sale in KRA's eTIMS portal, then record the invoice number eTIMS gives back in Friday."}
+          {v.enabled && digitax
+            ? "DigiTax files each sale with KRA for you. Receipts carry a check QR from the first print."
+            : v.enabled
+              ? "Friday sends each sale to KRA and prints KRA's receipt number and signature."
+              : "By hand: enter each sale in KRA's eTIMS portal, then record the invoice number eTIMS gives back in Friday."}
         </p>
         <div>
           <Link to="/etims" className="btn btn-secondary btn-sm">
@@ -92,11 +116,13 @@ export function EtimsSection({ canEdit }: { canEdit: boolean }) {
           </Link>
         </div>
       </div>
-      <h2 style={{ fontSize: 18, margin: "8px 0 0" }}>Automatic sending (OSCU or VSCU)</h2>
+      <h2 style={{ fontSize: 18, margin: "8px 0 0" }}>Automatic sending</h2>
       <p className="field-label" style={{ maxWidth: "60ch", margin: 0 }}>
-        KRA approves the device and gives you the branch ID and device serial. Initialising the device returns the CMC
-        key. Test on the sandbox before switching to production.
+        {digitax
+          ? "DigiTax is approved by KRA and runs the control unit for you. In the DigiTax Dashboard, create the business with its KRA PIN, then under Integrations make an API key and a webhook secret and paste them here. Start with a TEST business, then switch to the LIVE one."
+          : "KRA approves the device and gives you the branch ID and device serial. Initialising the device returns the CMC key. Test on the sandbox before switching to production."}
       </p>
+      {managed ? <div className="field-label" role="status">{managed}</div> : null}
       <FieldWrap label="KRA PIN">
         <div style={{ fontFamily: "var(--font-mono, monospace)" }}>
           {v.tax_pin || (
@@ -107,11 +133,49 @@ export function EtimsSection({ canEdit }: { canEdit: boolean }) {
         </div>
       </FieldWrap>
       <FieldWrap label="Integration">
-        <Select value={v.mode} onChange={(e) => set("mode", e.target.value as EtimsSettings["mode"])}>
+        <Select value={v.mode} disabled={Boolean(managed)} onChange={(e) => set("mode", e.target.value as EtimsSettings["mode"])}>
+          <option value="digitax" disabled={!digitaxKnown}>
+            {digitaxKnown ? "DigiTax: a KRA-approved integrator files for you" : "DigiTax (press Update in Friday Host first)"}
+          </option>
           <option value="oscu">OSCU: online, Friday talks to KRA</option>
           <option value="vscu">VSCU: a sales control unit on your network</option>
         </Select>
       </FieldWrap>
+      {digitax ? (
+        <>
+          <FieldWrap label="DigiTax API key">
+            <Input
+              type="password"
+              name="etims-digitax-key"
+              autoComplete="new-password"
+              disabled={Boolean(managed)}
+              placeholder={v.digitax_key_set ? "Stored. Paste a new one to replace it." : "From DigiTax Dashboard, Integrations"}
+              value={dtKey}
+              onChange={(e) => setDtKey(e.target.value)}
+            />
+          </FieldWrap>
+          <FieldWrap label="Webhook secret">
+            <Input
+              type="password"
+              name="etims-digitax-secret"
+              autoComplete="new-password"
+              disabled={Boolean(managed)}
+              placeholder={v.digitax_secret_set ? "Stored. Paste a new one to replace it." : "whsec_…"}
+              value={dtSecret}
+              onChange={(e) => setDtSecret(e.target.value)}
+            />
+          </FieldWrap>
+          <FieldWrap label="DigiTax business">
+            <div style={{ fontFamily: "var(--font-mono, monospace)" }}>
+              {v.digitax_business_id || <span className="field-label">Checked with DigiTax when you save the key.</span>}
+            </div>
+          </FieldWrap>
+          <FieldWrap label="Set up by">
+            <div>{v.managed_by === "platform" ? "Friday Host" : v.managed_by === "partner" ? "Friday Host (partner account)" : "This business"}</div>
+          </FieldWrap>
+        </>
+      ) : (
+        <>
       <FieldWrap label="Environment">
         <Select value={v.environment} onChange={(e) => set("environment", e.target.value as EtimsSettings["environment"])}>
           <option value="sandbox">Sandbox (testing)</option>
@@ -167,10 +231,12 @@ export function EtimsSection({ canEdit }: { canEdit: boolean }) {
           </Button>
         </div>
       ) : null}
+        </>
+      )}
       <label style={{ display: "flex", gap: 10, alignItems: "center" }}>
         <Checkbox
           checked={v.enabled}
-          disabled={!v.automation_available && !v.enabled}
+          disabled={Boolean(managed) || (!v.automation_available && !v.enabled)}
           onChange={(e) => set("enabled", e.target.checked)}
         />
         Send sales to KRA automatically
@@ -181,7 +247,7 @@ export function EtimsSection({ canEdit }: { canEdit: boolean }) {
           details ready.
         </p>
       ) : null}
-      <SaveRow canEdit={canEdit} saving={saving} onSave={() => save()} />
+      <SaveRow canEdit={canEdit && !managed} saving={saving} onSave={() => save()} />
     </div>
   );
 }

@@ -62,11 +62,16 @@ func TestMoveOutAndInRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	dk, _ := oldKey.SealText("dk_live_secret")
+	if _, err := pool.Exec(ctx, `INSERT INTO core.org_etims (org_id, mode, digitax_api_key) VALUES ($1, 'digitax', $2)`, orgID, dk); err != nil {
+		t.Fatal(err)
+	}
+
 	var bundle bytes.Buffer
 	if err := moveOut(ctx, pool, orgID, oldKey, moveKey, "test", &bundle); err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(bundle.Bytes(), []byte("sk_live_abc")) {
+	if bytes.Contains(bundle.Bytes(), []byte("sk_live_abc")) || bytes.Contains(bundle.Bytes(), []byte("dk_live_secret")) {
 		t.Fatal("a key is in the clear in the bundle")
 	}
 
@@ -97,5 +102,10 @@ func TestMoveOutAndInRoundTrip(t *testing.T) {
 	plain, err := newOwn.Open(stored)
 	if err != nil || !bytes.Contains(plain, []byte("sk_live_abc")) {
 		t.Fatalf("the key didn't move under the new Friday's key: %s %v", plain, err)
+	}
+	var storedDk string
+	pool.QueryRow(ctx, `SELECT digitax_api_key FROM core.org_etims WHERE org_id::text = $1`, orgID).Scan(&storedDk)
+	if got, err := newOwn.OpenText(storedDk); err != nil || got != "dk_live_secret" {
+		t.Fatalf("the DigiTax key didn't move under the new Friday's key: %v", err)
 	}
 }

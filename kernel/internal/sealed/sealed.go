@@ -92,6 +92,25 @@ func IsSealed(stored []byte) bool {
 	return ok
 }
 
+// SealText seals one secret kept in a TEXT column (the eTIMS keys in
+// core.org_etims); "" stays "", and without a key it stays plain.
+func (b *Box) SealText(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	out, err := b.Seal([]byte(s))
+	return string(out), err
+}
+
+// OpenText reads a column SealText wrote, or a plain value from before.
+func (b *Box) OpenText(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	out, err := b.Open([]byte(s))
+	return string(out), err
+}
+
 // Mask is what the browser sees instead of a secret: its last four characters.
 const Mask = "•••• "
 

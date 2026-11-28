@@ -37,7 +37,7 @@ export interface EtimsRow {
   total_cents: number;
   vat_cents: number;
   by_code: Record<string, { gross_cents: number; vat_cents: number }>;
-  status: "unfiled" | "submitted" | "failed";
+  status: "unfiled" | "pending" | "submitted" | "failed";
   via: string;
   etims_invoice_no: string;
   filed_at: string | null;
@@ -66,6 +66,8 @@ export const etimsDetail = (id: string) => api.get<{ invoice: EtimsRow; lines: E
 export const recordFiled = (id: string, no: string) => api.post<EtimsRow>(`${base}/invoices/${id}/filed`, { etims_invoice_no: no });
 export const undoFiled = (id: string) => api.post<EtimsRow>(`${base}/invoices/${id}/unfile`);
 export const setBuyer = (id: string, pin: string, name: string) => api.put<EtimsRow>(`${base}/invoices/${id}/buyer`, { pin, name });
+/** DigiTax: send a failed one again, or ask about a pending one now. */
+export const retryEtims = (id: string) => api.post<EtimsRow>(`${base}/invoices/${id}/retry`);
 export const sendToKra = () => api.post<{ sent: number; failed: number }>(`${base}/send`);
 
 /** The month's VAT sales schedule (iTax VAT3 Section B columns). */

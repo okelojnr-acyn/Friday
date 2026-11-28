@@ -22,6 +22,7 @@ from fastapi.responses import StreamingResponse
 from friday_common import Principal, get_current_principal, get_org_session
 from friday_common.auth import require_role
 from friday_common.etims import (
+    DigitaxClient,
     EtimsConfig,
     EtimsError,
     OscuClient,
@@ -33,6 +34,7 @@ from friday_common.etims import (
 )
 import segno
 from friday_common.etims.codes import PIN_CHECKER_URL, RECEIPT_CHECK, TAX_TYPES
+from friday_common.etims.digitax import offline_receipt_url
 from friday_common.etims.kernel import automation_on, get_etims_config
 from friday_common.etims.payload import line_amounts
 from friday_common.clock import business_tz, month_bounds
@@ -44,7 +46,7 @@ from .models import Invoice
 
 router = APIRouter(prefix="/etims", tags=["etims"])
 
-STATUSES = ("unfiled", "submitted", "failed")
+STATUSES = ("unfiled", "pending", "submitted", "failed")
 
 
 def _org(principal: Principal) -> uuid.UUID:
@@ -193,9 +195,21 @@ async def _month_bounds(month: str | None, org_id: str) -> tuple[datetime, datet
     return month_bounds(start.year, start.month, await business_tz(org_id))
 
 
+def _digitax(inv: Invoice, cfg: dict) -> bool:
+    """Filed, or being filed, through DigiTax."""
+    return inv.etims_via == "digitax" or (
+        cfg.get("mode") == "digitax" and bool(cfg.get("enabled")) and inv.etims_via == "" and inv.etims_status != "submitted"
+    )
+
+
 def receipt_check_url(inv: Invoice, cfg: dict) -> str:
     """KRA's receipt check link (the receipt's QR code), once eTIMS has
-    signed the sale."""
+    signed the sale. Through DigiTax: KRA's page once filed, and before
+    that DigiTax's offline link, which works from the first print."""
+    if _digitax(inv, cfg):
+        if inv.etims_status == "submitted" and inv.etims_url:
+            return inv.etims_url
+        return offline_receipt_url(cfg.get("digitax_business_id") or "", inv.number)
     if not (inv.etims_receipt_sign and cfg.get("tax_pin")):
         return ""
     base = RECEIPT_CHECK.get(cfg.get("environment") or "sandbox", "")
@@ -240,8 +254,6 @@ async def receipt_for_reprint(
         }
         for code, row in sorted(tax_by_code(doc).items())
     ]
-    check = receipt_check_url(inv, cfg)
-    filed = inv.etims_status == "submitted" and inv.etims_invoice_no
     return {
         "number": inv.number,
         "issued_at": inv.issued_at or inv.created_at,
@@ -255,23 +267,30 @@ async def receipt_for_reprint(
         "vat_cents": sum(v["vat_cents"] for v in vat),
         "total_cents": sum(line.total_cents + line.tax_cents for line in inv.lines),
         "payments": [{"method": p.method, "cents": p.amount_cents} for p in inv.payments],
-        "etims": {
-            "invoice_no": inv.etims_invoice_no,
-            "internal_data": inv.etims_internal_data,
-            "receipt_sign": inv.etims_receipt_sign,
-            "sdc_time": inv.etims_sdc_time,
-            "check_url": check,
-            "qr_svg": segno.make(check, error="m").svg_inline(scale=2, border=2) if check else "",
-        }
-        if filed
-        else None,
+        "etims": receipt_etims(inv, cfg),
+    }
+
+
+def receipt_etims(inv: Invoice, cfg: dict) -> dict | None:
+    """The receipt's KRA eTIMS block: once filed, or (DigiTax) from the
+    first print with the offline check link; None otherwise."""
+    check = receipt_check_url(inv, cfg)
+    if not ((inv.etims_status == "submitted" and inv.etims_invoice_no) or (check and _digitax(inv, cfg))):
+        return None
+    return {
+        "invoice_no": inv.etims_invoice_no if inv.etims_status == "submitted" else "",
+        "internal_data": inv.etims_internal_data,
+        "receipt_sign": inv.etims_receipt_sign,
+        "sdc_time": inv.etims_sdc_time,
+        "check_url": check,
+        "qr_svg": segno.make(check, error="m").svg_inline(scale=2, border=2) if check else "",
     }
 
 
 @router.get("/invoices", response_model=list[EtimsRow])
 async def list_etims_invoices(
     scope: str = Query("pin", pattern="^(pin|all)$"),
-    status: str = Query("unfiled", pattern="^(unfiled|submitted|failed|any)$"),
+    status: str = Query("unfiled", pattern="^(unfiled|pending|submitted|failed|any)$"),
     month: str | None = None,
     principal: Principal = Depends(require_role("admin")),
     session: AsyncSession = Depends(get_org_session),
@@ -282,7 +301,9 @@ async def list_etims_invoices(
     q = select(Invoice).where(Invoice.org_id == org, _in_scope())
     if scope == "pin":
         q = q.where(Invoice.buyer_pin != "")
-    if status != "any":
+    if status == "pending":  # waiting for eTIMS: not sent yet, or with DigiTax
+        q = q.where(Invoice.etims_status.in_(("unfiled", "pending")))
+    elif status != "any":
         q = q.where(Invoice.etims_status == status)
     bounds = await _month_bounds(month, principal.org_id)
     if bounds:
@@ -349,6 +370,8 @@ async def record_filed(
     inv = await _owned(session, principal, invoice_id)
     if inv.etims_status == "submitted" and inv.etims_via not in ("", "manual"):
         raise HTTPException(409, "this one was sent to KRA by Friday; its number came from KRA")
+    if inv.etims_status == "pending":
+        raise HTTPException(409, "DigiTax is filing this one; wait for KRA's answer")
     inv.etims_status = "submitted"
     inv.etims_via = "manual"
     inv.etims_invoice_no = body.etims_invoice_no.strip()
@@ -395,7 +418,7 @@ async def set_buyer(
     """A business customer comes back for an invoice with their PIN on it:
     add it before the sale is filed."""
     inv = await _owned(session, principal, invoice_id)
-    if inv.etims_status == "submitted":
+    if inv.etims_status in ("submitted", "pending"):
         raise HTTPException(409, "already filed with KRA; issue a credit note and a new invoice to change the buyer")
     pin = normalize_pin(body.pin)
     if pin and not is_kra_pin(pin):
@@ -567,6 +590,42 @@ async def send_now(
     if not automation_on():
         raise HTTPException(409, "automatic sending is not switched on for this server yet; file sales in the eTIMS portal")
     cfg = await get_etims_config(principal.org_id)
+    if cfg.get("mode") == "digitax":
+        from .etims_digitax import digitax_on, sweep  # it imports this module
+
+        if not digitax_on(cfg):
+            raise HTTPException(409, "turn eTIMS on and add the DigiTax API key in Business settings first")
+        return await sweep(session, _org(principal), cfg, DigitaxClient(cfg["digitax_api_key"]))
     if not cfg.get("enabled") or not cfg.get("cmc_key"):
         raise HTTPException(409, "turn eTIMS on and add the CMC key in Business settings first")
     return await send_unfiled(session, _org(principal), cfg, OscuClient(EtimsConfig.from_kernel(cfg)))
+
+
+@router.post("/invoices/{invoice_id}/retry", response_model=EtimsRow)
+async def retry(
+    invoice_id: uuid.UUID,
+    principal: Principal = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Through DigiTax: send a failed document again (after fixing what KRA
+    refused) or ask about a pending one now. A refused number may be reused,
+    so a failed one goes as a new submission with the same number."""
+    if not automation_on():
+        raise HTTPException(409, "automatic sending is not switched on for this server yet; file sales in the eTIMS portal")
+    from .etims_digitax import digitax_on, send_one  # it imports this module
+
+    cfg = await get_etims_config(principal.org_id)
+    if not digitax_on(cfg):
+        raise HTTPException(409, "retry is for sales sent through DigiTax; turn it on in Business settings")
+    inv = await _owned(session, principal, invoice_id)
+    if await session.scalar(select(Invoice.id).where(Invoice.id == inv.id, _in_scope())) is None:
+        raise HTTPException(409, "KRA only takes issued invoices and till sales")
+    if inv.etims_status == "submitted":
+        raise HTTPException(409, "already filed with KRA")
+    if inv.etims_status == "failed":
+        inv.etims_status = "unfiled"
+        inv.etims_provider_ref = ""
+    inv.etims_error = ""
+    await send_one(session, _org(principal), inv, cfg, DigitaxClient(cfg["digitax_api_key"]), datetime.now(UTC))
+    await session.commit()
+    return _row(inv, cfg, await _originals(session, _org(principal), [inv]))

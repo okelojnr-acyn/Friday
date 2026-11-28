@@ -173,6 +173,9 @@ class InvoiceOut(BaseModel):
     pay_request_url: str = ""
     # Who allowed a till sale's price cut or big discount ("" when none).
     override_approved_by: str = ""
+    # A till sale filed through DigiTax: the receipt's eTIMS block (the
+    # check QR works from the first print). None otherwise.
+    etims_receipt: dict | None = None
 
     model_config = {"from_attributes": True}
 

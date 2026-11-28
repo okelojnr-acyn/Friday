@@ -15,7 +15,7 @@ export interface ProviderField {
 }
 
 /** Sections on Apps & integrations, by the job a provider does. */
-export type ProviderGroup = "Get paid" | "Pay out" | "Tell customers" | "Tell the team" | "Schedule" | "Money & web3";
+export type ProviderGroup = "Get paid" | "Pay out" | "Tell customers" | "Tell the team" | "Schedule" | "Money & web3" | "Tax";
 
 /** One real job a provider does in a Friday app once it's connected. */
 export interface ProviderPower {
@@ -46,6 +46,9 @@ export interface ProviderDescriptor {
   /** An app route only an up-to-date Friday answers. Connecting checks it
    * first: the web goes live before the owner presses Update. */
   needsApi?: string;
+  /** Kept in Business settings > eTIMS (kernel /orgs/etims), not as an
+   * integration key: the card shows that form (DigiTax). */
+  etims?: boolean;
 }
 
 // One entry per provider INTEGRATIONS.md documents; each has a real
@@ -192,6 +195,23 @@ export const PROVIDERS: ProviderDescriptor[] = [
       { key: "client_id", label: "Client ID" },
       { key: "client_secret", label: "Client secret", secret: true },
     ],
+  },
+  {
+    key: "digitax",
+    label: "DigiTax (KRA eTIMS)",
+    icon: "receipt",
+    group: "Tax",
+    blurb:
+      "Files every sale, invoice and credit note with KRA's eTIMS for you, through DigiTax, a KRA-approved integrator. Paste your own DigiTax API key and webhook secret, or ask Friday Host to set it up for you. The till never waits: sales go out in the background and receipts carry a check QR from the first print.",
+    powers: [
+      { app: "Till", does: "Each paid sale filed with KRA; the receipt's QR checks it" },
+      { app: "Invoices", does: "Each invoice filed with KRA when it's sent" },
+      { app: "Returns", does: "Credit notes filed against the original sale" },
+      { app: "eTIMS filing", does: "Pending, failed and filed sales, with Retry" },
+    ],
+    docAnchor: "digitax",
+    etims: true,
+    fields: [],
   },
   {
     key: "flow",

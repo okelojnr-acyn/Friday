@@ -199,6 +199,12 @@ func moveOut(ctx context.Context, pool *pgxpool.Pool, orgID string, own, moveKey
 					return err
 				}
 			}
+			if schema == "core" && table == "org_etims" {
+				if raw, err = resealEtims(raw, own, moveKey); err != nil {
+					rows.Close()
+					return err
+				}
+			}
 			list = append(list, raw)
 		}
 		rows.Close()
@@ -267,6 +273,30 @@ func resealConfig(row []byte, from, to *sealed.Box) ([]byte, error) {
 	return json.Marshal(m)
 }
 
+// resealEtims does the same for the eTIMS keys (CMC, DigiTax key and
+// webhook secret), each a sealed TEXT column of core.org_etims.
+func resealEtims(row []byte, from, to *sealed.Box) ([]byte, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(row, &m); err != nil {
+		return nil, err
+	}
+	for _, col := range []string{"cmc_key", "digitax_api_key", "digitax_webhook_secret"} {
+		var v string
+		if raw, ok := m[col]; !ok || json.Unmarshal(raw, &v) != nil || v == "" {
+			continue
+		}
+		plain, err := from.OpenText(v)
+		if err != nil {
+			return nil, fmt.Errorf("an eTIMS key: %w", err)
+		}
+		if v, err = to.SealText(plain); err != nil {
+			return nil, err
+		}
+		m[col], _ = json.Marshal(v)
+	}
+	return json.Marshal(m)
+}
+
 // requireEmpty is always true for the command; tests share a database.
 func moveIn(ctx context.Context, pool *pgxpool.Pool, bundle []byte, moveKey, own *sealed.Box, requireEmpty bool) (string, int64, error) {
 	zr, err := zip.NewReader(bytes.NewReader(bundle), int64(len(bundle)))
@@ -313,6 +343,15 @@ func moveIn(ctx context.Context, pool *pgxpool.Pool, bundle []byte, moveKey, own
 		if schema == "core" && table == "integration_credentials" {
 			for i, r := range rows {
 				out, err := resealConfig(r, moveKey, own)
+				if err != nil {
+					return err
+				}
+				rows[i] = out
+			}
+		}
+		if schema == "core" && table == "org_etims" {
+			for i, r := range rows {
+				out, err := resealEtims(r, moveKey, own)
 				if err != nil {
 					return err
 				}

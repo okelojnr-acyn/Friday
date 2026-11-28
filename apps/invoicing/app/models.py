@@ -123,6 +123,12 @@ class Invoice(Base):
     etims_filed_by: Mapped[str] = mapped_column(Text, nullable=False, default="")
     etims_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     etims_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # DigiTax (0028): its id for the document, KRA's check page, the
+    # control unit serial, and when the sender next tries or asks.
+    etims_provider_ref: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    etims_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    etims_serial_no: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    etims_next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
