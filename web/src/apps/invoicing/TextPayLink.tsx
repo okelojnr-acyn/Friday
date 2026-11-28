@@ -5,7 +5,7 @@ import { Button } from "../../ui/Button";
 import { FieldWrap, Input } from "../../ui/Field";
 
 /** Texts a sent invoice's pay link to the customer's phone (SMS through
- * Africa's Talking). Nothing shows until the business connects SMS. */
+ * Africa's Talking or Talk Sasa). Nothing shows until the business connects SMS. */
 export function TextPayLink({ invoiceId, phone: onFile }: { invoiceId: string; phone: string }) {
   const [on, setOn] = useState(false);
   const [phone, setPhone] = useState(onFile);

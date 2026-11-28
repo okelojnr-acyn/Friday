@@ -185,6 +185,41 @@ Africa's Talking, bring-your-own account like Resend.
   the kernel's `GET /internal/orgs/{id}/time-zone` (now also returns
   `name` and `currency`); an older kernel just leaves the name off.
 
+### SMS (Talk Sasa)
+
+A second SMS provider (Kenya, talksasa.com, 2026-11-28), bring-your-own
+account. Everything in "SMS (Africa's Talking)" above (the three uses,
+one text per event, the daily cap, one part, one 5xx retry) works the
+same; only the adapter differs.
+
+- Adapter: `friday_common/integrations/talksasa.py` (`TalkSasaProvider`,
+  implementing `SmsProvider`; reuses `e164()` and `fit_sms()`).
+- Request: `POST https://bulksms.talksasa.com/api/v3/sms/send`, header
+  `Authorization: Bearer <api_token>`, JSON `recipient` (`2547...`, the
+  E.164 number without its plus), `sender_id`, `type: "plain"`,
+  `message`. Talk Sasa answers HTTP 200 even when it refuses
+  (`{"status": "error", "message": ...}`), so only `status: "success"`
+  counts as sent; the message id is `data.uid`.
+- Sources: Talk Sasa's full API reference is behind its SMS dashboard
+  login. Its public guide confirms Bearer auth, JSON and `sender_id`;
+  the route was checked live (unknown v3 routes answer "could not be
+  found", `/api/v3/sms/send` answers "Unauthenticated"); the body fields
+  follow the platform's v3 API as used by the community
+  `talksasa-sms-client`. Check them against the dashboard's docs page
+  when the account is set up.
+- Config: `api_token` (secret), `sender_id` (required by Talk Sasa: its
+  free generic one or the business's registered one), `daily_cap`
+  (optional, default 200).
+- Which provider sends: if both are connected, Talk Sasa. To go back to
+  Africa's Talking, disconnect Talk Sasa. One fixed rule, no setting.
+- Delivery reports: none. Talk Sasa documents no callback publicly, so a
+  Talk Sasa text keeps the status it got when sent. The dashboard shows
+  delivery.
+- Pricing (talksasa.com/bulk-sms, 2026-11): KES 0.35 per SMS up to a
+  KES 10,000 top-up, 0.30 up to 30,000, 0.25 above. A registered sender
+  ID costs a one-time KES 6,950 (Safaricom), 7,300 (Telkom) or 7,500
+  (Airtel). No sandbox.
+
 ## Tell the team
 
 ### Guss

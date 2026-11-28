@@ -2,11 +2,12 @@ import { api } from "./api";
 import { listIntegrations } from "./integrations";
 
 /** Texts to customers (apps/invoicing/app/sms.py), offered only when the
- * business connected SMS (Africa's Talking). */
-export const SMS_PROVIDER = "africastalking";
+ * business connected SMS (Africa's Talking or Talk Sasa). */
+export const SMS_PROVIDERS = ["africastalking", "talksasa"];
+export const hasSms = (providers: string[]) => providers.some((p) => SMS_PROVIDERS.includes(p));
 export const smsConnected = () =>
   listIntegrations()
-    .then((rows) => rows.some((r) => r.provider === SMS_PROVIDER))
+    .then((rows) => hasSms(rows.map((r) => r.provider)))
     .catch(() => false);
 
 /** A sent invoice's pay link; an empty phone uses the customer's. */

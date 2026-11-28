@@ -1,6 +1,7 @@
-"""Texts to customers (SMS through Africa's Talking, owner's "SMS provider
-decision", 2026-11-28). Three uses, each only when the business connected
-SMS in Apps & integrations:
+"""Texts to customers (SMS through Africa's Talking or Talk Sasa, owner's
+"SMS provider decision", 2026-11-28). Three uses, each only when the
+business connected SMS in Apps & integrations (both connected: Talk Sasa
+sends; disconnect it to go back to Africa's Talking):
 
 - online shop orders: placed, paid, ready, cancelled (the kernel sends
   inventory.shop_order.updated here as well as to the shopper's email);
@@ -10,7 +11,8 @@ SMS in Apps & integrations:
 Cost control: each event is texted once (`key`, unique per business), at
 most `daily_cap` texts a day (default 200), one part where it fits (160
 characters, links kept whole), and the adapter retries a 5xx once, never
-in a loop. Delivery reports: POST /external/webhooks/africastalking?org=.
+in a loop. Delivery reports (Africa's Talking only; Talk Sasa documents no
+callback): POST /external/webhooks/africastalking?org=.
 """
 
 import logging
@@ -31,7 +33,7 @@ from friday_common import (
 )
 from friday_common.access import Scope, require
 from friday_common.db import get_session
-from friday_common.integrations import AfricasTalkingProvider
+from friday_common.integrations import AfricasTalkingProvider, TalkSasaProvider
 from friday_common.integrations.africastalking import e164, fit_sms
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
@@ -49,8 +51,17 @@ SENT, DUPLICATE, NOT_CONNECTED, BAD_PHONE, CAPPED, FAILED = "sent", "duplicate",
 
 
 async def sms_config(org_id: str) -> dict:
+    """The connected SMS provider's config plus "provider"; {} if none.
+    Both connected: Talk Sasa (one fixed rule, no setting to get wrong)."""
+    config = await get_integration_config(org_id, "talksasa")
+    if config.get("api_token") and config.get("sender_id"):
+        return {**config, "provider": "talksasa"}
     config = await get_integration_config(org_id, "africastalking")
-    return config if config.get("username") and config.get("api_key") else {}
+    return {**config, "provider": "africastalking"} if config.get("username") and config.get("api_key") else {}
+
+
+def provider(config: dict):
+    return TalkSasaProvider(config) if config.get("provider") == "talksasa" else AfricasTalkingProvider(config)
 
 
 async def business(org_id: str) -> tuple[str, str]:
@@ -116,7 +127,7 @@ async def send(session: AsyncSession, org_id: str, key: str, phone: str, message
     if claimed is None:
         return DUPLICATE
     try:
-        out = await AfricasTalkingProvider(config).send(to, message)
+        out = await provider(config).send(to, message)
     except Exception as exc:  # noqa: BLE001 -- a text never fails what triggered it
         logger.warning("sms %s failed: %s", key, exc)
         # Not sent: free the key so staff can try again (nothing retries by itself).
@@ -135,13 +146,13 @@ async def send(session: AsyncSession, org_id: str, key: str, phone: str, message
 def raise_for(result: str) -> None:
     """For a route a person clicked: say why nothing was sent."""
     if result == NOT_CONNECTED:
-        raise HTTPException(400, "connect SMS (Africa's Talking) in Apps & integrations first")
+        raise HTTPException(400, "connect SMS (Africa's Talking or Talk Sasa) in Apps & integrations first")
     if result == BAD_PHONE:
         raise HTTPException(422, "that phone number doesn't look right; type it like 0712 345 678")
     if result == CAPPED:
         raise HTTPException(429, "today's SMS limit is reached; raise it in Apps & integrations, SMS")
     if result == FAILED:
-        raise HTTPException(502, "Africa's Talking didn't send it; check the account's balance and try again")
+        raise HTTPException(502, "the SMS provider didn't send it; check the account's balance and try again")
 
 
 def _ready(config: dict, phone: str) -> str:

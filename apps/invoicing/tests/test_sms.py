@@ -1,12 +1,13 @@
-"""Texts to customers (SMS, Africa's Talking): the adapter's request, phone
+"""Texts to customers (SMS, Africa's Talking or Talk Sasa): the adapters' requests, phone
 numbers, once per event, the daily cap, shop orders, invoices, receipts
 and delivery reports."""
 
+import json
 from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from friday_common.integrations import AfricasTalkingProvider
+from friday_common.integrations import AfricasTalkingProvider, TalkSasaProvider
 from friday_common.integrations.africastalking import e164, fit_sms
 
 from app import main as main_mod
@@ -85,6 +86,60 @@ async def test_adapter_retries_a_5xx_once_only_and_rejects_a_refused_number():
         ).send("+254712345678", "x")
 
 
+async def test_talk_sasa_adapter_posts_json_with_a_bearer_token():
+    seen = []
+    ok = {"status": "success", "message": "sent", "data": {"uid": "ts-1", "to": "254712345678", "status": "Delivered", "cost": "1"}}
+
+    def handler(req: httpx.Request):
+        seen.append(req)
+        return httpx.Response(200, json=ok)
+
+    out = await TalkSasaProvider(
+        {"api_token": "t-123", "sender_id": " DUKA "}, transport=httpx.MockTransport(handler)
+    ).send("+254712345678", "hello")
+    req = seen[0]
+    assert str(req.url) == "https://bulksms.talksasa.com/api/v3/sms/send" and req.method == "POST"
+    assert req.headers["Authorization"] == "Bearer t-123" and req.headers["Accept"] == "application/json"
+    assert json.loads(req.content) == {"recipient": "254712345678", "sender_id": "DUKA", "type": "plain", "message": "hello"}
+    assert out == {"message_id": "ts-1", "status": "Delivered", "cost": "1"}
+
+
+async def test_talk_sasa_refusal_comes_as_200_and_raises_and_5xx_retries_once():
+    refused = httpx.MockTransport(lambda r: httpx.Response(200, json={"status": "error", "message": "Insufficient balance"}))
+    with pytest.raises(RuntimeError, match="Insufficient balance"):
+        await TalkSasaProvider({"api_token": "t", "sender_id": "S"}, transport=refused).send("+254712345678", "x")
+
+    calls = []
+    down = httpx.MockTransport(lambda r: calls.append(r) or httpx.Response(502))
+    with pytest.raises(httpx.HTTPStatusError):
+        await TalkSasaProvider({"api_token": "t", "sender_id": "S"}, transport=down).send("+254712345678", "x")
+    assert len(calls) == 2, "never a loop"
+
+    listed = httpx.MockTransport(lambda r: httpx.Response(200, json={"status": "success", "data": [{"uid": "u9"}]}))
+    out = await TalkSasaProvider({"api_token": "t", "sender_id": "S"}, transport=listed).send("+254712345678", "x")
+    assert out == {"message_id": "u9", "status": "", "cost": ""}
+
+
+async def test_the_connected_provider_sends_and_talk_sasa_wins_when_both_are(monkeypatch):
+    stored = {}
+
+    async def integration(org_id, provider):
+        return stored.get(provider, {})
+
+    monkeypatch.setattr(sms, "get_integration_config", integration)
+    assert await sms.sms_config("o") == {}
+    stored["africastalking"] = {"username": "duka", "api_key": "k"}
+    at = await sms.sms_config("o")
+    assert at["provider"] == "africastalking" and isinstance(sms.provider(at), AfricasTalkingProvider)
+    stored["talksasa"] = {"api_token": "t"}
+    assert (await sms.sms_config("o"))["provider"] == "africastalking", "no sender ID: Talk Sasa isn't usable yet"
+    stored["talksasa"]["sender_id"] = "DUKA"
+    ts = await sms.sms_config("o")
+    assert ts["provider"] == "talksasa" and isinstance(sms.provider(ts), TalkSasaProvider)
+    del stored["africastalking"]
+    assert (await sms.sms_config("o"))["provider"] == "talksasa"
+
+
 @pytest.fixture
 def texts(monkeypatch):
     """SMS connected (cap 200), the business is "Duka" in KES; texts land here."""
@@ -113,7 +168,7 @@ def texts(monkeypatch):
     async def no_integration(org_id, provider):
         return {}
 
-    monkeypatch.setattr(sms, "AfricasTalkingProvider", Fake)
+    monkeypatch.setattr(sms, "provider", Fake)
     monkeypatch.setattr(sms, "sms_config", config)
     monkeypatch.setattr(sms, "business", business)
     monkeypatch.setattr(sms, "get_integration_config", no_integration)
