@@ -135,6 +135,7 @@ export const PROVIDERS: ProviderDescriptor[] = [
   {
     key: "guss",
     label: "Guss",
+    logo: "/integrations/guss.svg",
     icon: "sparkle",
     group: "Tell the team",
     blurb: "Your shop assistant on WhatsApp and Telegram: sales, stock and expenses straight into Friday, and alerts to the team.",
@@ -163,6 +164,7 @@ export const PROVIDERS: ProviderDescriptor[] = [
   {
     key: "africastalking",
     label: "SMS (Africa's Talking)",
+    logo: "/integrations/africastalking.png",
     icon: "message-circle",
     group: "Tell customers",
     blurb:
@@ -184,6 +186,7 @@ export const PROVIDERS: ProviderDescriptor[] = [
   {
     key: "talksasa",
     label: "SMS (Talk Sasa)",
+    logo: "/integrations/talksasa.png",
     icon: "message-circle",
     group: "Tell customers",
     blurb:
@@ -218,6 +221,7 @@ export const PROVIDERS: ProviderDescriptor[] = [
   {
     key: "digitax",
     label: "DigiTax (KRA eTIMS)",
+    logo: "/integrations/digitax.png",
     icon: "receipt",
     group: "Tax",
     blurb:
@@ -235,6 +239,7 @@ export const PROVIDERS: ProviderDescriptor[] = [
   {
     key: "flow",
     label: "Flow",
+    logo: "/integrations/flow.svg",
     icon: "wallet",
     group: "Money & web3",
     blurb:
@@ -254,6 +259,7 @@ export const PROVIDERS: ProviderDescriptor[] = [
   {
     key: "acyn_wallet",
     label: "Acyn Wallet (being replaced by Flow)",
+    logo: "/integrations/acyn_wallet.svg",
     icon: "wallet",
     group: "Money & web3",
     blurb: "The old business wallet. Friday uses it only while Flow isn't connected; connect Flow to move over.",

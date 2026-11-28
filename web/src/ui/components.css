@@ -312,21 +312,45 @@
   border-top: 1px solid var(--border);
 }
 
+/* The bar is see-through glass over the page: solid --bg at the top,
+   fading out over a 20px tail below it (owner, 2026-11-28: no hard edge).
+   The tail is a pseudo-element, so it takes no layout space. */
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-3);
   height: 64px;
   padding: 0 var(--space-5);
-  background: var(--bg);
   position: sticky;
   top: 0;
   z-index: 10;
+}
+.topbar::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -20px;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--bg) 0, color-mix(in srgb, var(--bg) 78%, transparent) 64px, transparent 100%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .topbar::before {
+    inset: 0;
+    background: var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 .topbar-left {
   display: flex;
   align-items: center;
   gap: var(--space-4);
+  min-width: 0;
 }
 .topbar-right {
   display: flex;
@@ -334,26 +358,140 @@
   gap: var(--space-3);
 }
 .topbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 14px 0 8px;
+  margin-left: -8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
   font-family: var(--font-display);
   font-weight: 700;
   letter-spacing: -0.02em;
   text-decoration: none;
   color: var(--text);
   font-size: 17px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+/* In an app it reads as a button: a glass pill that lifts on hover. */
+.topbar-brand-home {
+  margin-left: 0;
+  font-size: 15px;
+  background: var(--glass-bg);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-edge), 0 1px 2px rgba(20, 16, 8, 0.06);
+}
+.topbar-brand-home:hover {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--shadow-card);
+}
+.topbar-brand:focus-visible,
+.topbar-user:focus-visible,
+.user-menu-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .topbar-user {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 4px 6px 4px 4px;
+  max-width: 280px;
+  height: 40px;
+  padding: 0 12px 0 4px;
   border-radius: var(--radius-pill);
   background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-card), var(--glass-edge);
+  font: inherit;
   font-size: 14px;
+  font-weight: 500;
   color: var(--text);
+  cursor: pointer;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.topbar-user:hover,
+.topbar-user[aria-expanded="true"] {
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+.topbar-user > svg {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+.topbar-user[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.topbar-email {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-menu {
+  position: relative;
+}
+.user-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 60;
+  width: min(280px, calc(100vw - 32px));
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+}
+.user-menu-head {
+  display: grid;
+  padding: 8px 10px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+.user-menu-head strong {
+  overflow-wrap: anywhere;
+}
+.user-menu-head span {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.user-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.user-menu-item:hover {
+  background: var(--bg);
+}
+.user-menu-item > svg {
+  color: var(--text-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .topbar-brand,
+  .topbar-user,
+  .topbar-user > svg {
+    transition: none;
+  }
 }
 
 /* Home (owner, 2026-11-22): the apps only, centred, four to a row (rows
@@ -478,6 +616,116 @@
   padding: 0;
   max-width: none !important;
   margin: 0;
+}
+/* The quick app switcher (shell/AppRail.tsx): a slim tab on the left
+   edge that opens into a column of app marks. The frame keeps a 96px
+   gutter on the left (less when the page is centred with room to spare)
+   so the open rail never touches the app's own nav. */
+@media (min-width: 641px) {
+  .page.app-frame {
+    padding-left: max(var(--space-5), calc(96px - max(0px, (100vw - 1320px) / 2)));
+  }
+}
+.app-rail {
+  position: fixed;
+  left: 0;
+  top: 88px;
+  z-index: 9;
+  display: flex;
+  align-items: flex-start;
+}
+.app-rail-handle {
+  position: relative;
+  width: 16px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.app-rail-handle::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 8px;
+  bottom: 8px;
+  width: 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  transition: background-color 0.15s ease;
+}
+.app-rail-handle:hover::before,
+.app-rail-open .app-rail-handle::before {
+  background: var(--accent);
+}
+.app-rail-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.app-rail-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  border-radius: 14px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-edge), var(--shadow-card);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-12px);
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s linear 0.16s;
+}
+.app-rail-open .app-rail-list {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+.app-rail-item {
+  --tile: var(--accent);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: var(--tile);
+  background: color-mix(in srgb, var(--tile) 12%, transparent);
+  transition: background-color 0.15s ease;
+}
+.app-rail-item:hover {
+  background: color-mix(in srgb, var(--tile) 24%, transparent);
+}
+.app-rail-item[aria-current="page"] {
+  color: #fff;
+  background: var(--tile);
+}
+.app-rail-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-rail-list,
+  .app-rail-handle::before,
+  .app-rail-item {
+    transition: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .app-rail-list {
+    background: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (max-width: 640px) {
+  .app-rail {
+    display: none;
+  }
 }
 .app-frame-title {
   display: flex;
@@ -1587,7 +1835,8 @@
   align-items: center;
   gap: var(--space-2);
   height: 48px;
-  padding: 0 18px 0 14px;
+  /* The 30px mark sits centred in the pill's round end (48px tall). */
+  padding: 0 18px 0 9px;
   border: none;
   border-radius: var(--radius-pill);
   background: var(--ink-bg);
@@ -1600,6 +1849,7 @@
 .guss-fab:hover { transform: translateY(-1px); }
 .guss-fab:active { transform: scale(0.98); }
 .guss-fab-open { width: 48px; padding: 0; justify-content: center; }
+.guss-fab > svg, .guss-avatar > svg { display: block; flex: none; }
 .guss-fab:focus-visible, .guss-icon-btn:focus-visible, .guss-chip:focus-visible, .guss-send:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -1785,7 +2035,8 @@
   .topbar-right { gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
   .topbar-label, .topbar-email { display: none; }
   .topbar-right .btn-pill { padding-left: 0; padding-right: 0; width: 36px; justify-content: center; }
-  .topbar-user { padding: 3px; }
+  .topbar-user { padding: 0 8px 0 4px; }
+  .topbar-brand-home { padding-right: 12px; }
 }
 
 .guss-mic {
@@ -1979,6 +2230,13 @@
 }
 .hub-icon img {
   object-fit: contain;
+  border-radius: 6px;
+}
+/* A 16px site icon (Pesapal publishes no larger square mark): shown at
+   its own size, sharp, rather than blown up and blurred. */
+.hub-icon img[src$=".ico"] {
+  width: 16px;
+  height: 16px;
 }
 .hub-dot {
   flex: none;

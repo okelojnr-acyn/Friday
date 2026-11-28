@@ -5,6 +5,7 @@ import { useAuth } from "../lib/auth";
 import { gussChat, gussReport, gussStatus, listGussVoids } from "../lib/guss";
 import { useMyPermissions } from "../lib/permissions";
 import { Icon } from "./Icon";
+import { GussMark } from "./GussMark";
 
 type Line = { from: "you" | "guss" | "error"; text: string };
 
@@ -138,7 +139,7 @@ function DemoGuss() {
         <section className="guss-panel" role="dialog" aria-label="Guss, your shop assistant">
           <header className="guss-head">
             <span className="guss-avatar" aria-hidden>
-              <Icon name="sparkle" size={16} />
+              <GussMark size={26} />
             </span>
             <span className="guss-title">
               Guss
@@ -174,7 +175,7 @@ function DemoGuss() {
         aria-expanded={open}
         aria-label={open ? "Close Guss" : "Open Guss, shop assistant"}
       >
-        <Icon name={open ? "close" : "sparkle"} size={20} />
+        <GussMark size={30} />
         {!open && <span className="guss-fab-label">Guss</span>}
       </button>
     </>
@@ -307,7 +308,7 @@ function LiveGuss() {
         <section className="guss-panel" role="dialog" aria-label={t.role}>
           <header className="guss-head">
             <span className="guss-avatar" aria-hidden>
-              <Icon name="sparkle" size={16} />
+              <GussMark size={26} />
             </span>
             <span className="guss-title">
               Guss
@@ -431,7 +432,7 @@ function LiveGuss() {
         aria-expanded={open}
         aria-label={open ? t.close : t.open}
       >
-        <Icon name={open ? "close" : "sparkle"} size={20} />
+        <GussMark size={30} />
         {!open && <span className="guss-fab-label">Guss</span>}
       </button>
     </>

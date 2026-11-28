@@ -134,6 +134,14 @@ on. `shell/AppFrame.tsx` wraps every app route:
   page), only where a screen needs explaining. Never a banner.
 - **Pickers never dead-end**: a reference picker with no match offers
   "+ Add … as a new …" and picks it (Xero/QuickBooks quick-create).
+- **Switch apps from the left edge** (owner, 2026-11-28): inside an app
+  the Friday mark top-left says Home, and a slim tab on the far left
+  (`shell/AppRail.tsx`) opens a column of the person's app marks. Desktop
+  only; the frame keeps a left gutter so it never touches the app's rail.
+- **Marks**: Friday's is `ui/FridayMark.tsx` (Friday Host's block F with
+  an amber dot instead of the host's ring); Guss's is `ui/GussMark.tsx`.
+  Integration cards use each provider's own published mark, or a plain
+  tile when none exists; never a made-up one.
 - **People is an app**: Minions' admin side (pay details, payroll,
   claims, staff sales, meetings) sits in People's rail at `/people/*`.
   `/minions/` is only ever the staff PWA, which staff are sent to.

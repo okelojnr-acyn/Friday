@@ -6,6 +6,7 @@ import { APP_ICONS } from "../ui/AppTile";
 import { AppMark } from "../ui/AppMark";
 import { Icon } from "../ui/Icon";
 import { navForPath, type NavItem } from "./appNav";
+import { AppRail } from "./AppRail";
 
 const ActiveNav = createContext<NavItem | null>(null);
 
@@ -43,6 +44,7 @@ export function AppFrame() {
 
   return (
     <div className="page app-frame">
+      <AppRail current={nav.app} />
       <div className="hub">
         <nav className="hub-nav" aria-label={nav.label}>
           <Link to={nav.sections[0][1][0].to} className="app-frame-title">
