@@ -502,6 +502,24 @@ async def test_stock_counted_in_and_out_reach_the_books_at_cost(client, kernel_a
     assert lines[await _account_id(client, "5100")] == [130000, 0]
 
 
+async def test_imported_opening_stock_and_its_undo_book_against_equity(client, kernel_auth_header, principal):
+    """Opening stock brought in by an import is the owner's (Dr Inventory,
+    Cr Owner's Equity); undoing the import reverses that, not a loss."""
+    for value in (50000, -50000):
+        body = {"id": str(uuid.uuid4()), "org_id": principal.org_id,
+                "payload": {"product_name": "Sugar", "delta": value / 5000, "value_cents": value, "reason": "manual_adjustment", "opening": True}}
+        assert (await client.post("/internal/webhooks/stock-adjusted", headers=kernel_auth_header, json=body)).status_code == 204
+    lines = {}
+    for e in await _journal_entries(client):
+        for line in e["lines"]:
+            lines.setdefault(line["account_id"], [0, 0])
+            lines[line["account_id"]][0] += line["debit_cents"]
+            lines[line["account_id"]][1] += line["credit_cents"]
+    assert lines[await _account_id(client, "1400")] == [50000, 50000]
+    assert lines[await _account_id(client, "3000")] == [50000, 50000]
+    assert await _account_id(client, "5100") not in lines
+
+
 async def test_payroll_with_payslips_books_gross_net_and_what_is_owed(client, kernel_auth_header, principal):
     """KES 100,000 gross (HR plan phase 2): Dr salaries 100,000 and the
     employer's 7,500; Cr cash the net, and PAYE, NSSF, SHIF, Housing Levy owed."""

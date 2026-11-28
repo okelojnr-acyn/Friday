@@ -4,7 +4,7 @@ import { api } from "./api";
  * (friday_common/importer.py); an old database is read through the
  * kernel (kernel/internal/importsource). */
 
-export type ImportFieldKind = "text" | "email" | "phone" | "cents" | "int" | "bool";
+export type ImportFieldKind = "text" | "email" | "phone" | "cents" | "int" | "decimal" | "bool";
 
 export interface ImportField {
   name: string;
@@ -39,7 +39,7 @@ export interface SourceRow {
 
 /** Apps that offer imports today. An app that isn't installed (or is
  * down) is skipped rather than failing the page. */
-const IMPORT_APPS = ["invoicing", "inventory"];
+const IMPORT_APPS = ["invoicing", "inventory", "minions"];
 
 export async function listImportTargets(): Promise<ImportTarget[]> {
   const lists = await Promise.all(

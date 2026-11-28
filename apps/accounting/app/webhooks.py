@@ -219,7 +219,8 @@ async def stock_adjusted(body: dict, session: AsyncSession = Depends(get_session
     """Subscribed to inventory.stock.adjusted: stock counted in or out by
     hand, at cost. In: Dr Inventory Asset, Cr Owner's Equity (stock put
     into the business without a purchase order). Out: Dr Stock losses,
-    Cr Inventory Asset (plan 20.2 #1)."""
+    Cr Inventory Asset (plan 20.2 #1). Imported opening stock taken back
+    out (`opening`, an import undone) is Dr Owner's Equity instead."""
     payload = body.get("payload", {})
     org_id = uuid.UUID(body["org_id"])
     await set_org_context(session, str(org_id))
@@ -230,7 +231,8 @@ async def stock_adjusted(body: dict, session: AsyncSession = Depends(get_session
         return
     await ensure_default_accounts(session, org_id, commit=False)
     inventory_asset = await get_account_by_code(session, org_id, "1400")
-    other = await get_account_by_code(session, org_id, "3000" if value > 0 else "5100")
+    # Imported opening stock, and its undo, are the owner's both ways.
+    other = await get_account_by_code(session, org_id, "3000" if value > 0 or payload.get("opening") else "5100")
     now = datetime.now(UTC)
     name = payload.get("product_name") or "stock"
     word = "in" if value > 0 else "out"

@@ -8,8 +8,6 @@ with the `apiKey` header, the same request AT's own SDKs send. See
 INTEGRATIONS.md#sms-africas-talking and apps/invoicing/app/sms.py.
 """
 
-import re
-
 import httpx
 
 from .base import SmsProvider
@@ -19,28 +17,6 @@ SANDBOX = "https://api.sandbox.africastalking.com"
 # Processed, Sent, Queued; anything else (403 InvalidPhoneNumber, 405
 # InsufficientBalance...) wasn't sent.
 ACCEPTED = (100, 101, 102)
-
-
-def e164(raw: str, country: str = "254") -> str:
-    """+254712345678 from 0712 345 678, 254712..., +254..., 00254... or
-    712345678; "" when it isn't a phone number (wrong length, letters, a
-    Kenyan number that isn't a mobile)."""
-    s = re.sub(r"[\s().-]", "", raw or "")
-    if s.startswith("00"):
-        s = "+" + s[2:]
-    if s.startswith("+"):
-        d = s[1:]
-    elif s.startswith("0"):
-        d = country + s[1:]
-    elif s.startswith(country):
-        d = s
-    else:
-        d = country + s
-    if not d.isdigit() or not 10 <= len(d) <= 15:
-        return ""
-    if d.startswith("254") and not re.fullmatch(r"254[17]\d{8}", d):
-        return ""
-    return "+" + d
 
 
 def fit_sms(text: str, limit: int = 160) -> str:

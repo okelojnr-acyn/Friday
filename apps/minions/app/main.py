@@ -42,6 +42,7 @@ from friday_common.integrations import (
     IntegrationConfigUnavailable,
     PaystackProvider,
 )
+from friday_common.importer import ImportField, ImportTarget, import_router
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -281,8 +282,9 @@ async def _resolve_my_employee(session: AsyncSession, principal: Principal) -> E
     if employee is not None:
         return employee
 
+    # Never by an empty email: imported staff without one aren't anyone's.
     rows = await session.execute(
-        select(Employee).where(Employee.org_id == _org(principal), Employee.email == principal.email)
+        select(Employee).where(Employee.org_id == _org(principal), Employee.email == principal.email, Employee.email != "")
     )
     employee = rows.scalars().first()
     if employee is None:
@@ -951,7 +953,7 @@ async def create_employee(
         raise HTTPException(422, f"status must be one of {EMPLOYEE_STATUSES}")
     _statutory_numbers(body)
     existing = await session.execute(
-        select(Employee).where(Employee.org_id == _org(principal), Employee.email == body.email)
+        select(Employee).where(Employee.org_id == _org(principal), Employee.email == body.email, Employee.email != "")
     )
     if existing.scalars().first() is not None:
         raise HTTPException(409, f"an employee with email {body.email!r} already exists")
@@ -2053,6 +2055,58 @@ async def end_my_cover(principal: Principal = Depends(get_current_principal), se
 
 
 app.include_router(employees_router)
+
+
+async def _import_employee(session: AsyncSession, principal: Principal, values: dict) -> dict:
+    """The same checks as adding someone by hand; never a Friday login."""
+    if "pay_frequency" in values:
+        values["pay_frequency"] = values["pay_frequency"].lower() or "monthly"
+        if values["pay_frequency"] not in PAY_FREQUENCIES:
+            raise ValueError("Pay frequency: weekly, biweekly or monthly")
+    if values.get("kra_pin"):
+        values["kra_pin"] = values["kra_pin"].upper()
+        if not _KRA_PIN.match(values["kra_pin"]):
+            raise ValueError("KRA PIN: looks like A012345678Z")
+    if "id_number" in values:  # Friday Host's name for the national ID column
+        values["national_id"] = values.pop("id_number")
+    if values.get("national_id") and not values["national_id"].isdigit():
+        raise ValueError("ID number: digits only")
+    return values
+
+
+app.include_router(
+    import_router(
+        [
+            ImportTarget(
+                "employee",
+                "Staff",
+                "employees",
+                (
+                    ImportField("name", "Name", required=True),
+                    ImportField("phone", "Phone", "phone"),
+                    ImportField("email", "Email", "email"),
+                    ImportField("job_title", "Job title"),
+                    ImportField("department", "Department"),
+                    ImportField("pay_rate_cents", "Pay", "cents"),
+                    ImportField("pay_frequency", "Pay frequency"),
+                    ImportField("id_number", "ID number"),
+                    ImportField("kra_pin", "KRA PIN"),
+                ),
+                # Signed in, paid, claimed, sold, on leave or asked to spend.
+                in_use=(
+                    "t.user_id <> ''"
+                    " OR EXISTS (SELECT 1 FROM payroll_lines x WHERE x.employee_id = t.id)"
+                    " OR EXISTS (SELECT 1 FROM expense_claims x WHERE x.employee_id = t.id)"
+                    " OR EXISTS (SELECT 1 FROM employee_sales x WHERE x.employee_id = t.id)"
+                    " OR EXISTS (SELECT 1 FROM salary_advances x WHERE x.employee_id = t.id)"
+                    " OR EXISTS (SELECT 1 FROM time_off x WHERE x.employee_id = t.id)"
+                    " OR EXISTS (SELECT 1 FROM spend_requests x WHERE x.employee_id = t.id)"
+                ),
+                resolve=_import_employee,
+            )
+        ]
+    )
+)
 app.include_router(me_router)
 app.include_router(expense_claims_router)
 app.include_router(payroll_router)

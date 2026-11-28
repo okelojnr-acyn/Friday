@@ -97,5 +97,8 @@ async def test_imports_stay_inside_the_org(client, as_principal, principal):
 async def test_targets_describe_the_fields(client, as_principal, principal):
     as_principal(replace(principal, role="admin"))
     targets = {t["entity"]: t for t in (await client.get("/import/targets")).json()}
-    assert set(targets) == {"product", "supplier"}
+    assert set(targets) == {"product", "supplier", "opening_stock"}
     assert {"name": "price_cents", "label": "Price", "kind": "cents", "required": False} in targets["product"]["fields"]
+    assert {f["name"] for f in targets["product"]["fields"]} >= {"unit", "description"}
+    stock = {f["name"]: (f["kind"], f["required"]) for f in targets["opening_stock"]["fields"]}
+    assert stock == {"product": ("text", True), "warehouse": ("text", False), "qty": ("decimal", True), "cost_cents": ("cents", False)}

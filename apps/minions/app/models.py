@@ -42,6 +42,9 @@ class Employee(Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     email: Mapped[str] = mapped_column(Text, nullable=False)
     department: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Brought in by imports (0021); phone in E.164.
+    phone: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    job_title: Mapped[str] = mapped_column(Text, nullable=False, default="")
     pay_rate_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     pay_frequency: Mapped[str] = mapped_column(String(16), nullable=False, default="monthly")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
