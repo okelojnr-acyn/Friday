@@ -88,8 +88,11 @@ async def test_adapter_retries_a_5xx_once_only_and_rejects_a_refused_number():
 @pytest.fixture
 def texts(monkeypatch):
     """SMS connected (cap 200), the business is "Duka" in KES; texts land here."""
-    sent = []
-    state = {"config": {"username": "duka", "api_key": "k"}, "fail": False}
+    class Sent(list):
+        state = {"config": {"username": "duka", "api_key": "k"}, "fail": False}
+
+    sent = Sent()
+    state = sent.state
 
     class Fake:
         def __init__(self, config):
@@ -114,7 +117,6 @@ def texts(monkeypatch):
     monkeypatch.setattr(sms, "sms_config", config)
     monkeypatch.setattr(sms, "business", business)
     monkeypatch.setattr(sms, "get_integration_config", no_integration)
-    sent.state = state  # type: ignore[attr-defined]
     return sent
 
 
