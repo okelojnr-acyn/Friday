@@ -37,14 +37,15 @@ router = APIRouter(prefix="/shop", tags=["shop"])
 
 
 async def announce(session: AsyncSession, o: ShopOrder) -> None:
-    """Tells the shopper (the kernel emails them, Local "shopmail") when an
-    order is placed, paid, ready or cancelled. In the order's transaction."""
-    if o.status == "completed" or not o.email:
+    """Tells the shopper when an order is placed, paid, ready or cancelled:
+    the kernel emails them (Local "shopmail") and Invoicing texts their
+    phone if the business connected SMS. In the order's transaction."""
+    if o.status == "completed" or not (o.email or o.phone):
         return
     await publish_event(
         "inventory.shop_order.updated",
         str(o.org_id),
-        {"number": o.number, "status": o.status, "email": o.email, "customer_name": o.customer_name,
+        {"number": o.number, "status": o.status, "email": o.email, "phone": o.phone, "customer_name": o.customer_name,
          "fulfilment": o.fulfilment, "total_cents": o.total_cents},
         session=session,
     )

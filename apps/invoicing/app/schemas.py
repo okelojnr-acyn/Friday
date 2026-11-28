@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 class CustomerCreate(BaseModel):
     name: str = Field(min_length=1)
     email: str = ""
+    phone: str = Field(default="", max_length=20)
     company: str = ""
     payment_terms_days: int = 30
     credit_limit_cents: int | None = Field(default=None, ge=0)
@@ -18,6 +19,7 @@ class CustomerUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1)
     email: str | None = None
+    phone: str | None = Field(default=None, max_length=20)
     company: str | None = None
     payment_terms_days: int | None = Field(default=None, ge=0)
     credit_limit_cents: int | None = Field(default=None, ge=0)
@@ -28,6 +30,7 @@ class CustomerOut(BaseModel):
     org_id: uuid.UUID
     name: str
     email: str
+    phone: str = ""
     company: str
     payment_terms_days: int
     credit_limit_cents: int | None = None

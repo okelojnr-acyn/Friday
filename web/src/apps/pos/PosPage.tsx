@@ -6,6 +6,7 @@ import { fetchProductCatalog, shortWarning, type Product } from "../../lib/inven
 import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
 import type { PosRegister, PosShift } from "../../lib/posApi";
 import { listIntegrations } from "../../lib/integrations";
+import { SMS_PROVIDER, textReceipt } from "../../lib/sms";
 import {
   cancelPosSale,
   offeredMethods,
@@ -205,6 +206,22 @@ export function PosPage({
     setPaid({ change: 0, total: tillPart + flow.amountCents, drawer: drawerNote, receipt });
   }
   const [connected, setConnected] = useState<string[]>([]);
+  // The paid screen's "SMS receipt" (only when SMS is connected).
+  const [receiptPhone, setReceiptPhone] = useState("");
+  const [smsNote, setSmsNote] = useState<string | null>(null);
+  const [smsBusy, setSmsBusy] = useState(false);
+
+  async function smsReceipt(number: string) {
+    setSmsBusy(true);
+    setError(null);
+    try {
+      setSmsNote(`Receipt texted to ${(await textReceipt(number, receiptPhone.trim())).sent_to}`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not text the receipt");
+    } finally {
+      setSmsBusy(false);
+    }
+  }
 
   useEffect(() => {
     listIntegrations()
@@ -780,6 +797,34 @@ export function PosPage({
                 {paid.drawer}
               </div>
             ) : null}
+            {connected.includes(SMS_PROVIDER) && paid.receipt ? (
+              <form
+                style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (paid.receipt) void smsReceipt(paid.receipt.number);
+                }}
+              >
+                <input
+                  className="till-input"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="off"
+                  aria-label="Customer's phone, for a receipt by SMS"
+                  placeholder="Customer's phone, 0712 345 678"
+                  value={receiptPhone}
+                  onChange={(e) => (setReceiptPhone(e.target.value), setSmsNote(null))}
+                />
+                <button type="submit" className="till-btn" disabled={smsBusy || !receiptPhone.trim()}>
+                  {smsBusy ? "Texting…" : "SMS receipt"}
+                </button>
+              </form>
+            ) : null}
+            {smsNote ? (
+              <div className="till-chip ok" role="status" style={{ justifySelf: "center" }}>
+                {smsNote}
+              </div>
+            ) : null}
             {error ? (
               <div className="till-error" style={{ margin: 0 }}>
                 {error}
@@ -803,7 +848,7 @@ export function PosPage({
               >
                 Print receipt
               </button>
-              <button type="button" className="till-btn primary" autoFocus onClick={() => (setPaid(null), setError(null))}>
+              <button type="button" className="till-btn primary" autoFocus onClick={() => (setPaid(null), setError(null), setReceiptPhone(""), setSmsNote(null))}>
                 New order
               </button>
             </div>

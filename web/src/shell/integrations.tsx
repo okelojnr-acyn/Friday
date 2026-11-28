@@ -158,6 +158,23 @@ export const PROVIDERS: ProviderDescriptor[] = [
     fields: [{ key: "webhook_url", label: "Incoming webhook URL", placeholder: "https://hooks.slack.com/…" }],
   },
   {
+    key: "africastalking",
+    label: "SMS (Africa's Talking)",
+    icon: "message-circle",
+    group: "Talk to customers",
+    blurb:
+      "Texts customers from your own Africa's Talking account: online shop orders when they're placed, paid, ready and cancelled (if the shopper gave a phone), an invoice's pay link when you choose Text it, and a till receipt when the cashier types a number. One text per event, at most the daily limit below (200 if empty). Username \"sandbox\" uses Africa's Talking's free test sandbox. For delivery reports, paste the URL below as the SMS delivery reports callback in Africa's Talking.",
+    codeReady: true,
+    docAnchor: "sms-africas-talking",
+    webhook: "paste",
+    fields: [
+      { key: "username", label: "Username", placeholder: "sandbox" },
+      { key: "api_key", label: "API key", secret: true },
+      { key: "sender_id", label: "Sender ID (optional, once approved)", placeholder: "MYSHOP" },
+      { key: "daily_cap", label: "Most texts a day (optional)", placeholder: "200" },
+    ],
+  },
+  {
     key: "google_calendar",
     label: "Google Calendar",
     logo: "/integrations/google_calendar.svg",

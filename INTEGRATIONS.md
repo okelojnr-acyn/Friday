@@ -20,7 +20,7 @@ How it fits together:
    is kept 60 s per process; "not connected" isn't kept.
 3. An **adapter** (`packages/py-common/friday_common/integrations/*.py`)
    wraps the provider's API behind a small interface in `base.py`:
-   `PaymentProvider`, `ChatProvider`, `EmailProvider`,
+   `PaymentProvider`, `ChatProvider`, `EmailProvider`, `SmsProvider`,
    `CalendarProvider`, `WalletProvider`, `MarketDataProvider`.
 
 Each card shows the apps it works in; its settings list "What it does in
@@ -142,6 +142,48 @@ Update in Friday Host to use …" instead of saving a key nothing reads.
 - Best effort: no Resend, or no customer email, means no email; it never
   fails the request. Separate from the kernel's own SMTP mail (login
   codes only).
+
+### SMS (Africa's Talking)
+
+The "SMS provider decision" for shopper notifications (2026-11-28):
+Africa's Talking, bring-your-own account like Resend.
+
+- Adapter: `friday_common/integrations/africastalking.py`
+  (`AfricasTalkingProvider`, implementing `SmsProvider`), plus `e164()`
+  (phone numbers to `+254...`, rejects non-numbers and Kenyan
+  non-mobiles) and `fit_sms()` (one 160-character part).
+- Request: `POST https://api.africastalking.com/version1/messaging`,
+  form-encoded `username`, `to`, `message`, optional `from`, header
+  `apiKey`, `Accept: application/json` (as AT's own SDKs send it).
+  Username `sandbox` goes to `api.sandbox.africastalking.com`. Recipient
+  status codes 100/101/102 are sent; anything else raises.
+- Config: `username`, `api_key` (secret), `sender_id` (optional: an
+  approved alphanumeric sender ID; empty uses AT's shared one),
+  `daily_cap` (optional, default 200 texts per rolling day).
+- Call sites (`apps/invoicing/app/sms.py`), each a no-op when SMS isn't
+  connected:
+  - online shop orders: the kernel sends `inventory.shop_order.updated`
+    to `/internal/webhooks/shop-order-sms` as well as the shopper's email;
+    placed, paid, ready (collect or on its way) and cancelled are texted
+    to the phone the shopper gave;
+  - invoices: `POST /invoices/{id}/sms` texts a sent invoice's balance
+    and pay link (the pay request's page, else a new Paystack page) to a
+    typed number or the customer's saved phone (customers have a phone
+    now). The invoice's "sent" screen and its pay-request panel offer it;
+  - till receipts: `POST /pos/sales/{number}/sms` from the till's Paid
+    screen: shop, receipt number, total and KRA's check link once filed.
+- Cost control: one text per event (`sms_messages`, unique `key` per
+  business: order and state, invoice and number, sale and number), the
+  daily cap, one part where it fits (links are never cut), and one retry
+  on a 5xx only. A failed send frees its key so staff can try again; the
+  shop webhook always answers 200, so the kernel never retries a text.
+- Delivery reports (optional): paste the URL shown in Apps & integrations
+  (`<kernel>/external/webhooks/africastalking?org=<business id>`) as the
+  SMS delivery reports callback in AT's dashboard; it sets `status` on
+  that business's message by AT's message id, nothing else.
+- Texts are signed with the business's name and use its currency, from
+  the kernel's `GET /internal/orgs/{id}/time-zone` (now also returns
+  `name` and `currency`); an older kernel just leaves the name off.
 
 ## Tell the team
 
