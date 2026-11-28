@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../../lib/api";
 import { getIntegration, setIntegration } from "../../lib/integrations";
+import { apiReady } from "../../shell/integrations";
 import {
   fetchTransactions,
+  fetchWalletProvider,
   fetchWallets,
   refreshTransactionStatus,
   refreshWallets,
@@ -23,7 +25,9 @@ import { Icon } from "../../ui/Icon";
  * Wallet/Transaction lists are still reachable at /web3/wallet and
  * /web3/transaction through the normal schema-driven screens. */
 export function TreasuryPage() {
-  const [connected, setConnected] = useState<boolean | null>(null);
+  // Which wallet the Treasury uses: Flow, or the legacy Acyn Wallet.
+  const [provider, setProvider] = useState<"flow" | "acyn_wallet" | null | undefined>(undefined);
+  const connected = provider === undefined ? null : provider !== null;
   const [apiKey, setApiKey] = useState("");
   const [connecting, setConnecting] = useState(false);
 
@@ -34,16 +38,22 @@ export function TreasuryPage() {
 
   const [toAddress, setToAddress] = useState("");
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState("ETH");
+  const [currency, setCurrency] = useState("USDC");
   const [network, setNetwork] = useState("");
   const [reason, setReason] = useState("");
   const [submittingPayout, setSubmittingPayout] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    getIntegration("acyn_wallet")
-      .then((cred) => setConnected(cred.connected))
-      .catch(() => setConnected(false));
+    fetchWalletProvider()
+      .then((r) => setProvider(r.provider))
+      .catch((err) => {
+        // An older Web3 app (no /wallets/provider) only knows Acyn Wallet.
+        if (!(err instanceof ApiError && err.status === 404)) return setProvider(null);
+        getIntegration("acyn_wallet")
+          .then((cred) => setProvider(cred.connected ? "acyn_wallet" : null))
+          .catch(() => setProvider(null));
+      });
     fetchWallets().then(setWallets).catch(() => setWallets([]));
     fetchTransactions().then(setTransactions).catch(() => setTransactions([]));
   }, []);
@@ -53,11 +63,15 @@ export function TreasuryPage() {
     setConnecting(true);
     setError(null);
     try {
-      await setIntegration("acyn_wallet", { api_key: apiKey.trim() });
-      setConnected(true);
+      if (!(await apiReady("/api/web3/wallets/provider"))) {
+        setError("Press Update in Friday Host to use Flow.");
+        return;
+      }
+      await setIntegration("flow", { api_key: apiKey.trim() });
+      setProvider("flow");
       setApiKey("");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not connect Acyn Wallet");
+      setError(err instanceof ApiError ? err.message : "Could not connect Flow");
     } finally {
       setConnecting(false);
     }
@@ -111,6 +125,7 @@ export function TreasuryPage() {
   }
 
   const receiveAddress = wallets[0]?.address || "";
+  const walletName = provider === "acyn_wallet" ? "Acyn Wallet" : "Flow";
 
   return (
     <div className="page">
@@ -125,29 +140,28 @@ export function TreasuryPage() {
       {connected === false ? (
         <Card style={{ marginBottom: 16 }}>
           <div className="field-label" style={{ marginBottom: 8 }}>
-            <Icon name="key" size={13} /> Connect Acyn Wallet
+            <Icon name="key" size={13} /> Connect Flow
           </div>
           <p className="field-label" style={{ marginBottom: 10 }}>
-            Create a business account at Acyn Wallet, complete verification, and generate a partner API key
-            from its admin console -- paste it here. See INTEGRATIONS.md#acyn-wallet.
+            Flow holds your business's USDC; Friday shows the balances and asks Flow for payouts, which wait for
+            approval in Flow. Paste the partner API key from your Flow business account.
           </p>
           <div style={{ display: "flex", gap: 8 }}>
             <Input
-              placeholder="pk_live_..."
+              aria-label="Flow partner API key"
+              name="flow_api_key"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="pk_live_…"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               style={{ flex: 1 }}
             />
             <Button onClick={connect} disabled={connecting}>
-              {connecting ? "Connecting..." : "Connect"}
+              {connecting ? "Connecting…" : "Connect"}
             </Button>
           </div>
-          <p className="field-label" style={{ marginTop: 10 }}>
-            Don't have a business account yet?{" "}
-            <a href="https://b2bwallet.acyninnovation.com" target="_blank" rel="noopener">
-              Create one at Acyn Wallet <Icon name="arrow-up-right" size={11} />
-            </a>
-          </p>
         </Card>
       ) : null}
 
@@ -159,8 +173,7 @@ export function TreasuryPage() {
                 <Icon name="arrow-up-right" size={13} /> Receive
               </div>
               <p className="field-label" style={{ marginBottom: 8 }}>
-                Share this address to get paid -- Acyn Wallet's deposit watcher credits it automatically, no action
-                needed here.
+                Share this address to get paid: {walletName} credits deposits by itself, nothing to do here.
               </p>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <Input value={receiveAddress} readOnly style={{ flex: 1, fontFamily: "monospace" }} />
@@ -176,19 +189,12 @@ export function TreasuryPage() {
               <div className="field-label">
                 <Icon name="wallet" size={13} /> Balances
               </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <a href="https://b2bwallet.acyninnovation.com" target="_blank" rel="noopener">
-                  <Button size="sm" variant="ghost">
-                    Open Acyn Wallet <Icon name="arrow-up-right" size={11} />
-                  </Button>
-                </a>
-                <Button size="sm" variant="secondary" onClick={doRefreshWallets} disabled={refreshing}>
-                  {refreshing ? "Refreshing..." : "Refresh"}
-                </Button>
-              </div>
+              <Button size="sm" variant="secondary" onClick={doRefreshWallets} disabled={refreshing}>
+                {refreshing ? "Refreshing…" : "Refresh"}
+              </Button>
             </div>
             {wallets.length === 0 ? (
-              <div className="empty-state">No cached balances yet -- hit Refresh to pull from Acyn Wallet.</div>
+              <div className="empty-state">No balances yet: press Refresh to read them from {walletName}.</div>
             ) : (
               wallets.map((w) => (
                 <div key={w.id} className="pos-totals-row">
@@ -216,17 +222,17 @@ export function TreasuryPage() {
                 <Input value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} style={{ width: 80 }} />
               </FieldWrap>
               <FieldWrap label="Network">
-                <Input value={network} onChange={(e) => setNetwork(e.target.value)} style={{ width: 140 }} placeholder="base-sepolia" />
+                <Input value={network} onChange={(e) => setNetwork(e.target.value)} style={{ width: 140 }} placeholder="base" />
               </FieldWrap>
               <FieldWrap label="Reason">
                 <Input value={reason} onChange={(e) => setReason(e.target.value)} style={{ width: 160 }} />
               </FieldWrap>
             </div>
             <Button style={{ marginTop: 10 }} onClick={submitPayout} disabled={submittingPayout}>
-              {submittingPayout ? "Requesting..." : "Request payout"}
+              {submittingPayout ? "Requesting…" : "Request payout"}
             </Button>
             <p className="field-label" style={{ marginTop: 8 }}>
-              Never broadcasts directly -- queues into Acyn Wallet's own dual-control admin approval queue.
+              Nothing is sent from here: {walletName} queues the payout until it is approved there.
             </p>
           </Card>
 
@@ -244,7 +250,7 @@ export function TreasuryPage() {
                   </span>
                   <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
                     <Badge tone={statusTone(t.status)}>{t.status}</Badge>
-                    <Button size="sm" variant="ghost" onClick={() => pollStatus(t.id)}>
+                    <Button size="sm" variant="ghost" aria-label="Check status" onClick={() => pollStatus(t.id)}>
                       <Icon name="history" size={13} />
                     </Button>
                   </span>

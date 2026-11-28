@@ -10,11 +10,13 @@ INTEGRATIONS.md#google-calendar for the admin-facing side of this.
 
 Talks to Google's REST API directly over `httpx` rather than any Google
 API client library, consistent with this package's "no dependency we
-don't need" posture (see `stripe.py`). `create_event` refreshes a short-
-lived access token from the stored refresh_token on every call -- Google
-access tokens are ~1hr, there's no caching layer here worth the
-complexity for how infrequently Minions will call this.
+don't need" posture (see `stripe.py`). The access token (about an hour)
+is cached per process until a minute before it expires, so a calendar
+change costs one Google call, not two.
 """
+
+import hashlib
+import time
 
 import httpx
 
@@ -22,6 +24,11 @@ from .base import CalendarProvider
 
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+
+# sha256(client_id, refresh_token) -> (access_token, monotonic expiry).
+# Keyed by a hash so the refresh token itself isn't a dict key; a new
+# consent (new refresh token) gets a new entry.
+_token_cache: dict[str, tuple[str, float]] = {}
 
 
 class GoogleCalendarProvider(CalendarProvider):
@@ -31,6 +38,10 @@ class GoogleCalendarProvider(CalendarProvider):
         self.refresh_token = config["refresh_token"]
 
     async def _access_token(self, client: httpx.AsyncClient) -> str:
+        key = hashlib.sha256(f"{self.client_id}:{self.refresh_token}".encode()).hexdigest()
+        cached = _token_cache.get(key)
+        if cached and cached[1] > time.monotonic():
+            return cached[0]
         resp = await client.post(
             GOOGLE_TOKEN_URL,
             data={
@@ -41,7 +52,9 @@ class GoogleCalendarProvider(CalendarProvider):
             },
         )
         resp.raise_for_status()
-        return resp.json()["access_token"]
+        body = resp.json()
+        _token_cache[key] = (body["access_token"], time.monotonic() + int(body.get("expires_in", 3600)) - 60)
+        return body["access_token"]
 
     async def create_event(self, title: str, start_iso: str, end_iso: str, attendees: list[str]) -> dict:
         async with httpx.AsyncClient(timeout=10.0) as client:

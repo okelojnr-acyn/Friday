@@ -3,7 +3,7 @@
 A small, focused business suite — CRM, Invoicing, Projects & Helpdesk,
 Inventory, a POS register with barcode scanning, and a Web3 business
 wallet — on a shared kernel, with a documented pattern for connecting
-third-party tools (Stripe, Slack, Calendly, and more). See `PRD.md` for
+third-party tools (Paystack, Slack, Google Calendar, and more). See `PRD.md` for
 the product scope, `DESIGN.md` for the product philosophy,
 `ARCHITECTURE.md` for how the pieces fit together, `INTEGRATIONS.md` for
 connecting (or finishing) a third-party provider,

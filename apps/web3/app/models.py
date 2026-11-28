@@ -12,10 +12,10 @@ class Base(DeclarativeBase):
 
 class Wallet(Base):
     """A cached mirror of one network's treasury balance on the org's
-    connected wallet provider (Acyn Wallet, today). Refreshed on demand
+    connected wallet provider (Flow, or the legacy Acyn Wallet). Refreshed on demand
     (`POST /wallets/refresh`), never polled on a schedule -- consistent
     with "no message broker, no cron" elsewhere in Friday. The provider
-    (Acyn Wallet, via Turnkey custody) is the source of truth; this table
+    (Flow, which custodies) is the source of truth; this table
     exists so the dashboard has something to render without an API round
     trip on every page load."""
 

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { ApiError } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { deleteIntegration, getIntegration, setIntegration, startGoogleCalendarOAuth } from "../lib/integrations";
 import { Button } from "../ui/Button";
-import { FieldWrap, Input } from "../ui/Field";
+import { FieldWrap, Input, Select } from "../ui/Field";
 import type { IconName } from "../ui/Icon";
 
 export interface ProviderField {
@@ -10,6 +10,17 @@ export interface ProviderField {
   label: string;
   secret?: boolean;
   placeholder?: string;
+  /** A choice instead of free text; the first option is the default. */
+  options?: { value: string; label: string }[];
+}
+
+/** Sections on Apps & integrations, by the job a provider does. */
+export type ProviderGroup = "Get paid" | "Pay out" | "Tell customers" | "Tell the team" | "Schedule" | "Money & web3";
+
+/** One real job a provider does in a Friday app once it's connected. */
+export interface ProviderPower {
+  app: string;
+  does: string;
 }
 
 export interface ProviderDescriptor {
@@ -18,10 +29,10 @@ export interface ProviderDescriptor {
   /** The provider's own mark in /integrations/ (Simple Icons or its site icon). */
   logo?: string;
   icon: IconName;
-  /** Section on Apps & integrations. */
-  group: string;
+  group: ProviderGroup;
   blurb: string;
-  codeReady: boolean;
+  /** What it does in Friday, app by app; the card shows the apps. */
+  powers: ProviderPower[];
   docAnchor: string;
   /** Payment events: "paste" shows this Friday's webhook URL to paste into
    * the provider; "automatic" means Friday registers it itself (Pesapal). */
@@ -30,10 +41,15 @@ export interface ProviderDescriptor {
   // google_calendar only: "Connect with Google" turns a saved client
   // id/secret into a refresh_token (kernel google_oauth.go).
   oauth?: boolean;
+  /** Shown only to a business that already has it connected. */
+  legacy?: boolean;
+  /** An app route only an up-to-date Friday answers. Connecting checks it
+   * first: the web goes live before the owner presses Update. */
+  needsApi?: string;
 }
 
-// One entry per provider INTEGRATIONS.md documents. codeReady ones have a
-// real adapter in friday_common.integrations; the rest are stubs.
+// One entry per provider INTEGRATIONS.md documents; each has a real
+// adapter in friday_common.integrations (Guss: kernel/internal/guss).
 export const PROVIDERS: ProviderDescriptor[] = [
   {
     key: "paystack",
@@ -43,11 +59,16 @@ export const PROVIDERS: ProviderDescriptor[] = [
     group: "Get paid",
     blurb:
       "Card, M-Pesa and bank payments at the till and as invoice pay links, in your own Paystack account. Paystack signs its webhooks with this same secret key, so there's no separate webhook secret. Add the webhook URL below in Paystack (Settings, API Keys & Webhooks) so payments show at once. Paystack allows one webhook URL per account: if your website uses the same account, put its webhook under \"Also send these events to\" and Friday passes its payments on. Paystack emails a receipt for every payment: to the customer when their email is known, else to the receipt email below, else to whoever is at the till.",
-    codeReady: true,
+    powers: [
+      { app: "Till", does: "Card and M-Pesa payments, and refunds when a sale is returned" },
+      { app: "Invoices", does: "Pay links, and pay requests emailed to the customer" },
+      { app: "Guss", does: "Debt pay links (/paylink) that mark the debt paid" },
+      { app: "Online shop", does: "Checkout" },
+    ],
     docAnchor: "paystack",
     webhook: "paste",
     fields: [
-      { key: "secret_key", label: "Secret key", secret: true, placeholder: "sk_live_..." },
+      { key: "secret_key", label: "Secret key", secret: true, placeholder: "sk_live_…" },
       { key: "receipt_email", label: "Receipt email (optional)", placeholder: "sales@yourshop.co.ke" },
       { key: "forward_to", label: "Also send these events to (optional)", placeholder: "https://your-website.example/paystack-webhook" },
     ],
@@ -58,8 +79,11 @@ export const PROVIDERS: ProviderDescriptor[] = [
     logo: "/integrations/pesapal.ico",
     icon: "credit-card",
     group: "Get paid",
-    blurb: "M-Pesa, Airtel and card checkout at the till.",
-    codeReady: true,
+    blurb: "M-Pesa, Airtel and card checkout through your own Pesapal account.",
+    powers: [
+      { app: "Till", does: "M-Pesa, Airtel and card checkout" },
+      { app: "Invoices", does: "Pay requests sent to the customer" },
+    ],
     docAnchor: "pesapal",
     webhook: "automatic",
     fields: [
@@ -73,23 +97,48 @@ export const PROVIDERS: ProviderDescriptor[] = [
     logo: "/integrations/stripe.svg",
     icon: "credit-card",
     group: "Get paid",
-    blurb: "Card payments on invoices.",
-    codeReady: true,
+    blurb: "Card payments on invoices, for businesses outside Kenya. Stripe doesn't take Kenyan merchants: in Kenya, use Paystack.",
+    powers: [
+      { app: "Invoices", does: "Card payment on an invoice" },
+      { app: "Invoices", does: "Stripe invoices emailed to the customer" },
+    ],
     docAnchor: "stripe",
     webhook: "paste",
     fields: [
-      { key: "publishable_key", label: "Publishable key", placeholder: "pk_live_..." },
-      { key: "secret_key", label: "Secret key", secret: true, placeholder: "sk_live_..." },
-      { key: "webhook_secret", label: "Webhook secret", secret: true, placeholder: "whsec_..." },
+      { key: "publishable_key", label: "Publishable key", placeholder: "pk_live_…" },
+      { key: "secret_key", label: "Secret key", secret: true, placeholder: "sk_live_…" },
+      { key: "webhook_secret", label: "Webhook secret", secret: true, placeholder: "whsec_…" },
+    ],
+  },
+  {
+    key: "resend",
+    label: "Resend",
+    logo: "/integrations/resend.svg",
+    icon: "mail",
+    group: "Tell customers",
+    blurb:
+      "Emails invoices and payment reminders to your customers. Verify your domain in Resend and set the From address on it: without one, Resend only delivers to your own Resend login, never to customers.",
+    powers: [
+      { app: "Invoices", does: "Emails the invoice when it's sent" },
+      { app: "Invoices", does: "Reminders 1, 7 and 14 days after the due date" },
+    ],
+    docAnchor: "resend",
+    fields: [
+      { key: "api_key", label: "API key", secret: true, placeholder: "re_…" },
+      { key: "from_email", label: "From address (on your verified domain)", placeholder: "Acme <billing@acme.co.ke>" },
     ],
   },
   {
     key: "guss",
     label: "Guss",
     icon: "sparkle",
-    group: "Talk to customers",
-    blurb: "Your shop assistant on WhatsApp and Telegram: sales, stock and expenses straight into Friday.",
-    codeReady: true,
+    group: "Tell the team",
+    blurb: "Your shop assistant on WhatsApp and Telegram: sales, stock and expenses straight into Friday, and alerts to the team.",
+    powers: [
+      { app: "Guss", does: "Records sales, stock, expenses and debts from chat into Friday" },
+      { app: "Approvals", does: "Telegram alerts for approvals, expense claims, tasks and meetings" },
+      { app: "Till", does: "The owner approves void requests from chat" },
+    ],
     docAnchor: "guss",
     fields: [
       { key: "url", label: "Guss address", placeholder: "https://shop-guss.tenants.fridayhost.dev" },
@@ -101,25 +150,11 @@ export const PROVIDERS: ProviderDescriptor[] = [
     label: "Slack",
     logo: "/integrations/slack.svg",
     icon: "message-circle",
-    group: "Talk to customers",
-    blurb: "Post to a channel when a deal is won, an invoice is paid or stock runs low.",
-    codeReady: true,
+    group: "Tell the team",
+    blurb: "Posts to a Slack channel when a deal is won or lost.",
+    powers: [{ app: "CRM", does: "A message when a deal is won or lost" }],
     docAnchor: "slack",
-    fields: [{ key: "webhook_url", label: "Incoming webhook URL", placeholder: "https://hooks.slack.com/..." }],
-  },
-  {
-    key: "resend",
-    label: "Resend",
-    logo: "/integrations/resend.svg",
-    icon: "mail",
-    group: "Talk to customers",
-    blurb: "Email invoices and receipts to customers.",
-    codeReady: true,
-    docAnchor: "resend",
-    fields: [
-      { key: "api_key", label: "API key", secret: true, placeholder: "re_..." },
-      { key: "from_email", label: "From address (optional)", placeholder: "Acme <billing@acme.com>" },
-    ],
+    fields: [{ key: "webhook_url", label: "Incoming webhook URL", placeholder: "https://hooks.slack.com/…" }],
   },
   {
     key: "google_calendar",
@@ -128,7 +163,7 @@ export const PROVIDERS: ProviderDescriptor[] = [
     icon: "calendar",
     group: "Schedule",
     blurb: "Meetings from Friday land on everyone's calendar.",
-    codeReady: true,
+    powers: [{ app: "People", does: "Meetings go on attendees' calendars; edits and cancellations follow" }],
     docAnchor: "google-calendar",
     oauth: true,
     fields: [
@@ -137,91 +172,79 @@ export const PROVIDERS: ProviderDescriptor[] = [
     ],
   },
   {
-    key: "calendly",
-    label: "Calendly",
-    logo: "/integrations/calendly.svg",
-    icon: "calendar",
-    group: "Schedule",
-    blurb: "Booking links.",
-    codeReady: false,
-    docAnchor: "calendly",
-    fields: [{ key: "api_key", label: "Personal access token", secret: true }],
+    key: "flow",
+    label: "Flow",
+    icon: "wallet",
+    group: "Money & web3",
+    blurb:
+      "Your business's USDC wallet. Friday shows its balances and asks Flow for payouts; Flow holds the funds, and every payout waits for approval there. Friday never holds wallet keys.",
+    powers: [
+      { app: "Treasury", does: "USDC balances, network by network" },
+      { app: "Treasury", does: "Send and payouts, each approved in Flow" },
+      { app: "People", does: "Staff crypto payouts: payroll, expense claims, salary advances" },
+    ],
+    docAnchor: "flow",
+    needsApi: "/api/web3/wallets/provider",
+    fields: [
+      { key: "api_key", label: "Partner API key", secret: true, placeholder: "pk_live_…" },
+      { key: "base_url", label: "API address (optional)", placeholder: "https://api.truebell.io" },
+    ],
   },
   {
     key: "acyn_wallet",
-    label: "Acyn Wallet",
+    label: "Acyn Wallet (being replaced by Flow)",
     icon: "wallet",
-    group: "Web3",
-    blurb: "A business wallet for stablecoin payments and payouts.",
-    codeReady: true,
+    group: "Money & web3",
+    blurb: "The old business wallet. Friday uses it only while Flow isn't connected; connect Flow to move over.",
+    powers: [
+      { app: "Treasury", does: "Balances and payouts, until Flow is connected" },
+      { app: "People", does: "Staff crypto payouts, until Flow is connected" },
+    ],
     docAnchor: "acyn-wallet",
-    fields: [{ key: "api_key", label: "Partner API key", secret: true, placeholder: "pk_live_..." }],
+    legacy: true,
+    fields: [{ key: "api_key", label: "Partner API key", secret: true, placeholder: "pk_live_…" }],
   },
   {
     key: "coingecko",
     label: "CoinGecko",
     logo: "/integrations/coingecko.png",
     icon: "trend-up",
-    group: "Web3",
-    blurb: "Crypto prices for the Web3 app. Works without a key.",
-    codeReady: true,
+    group: "Money & web3",
+    blurb:
+      "Crypto prices for the Web3 Market page, refreshed every 5 minutes. Works without a key; a free Demo key or a paid Pro key gives Friday its own CoinGecko limit.",
+    powers: [{ app: "Market", does: "Prices for your watchlist, and trending coins" }],
     docAnchor: "coingecko",
     // The watchlist is edited from the Web3 Market page, not here.
-    fields: [{ key: "api_key", label: "Pro API key (optional)", secret: true }],
-  },
-  {
-    key: "bridge",
-    label: "Bridge",
-    logo: "/integrations/bridge.png",
-    icon: "link-2",
-    group: "Web3",
-    blurb: "Move money between bank and stablecoins.",
-    codeReady: false,
-    docAnchor: "bridge",
-    fields: [{ key: "api_key", label: "API key", secret: true }],
-  },
-  {
-    key: "alchemy",
-    label: "Alchemy",
-    logo: "/integrations/alchemy.svg",
-    icon: "link-2",
-    group: "Web3",
-    blurb: "Read balances and transactions on-chain.",
-    codeReady: false,
-    docAnchor: "alchemy",
-    fields: [{ key: "api_key", label: "API key", secret: true }],
-  },
-  {
-    key: "turnkey",
-    label: "Turnkey",
-    logo: "/integrations/turnkey.png",
-    icon: "shield-check",
-    group: "Web3",
-    blurb: "Wallet key custody and signing.",
-    codeReady: false,
-    docAnchor: "turnkey",
     fields: [
-      { key: "api_public_key", label: "API public key" },
-      { key: "api_private_key", label: "API private key", secret: true },
-      { key: "organization_id", label: "Organization ID" },
-    ],
-  },
-  {
-    key: "atlas",
-    label: "MongoDB Atlas",
-    logo: "/integrations/atlas.svg",
-    icon: "database",
-    group: "Data",
-    blurb: "A managed database for forks that want one.",
-    codeReady: false,
-    docAnchor: "atlas",
-    fields: [
-      { key: "public_key", label: "Public key" },
-      { key: "private_key", label: "Private key", secret: true },
-      { key: "project_id", label: "Project ID" },
+      { key: "api_key", label: "API key (optional)", secret: true },
+      {
+        key: "plan",
+        label: "Key plan",
+        options: [
+          { value: "demo", label: "Demo (free)" },
+          { value: "pro", label: "Pro (paid)" },
+        ],
+      },
     ],
   },
 ];
+
+/** "Till · Invoices · Guss": the apps a provider works in, once each. */
+export function poweredApps(provider: ProviderDescriptor): string {
+  return [...new Set(provider.powers.map((p) => p.app))].join(" · ");
+}
+
+/** False when this Friday's apps are older than the web (404/405 on a
+ * route only the new ones have). True otherwise, so a passing error
+ * never blocks connecting. */
+export async function apiReady(path: string): Promise<boolean> {
+  try {
+    await api.get(path);
+    return true;
+  } catch (err) {
+    return !(err instanceof ApiError && (err.status === 404 || err.status === 405));
+  }
+}
 
 /** An integration's settings: its fields, Save, Disconnect, and Google's
  * connect button. The stored config is fetched only here (admin-only
@@ -263,6 +286,10 @@ export function ProviderEditor({
     setError(null);
     setNotice(null);
     try {
+      if (provider.needsApi && !connected && !(await apiReady(provider.needsApi))) {
+        setError(`Press Update in Friday Host to use ${provider.label}.`);
+        return;
+      }
       await setIntegration(provider.key, { ...rawConfig, ...values });
       setNotice("Saved.");
       onChanged();
@@ -306,21 +333,39 @@ export function ProviderEditor({
   }
 
   if (!canManage) return <p className="field-label">Only owners and admins change integrations.</p>;
-  if (loading) return <div className="spinner">Loading...</div>;
+  if (loading) return <div className="spinner">Loading…</div>;
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
-      {error ? <div className="error-banner">{error}</div> : null}
-      {notice ? <div className="field-label">{notice}</div> : null}
+      <div aria-live="polite" style={{ display: "contents" }}>
+        {error ? <div className="error-banner">{error}</div> : null}
+        {notice ? <div className="field-label">{notice}</div> : null}
+      </div>
       {provider.fields.map((f) => (
         <FieldWrap key={f.key} label={f.label}>
-          <Input
-            type={f.secret ? "password" : "text"}
-            autoComplete="off"
-            placeholder={f.placeholder}
-            value={values[f.key] ?? ""}
-            onChange={(e) => setValues((cur) => ({ ...cur, [f.key]: e.target.value }))}
-          />
+          {f.options ? (
+            <Select
+              name={f.key}
+              value={values[f.key] || f.options[0].value}
+              onChange={(e) => setValues((cur) => ({ ...cur, [f.key]: e.target.value }))}
+            >
+              {f.options.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <Input
+              name={f.key}
+              type={f.secret ? "password" : "text"}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={f.placeholder}
+              value={values[f.key] ?? ""}
+              onChange={(e) => setValues((cur) => ({ ...cur, [f.key]: e.target.value }))}
+            />
+          )}
         </FieldWrap>
       ))}
       {provider.oauth ? (
@@ -332,11 +377,11 @@ export function ProviderEditor({
       ) : null}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <Button size="sm" variant="primary" onClick={save} disabled={saving}>
-          {saving ? "Saving..." : connected ? "Save" : "Connect"}
+          {saving ? "Saving…" : connected ? "Save" : "Connect"}
         </Button>
         {provider.oauth ? (
           <Button size="sm" variant="primary" onClick={connectGoogle} disabled={saving || connecting || !canConnectGoogle}>
-            {connecting ? "Connecting..." : googleConnected ? "Reconnect with Google" : "Connect with Google"}
+            {connecting ? "Connecting…" : googleConnected ? "Reconnect with Google" : "Connect with Google"}
           </Button>
         ) : null}
         {connected ? (

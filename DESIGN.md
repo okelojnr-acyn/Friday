@@ -107,8 +107,8 @@ history log) — not as a general dark-mode toggle for the whole app.
 - **Integrations settings** — the same "one screen, one list" instinct as
   the Apps catalog, applied to third-party providers instead of Friday's
   own apps: `web/src/shell/IntegrationsSettingsPage.tsx` is one card per
-  provider (Stripe, Slack, Acyn Wallet, and the documented stubs — see
-  `INTEGRATIONS.md`), each with a connect/edit form shaped by that
+  provider (Paystack, Slack, Flow and the rest — see `INTEGRATIONS.md`;
+  each card names the apps it works in), each with a connect/edit form shaped by that
   provider's own config fields, backed by the kernel's credential store
   rather than a page per vendor.
 

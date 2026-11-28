@@ -81,6 +81,7 @@ async def test_payroll_takes_it_back_over_the_months(client, as_principal, princ
 
     monkeypatch.setattr("app.main.get_integration_config", fake_config)
     monkeypatch.setattr("app.main.AcynWalletProvider", FakeProvider)
+    monkeypatch.setattr("app.main.FlowProvider", FakeProvider)
 
     async def run_and_pay(month):
         run = (

@@ -112,6 +112,7 @@ async def test_pay_expense_claim_calls_acyn_wallet_when_wallet_connected(client,
 
     monkeypatch.setattr("app.main.get_integration_config", fake_config)
     monkeypatch.setattr("app.main.AcynWalletProvider", FakeProvider)
+    monkeypatch.setattr("app.main.FlowProvider", FakeProvider)
 
     resp = await client.post(f"/expense_claims/{claim['id']}/pay")
     assert resp.status_code == 200

@@ -34,6 +34,8 @@ export interface PayoutRequest {
   reason: string;
 }
 
+/** Which wallet the Treasury uses. An older Web3 app answers 404. */
+export const fetchWalletProvider = () => api.get<{ provider: "flow" | "acyn_wallet" | null }>("/api/web3/wallets/provider");
 export const fetchWallets = () => api.get<Wallet[]>("/api/web3/wallets");
 export const refreshWallets = () => api.post<Wallet[]>("/api/web3/wallets/refresh");
 export const fetchTransactions = () => api.get<Transaction[]>("/api/web3/transactions");
@@ -44,6 +46,8 @@ export const refreshTransactionStatus = (id: string) =>
 export interface CoinPrice {
   usd: number;
   usd_24h_change?: number;
+  /** Unix seconds; an older Web3 app doesn't send it. */
+  last_updated_at?: number;
 }
 
 /** Web3's other mini-app: live prices via CoinGecko, no wallet or API key

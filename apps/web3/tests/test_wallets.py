@@ -49,6 +49,7 @@ async def _fake_config(org_id, provider):
 def _connect(monkeypatch):
     monkeypatch.setattr(main, "get_integration_config", _fake_config)
     monkeypatch.setattr(main, "AcynWalletProvider", FakeProvider)
+    monkeypatch.setattr(main, "FlowProvider", FakeProvider)
 
 
 async def test_refresh_wallets_upserts_cached_balance(client, monkeypatch):
@@ -108,3 +109,53 @@ async def test_submit_credit_transfer_creates_transaction(client, monkeypatch):
     assert txn["kind"] == "credit_transfer"
     assert txn["status"] == "PDNG"
     assert txn["external_id"] == "ct-1"
+
+
+def _connected(monkeypatch, *providers):
+    """Only `providers` are connected; each fake records which one built it."""
+
+    async def config(org_id, provider):
+        return {"api_key": f"key-{provider}"} if provider in providers else {}
+
+    class Flow(FakeProvider):
+        key = "flow"
+
+    monkeypatch.setattr(main, "get_integration_config", config)
+    monkeypatch.setattr(main, "FlowProvider", Flow)
+    monkeypatch.setattr(main, "AcynWalletProvider", FakeProvider)
+
+
+async def test_flow_is_used_when_connected_even_with_acyn_too(client, monkeypatch):
+    _connected(monkeypatch, "flow", "acyn_wallet")
+    assert (await client.get("/wallets/provider")).json() == {"provider": "flow"}
+    wallets = (await client.post("/wallets/refresh")).json()
+    assert wallets[0]["provider"] == "flow"
+
+
+async def test_acyn_wallet_only_when_it_is_the_one_connected(client, monkeypatch):
+    _connected(monkeypatch, "acyn_wallet")
+    assert (await client.get("/wallets/provider")).json() == {"provider": "acyn_wallet"}
+
+
+async def test_no_wallet_connected(client, monkeypatch):
+    _connected(monkeypatch)
+    assert (await client.get("/wallets/provider")).json() == {"provider": None}
+    resp = await client.post("/wallets/refresh")
+    assert resp.status_code == 400
+    assert "Flow is not connected" in resp.json()["detail"]
+
+
+async def test_a_flow_refusal_is_its_message_not_a_500(client, monkeypatch):
+    from friday_common.integrations import FlowError
+
+    class Refusing(FakeProvider):
+        async def request_payout(self, *a, **kw):
+            raise FlowError(400, "Org-scoped API keys are receive-only in this release.")
+
+    _connected(monkeypatch, "flow")
+    monkeypatch.setattr(main, "FlowProvider", Refusing)
+    resp = await client.post(
+        "/transactions/payout", json={"to_address": "0xabc", "currency": "USDC", "amount": "1", "network": "base"}
+    )
+    assert resp.status_code == 400
+    assert "receive-only" in resp.json()["error"]

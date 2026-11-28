@@ -194,8 +194,8 @@ token `events.go` already uses for the reverse direction, returning `{}`
 Every provider is wrapped in a small adapter
 (`packages/py-common/friday_common/integrations/*.py`) implementing one
 of a handful of category interfaces (`base.py`): `PaymentProvider`,
-`ChatProvider`, `CalendarProvider`, `WalletProvider`, `MarketDataProvider`,
-`OnChainProvider`, `CustodyProvider`, `OnOffRampProvider`, `BaaSProvider`.
+`ChatProvider`, `EmailProvider`, `CalendarProvider`, `WalletProvider`,
+`MarketDataProvider`.
 An app's call site depends on the interface, not the vendor — CRM's
 won/lost Slack notification (`apps/crm/app/main.py`'s `_notify_slack`),
 Invoicing's Stripe pay-with-card (`apps/invoicing/app/main.py`'s

@@ -105,6 +105,7 @@ async def test_payroll_run_approve_then_pay_queues_payouts(client, as_principal,
 
     monkeypatch.setattr("app.main.get_integration_config", fake_config)
     monkeypatch.setattr("app.main.AcynWalletProvider", FakeProvider)
+    monkeypatch.setattr("app.main.FlowProvider", FakeProvider)
 
     paid = await client.post(f"/payroll_runs/{run['id']}/pay")
     assert paid.status_code == 200
@@ -145,6 +146,7 @@ async def test_refresh_status_confirms_and_marks_run_paid(client, as_principal, 
 
     monkeypatch.setattr("app.main.get_integration_config", fake_config)
     monkeypatch.setattr("app.main.AcynWalletProvider", FakeProviderSend)
+    monkeypatch.setattr("app.main.FlowProvider", FakeProviderSend)
     await client.post(f"/payroll_runs/{run['id']}/pay")
 
     class FakeProviderStatus:
@@ -156,6 +158,7 @@ async def test_refresh_status_confirms_and_marks_run_paid(client, as_principal, 
             return {"status": "completed"}
 
     monkeypatch.setattr("app.main.AcynWalletProvider", FakeProviderStatus)
+    monkeypatch.setattr("app.main.FlowProvider", FakeProviderStatus)
 
     captured = {}
 
@@ -215,6 +218,7 @@ async def test_refresh_status_does_not_publish_when_nothing_was_actually_paid(cl
 
     monkeypatch.setattr("app.main.get_integration_config", fake_config)
     monkeypatch.setattr("app.main.AcynWalletProvider", FakeProvider)
+    monkeypatch.setattr("app.main.FlowProvider", FakeProvider)
     await client.post(f"/payroll_runs/{run['id']}/pay")
 
     captured = {}
@@ -297,6 +301,7 @@ async def test_a_kes_run_works_out_the_payslip_and_pays_the_net(client, as_princ
 
     monkeypatch.setattr("app.main.get_integration_config", fake_config)
     monkeypatch.setattr("app.main.AcynWalletProvider", FakeProvider)
+    monkeypatch.setattr("app.main.FlowProvider", FakeProvider)
     await client.post(f"/payroll_runs/{run['id']}/approve")
     await client.post(f"/payroll_runs/{run['id']}/pay")
     assert captured[0]["amount"] == "70441.65"  # the net, not the gross
