@@ -113,10 +113,15 @@ func TestDigitaxSettingsAndFridayHostManaged(t *testing.T) {
 	if code, _ := call(e.Put, http.MethodPut, `{"cmc_key":"secret-cmc"}`); code != 200 {
 		t.Fatalf("save CMC key: %d", code)
 	}
-	var cmcStored string
-	pool.QueryRow(ctx, `SELECT cmc_key FROM core.org_etims WHERE org_id = $1`, orgID).Scan(&cmcStored)
+	var cmcStored, cmcOld string
+	pool.QueryRow(ctx, `SELECT cmc_key_sealed, cmc_key FROM core.org_etims WHERE org_id = $1`, orgID).Scan(&cmcStored, &cmcOld)
 	if cmcStored == "secret-cmc" || !sealed.IsSealed([]byte(cmcStored)) {
 		t.Fatal("CMC key stored in the clear")
+	}
+	// A kernel from before sealing reads only cmc_key: rolled back, it must
+	// see no key (and refuse to send), never the sealed text.
+	if cmcOld != "" {
+		t.Fatalf("cmc_key holds %q after a sealed save; a rolled-back kernel would send it to KRA", cmcOld)
 	}
 	var logged int
 	pool.QueryRow(ctx, `SELECT count(*) FROM core.org_etims_log WHERE org_id = $1 AND actor = 'owner@duka.ke' AND change LIKE '%DigiTax key replaced%' AND change NOT LIKE '%good%'`, orgID).Scan(&logged)
@@ -176,10 +181,10 @@ func TestDigitaxSettingsAndFridayHostManaged(t *testing.T) {
 		t.Fatalf("seal plain eTIMS keys: %d %v", n, err)
 	}
 	assertSealed("startup sealing")
-	var cmc string
-	pool.QueryRow(ctx, `SELECT cmc_key FROM core.org_etims WHERE org_id = $1`, orgID).Scan(&cmc)
-	if !sealed.IsSealed([]byte(cmc)) {
-		t.Fatal("CMC key still plain after sealing")
+	var cmc, cmcLeft string
+	pool.QueryRow(ctx, `SELECT cmc_key_sealed, cmc_key FROM core.org_etims WHERE org_id = $1`, orgID).Scan(&cmc, &cmcLeft)
+	if !sealed.IsSealed([]byte(cmc)) || cmcLeft != "" {
+		t.Fatal("CMC key still plain (or left in cmc_key) after sealing")
 	}
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest(http.MethodGet, "/internal/etims/"+orgID, nil)
