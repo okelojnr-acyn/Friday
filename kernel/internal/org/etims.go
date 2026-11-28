@@ -47,7 +47,7 @@ func SealEtims(ctx context.Context, pool *pgxpool.Pool, box *sealed.Box) (int, e
 		return 0, nil
 	}
 	rows, err := pool.Query(ctx, `SELECT org_id::text, cmc_key, digitax_api_key, digitax_webhook_secret FROM core.org_etims
-		WHERE cmc_key <> '' OR digitax_api_key <> '' OR digitax_webhook_secret <> ''`)
+		WHERE cmc_key <> '' OR digitax_api_key <> '' OR digitax_webhook_secret <> ''`) // cmc_key holds only plain values
 	if err != nil {
 		return 0, err
 	}
@@ -71,8 +71,11 @@ func SealEtims(ctx context.Context, pool *pgxpool.Pool, box *sealed.Box) (int, e
 				}
 			}
 		}
+		// The sealed CMC key moves to cmc_key_sealed (see migration 0031).
 		// Only if unchanged since read: a save in between already sealed it.
-		if _, err := pool.Exec(ctx, `UPDATE core.org_etims SET cmc_key = $5, digitax_api_key = $6, digitax_webhook_secret = $7
+		if _, err := pool.Exec(ctx, `UPDATE core.org_etims
+			SET cmc_key_sealed = CASE WHEN $5 = '' THEN cmc_key_sealed ELSE $5 END, cmc_key = '',
+			    digitax_api_key = $6, digitax_webhook_secret = $7
 			WHERE org_id::text = $1 AND cmc_key = $2 AND digitax_api_key = $3 AND digitax_webhook_secret = $4`,
 			x.org, x.cmc, x.key, x.secret, vals[0], vals[1], vals[2]); err != nil {
 			return n, err
@@ -129,7 +132,7 @@ func (e *Etims) load(r *http.Request, orgID string) (etimsView, error) {
 	var cmc string
 	var updated time.Time
 	err := e.Pool.QueryRow(r.Context(), `
-		SELECT enabled, environment, mode, branch_id, device_serial, vscu_url, cmc_key, updated_at,
+		SELECT enabled, environment, mode, branch_id, device_serial, vscu_url, cmc_key || cmc_key_sealed, updated_at,
 		       digitax_api_key <> '', digitax_webhook_secret <> '', digitax_business_id, managed_by
 		FROM core.org_etims WHERE org_id = $1`, orgID,
 	).Scan(&v.Enabled, &v.Environment, &v.Mode, &v.BranchID, &v.DeviceSerial, &v.VSCUURL, &cmc, &updated,
@@ -315,6 +318,18 @@ func (e *Etims) Put(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// A sealed CMC key goes to cmc_key_sealed with cmc_key emptied, so a
+	// rolled-back kernel sees no key rather than the sealed text (0031);
+	// a plain one (no FRIDAY_SECRETS_KEY) stays in cmc_key as before.
+	var cmcPlain, cmcSealed *string
+	if cmc != nil {
+		empty := ""
+		if sealed.IsSealed([]byte(*cmc)) {
+			cmcPlain, cmcSealed = &empty, cmc
+		} else {
+			cmcPlain, cmcSealed = cmc, &empty
+		}
+	}
 	tx, err := e.Pool.Begin(r.Context())
 	if err != nil {
 		failed()
@@ -323,15 +338,16 @@ func (e *Etims) Put(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	if _, err := tx.Exec(r.Context(), `
 		INSERT INTO core.org_etims (org_id, enabled, environment, mode, branch_id, device_serial, vscu_url, cmc_key,
-		       digitax_api_key, digitax_webhook_secret, digitax_business_id, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, ''), COALESCE($9, ''), COALESCE($10, ''), $11, now())
+		       digitax_api_key, digitax_webhook_secret, digitax_business_id, cmc_key_sealed, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, ''), COALESCE($9, ''), COALESCE($10, ''), $11, COALESCE($12, ''), now())
 		ON CONFLICT (org_id) DO UPDATE SET enabled = $2, environment = $3, mode = $4, branch_id = $5,
 		       device_serial = $6, vscu_url = $7, cmc_key = COALESCE($8, core.org_etims.cmc_key),
+		       cmc_key_sealed = COALESCE($12, core.org_etims.cmc_key_sealed),
 		       digitax_api_key = COALESCE($9, core.org_etims.digitax_api_key),
 		       digitax_webhook_secret = COALESCE($10, core.org_etims.digitax_webhook_secret),
 		       digitax_business_id = $11, updated_at = now()`,
-		orgID, cur.Enabled, cur.Environment, cur.Mode, cur.BranchID, cur.DeviceSerial, cur.VSCUURL, cmc,
-		dtKey, dtSecret, cur.DigitaxBusinessID); err != nil {
+		orgID, cur.Enabled, cur.Environment, cur.Mode, cur.BranchID, cur.DeviceSerial, cur.VSCUURL, cmcPlain,
+		dtKey, dtSecret, cur.DigitaxBusinessID, cmcSealed); err != nil {
 		failed()
 		return
 	}
@@ -369,7 +385,7 @@ func (e *Etims) GetInternal(w http.ResponseWriter, r *http.Request) {
 	var cmc, dtKey, dtSecret, name string
 	var raw []byte
 	var inclusive bool
-	e.Pool.QueryRow(r.Context(), `SELECT cmc_key, digitax_api_key, digitax_webhook_secret FROM core.org_etims WHERE org_id = $1`, orgID).Scan(&cmc, &dtKey, &dtSecret)
+	e.Pool.QueryRow(r.Context(), `SELECT COALESCE(NULLIF(cmc_key, ''), cmc_key_sealed), digitax_api_key, digitax_webhook_secret FROM core.org_etims WHERE org_id = $1`, orgID).Scan(&cmc, &dtKey, &dtSecret)
 	for _, p := range []*string{&cmc, &dtKey, &dtSecret} {
 		if *p, err = e.Box.OpenText(*p); err != nil {
 			writeSettingsJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not open the stored eTIMS keys"})

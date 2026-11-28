@@ -280,7 +280,7 @@ func resealEtims(row []byte, from, to *sealed.Box) ([]byte, error) {
 	if err := json.Unmarshal(row, &m); err != nil {
 		return nil, err
 	}
-	for _, col := range []string{"cmc_key", "digitax_api_key", "digitax_webhook_secret"} {
+	for _, col := range []string{"cmc_key", "cmc_key_sealed", "digitax_api_key", "digitax_webhook_secret"} {
 		var v string
 		if raw, ok := m[col]; !ok || json.Unmarshal(raw, &v) != nil || v == "" {
 			continue
