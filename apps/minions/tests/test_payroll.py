@@ -116,26 +116,6 @@ async def test_payroll_run_approve_then_pay_queues_payouts(client, as_principal,
     assert captured[0]["amount"] == "3000.00"
 
 
-async def test_fiat_payroll_run_pay_is_not_implemented(client, as_principal, principal):
-    admin = _as_admin(as_principal, principal)
-    employee = await _employee_with_wallet(client, as_principal, principal, admin)
-
-    run = (
-        await client.post(
-            "/payroll_runs",
-            json={
-                "period_start": "2026-01-01T00:00:00Z",
-                "period_end": "2026-01-31T00:00:00Z",
-                "payout_method": "fiat",
-                "employee_ids": [employee["id"]],
-            },
-        )
-    ).json()
-    await client.post(f"/payroll_runs/{run['id']}/approve")
-
-    resp = await client.post(f"/payroll_runs/{run['id']}/pay")
-    assert resp.status_code == 501
-
 
 async def test_refresh_status_confirms_and_marks_run_paid(client, as_principal, principal, monkeypatch):
     admin = _as_admin(as_principal, principal)

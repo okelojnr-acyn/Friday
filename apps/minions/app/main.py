@@ -35,7 +35,12 @@ from friday_common.access import (
     spending_policy,
     who_can,
 )
-from friday_common.integrations import AcynWalletProvider, GoogleCalendarProvider, IntegrationConfigUnavailable
+from friday_common.integrations import (
+    AcynWalletProvider,
+    GoogleCalendarProvider,
+    IntegrationConfigUnavailable,
+    PaystackProvider,
+)
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -121,6 +126,9 @@ resource(
             FieldSpec("national_id", "ID number", "text", list_visible=False),
             FieldSpec("nssf_number", "NSSF number", "text", list_visible=False),
             FieldSpec("sha_number", "SHA number", "text", list_visible=False),
+            FieldSpec("payout_kind", "Paid to", "select", options=("mpesa", "bank"), list_visible=False, help="Where Paystack sends fiat pay and claims: their M-Pesa or a bank account."),
+            FieldSpec("payout_number", "M-Pesa number or account number", "text", list_visible=False, help="M-Pesa: 0712345678. Bank: the account number."),
+            FieldSpec("payout_bank_code", "Bank code (bank only)", "text", list_visible=False, help="The bank's code in Paystack's Kenya bank list, e.g. from your Paystack dashboard's transfer recipients."),
             FieldSpec("wallet_address", "Wallet address", "text", list_visible=False, form_visible=False),
             FieldSpec("wallet_network", "Wallet network", "text", list_visible=False, form_visible=False),
         ),
@@ -321,6 +329,108 @@ async def _provider(principal: Principal) -> AcynWalletProvider:
     if not config.get("api_key"):
         raise HTTPException(400, "Acyn Wallet is not connected -- add an API key in Settings > Integrations")
     return AcynWalletProvider(config)
+
+
+async def _paystack(org_id: str) -> PaystackProvider:
+    config = await get_integration_config(org_id, "paystack")
+    if not config.get("secret_key"):
+        raise HTTPException(400, "Paystack is not connected -- add your secret key in Apps & integrations > Paystack")
+    return PaystackProvider(config)
+
+
+class PayoutError(Exception):
+    """Why a Paystack payout didn't go, in words for the owner. `stop`:
+    the rest of a run won't go either (the balance is too low)."""
+
+    def __init__(self, message: str, stop: bool = False):
+        super().__init__(message)
+        self.stop = stop
+
+
+# Paystack's final "it didn't go" statuses; pending, received and otp still wait.
+TRANSFER_FAILED = ("failed", "reversed", "abandoned", "blocked", "rejected")
+TRANSFER_OTP_HELP = (
+    "Paystack is waiting for an OTP for this transfer. Turn off OTP for transfers in your Paystack "
+    "dashboard (Settings > Preferences); this one lapses in about 30 minutes: then Check with Paystack and pay again."
+)
+
+
+def _transfer_reference(org_id, kind: str, item_id, attempt: int) -> str:
+    """Looks like "<org hex>-<16 hex>". The same line or claim and try give the
+    same reference, and Paystack refuses a second transfer under one, so
+    a retry or crash never pays twice. The org part tells the webhook
+    whose key checks it (Paystack allows 16-50 of a-z, 0-9, - and _)."""
+    h = hashlib.sha256(f"{kind}:{item_id}:{attempt}".encode()).hexdigest()[:16]
+    return f"{uuid.UUID(str(org_id)).hex}-{h}"
+
+
+async def _recipient(provider: PaystackProvider, employee: Employee, currency: str) -> str:
+    """The person's Paystack transfer recipient, made on their first payout
+    and reused after; made again only when their pay details change."""
+    number = re.sub(r"\D", "", employee.payout_number)
+    if employee.payout_kind == "mpesa" and number:
+        kind, bank = "mobile_money", "MPESA"
+        number = "0" + number[3:] if number.startswith("254") else number
+    elif employee.payout_kind == "bank" and number and employee.payout_bank_code.strip():
+        kind, bank = "kepss", employee.payout_bank_code.strip()
+    else:
+        raise PayoutError(f"Add {employee.name}'s M-Pesa number or bank account under Pay details.")
+    key = f"{kind}:{bank}:{number}:{currency.upper()}"
+    if employee.paystack_recipient_code and employee.paystack_recipient_for == key:
+        return employee.paystack_recipient_code
+    try:
+        code = await provider.create_transfer_recipient(
+            type=kind, name=employee.name, account_number=number, bank_code=bank, currency=currency
+        )
+    except Exception as e:
+        raise PayoutError(f"Paystack wouldn't take {employee.name}'s pay details: {e}") from e
+    employee.paystack_recipient_code, employee.paystack_recipient_for = code, key
+    return code
+
+
+async def _send_transfer(
+    provider: PaystackProvider, employee: Employee, amount_cents: int, currency: str, reference: str, reason: str
+) -> str:
+    """Sends one transfer; returns Paystack's status for it. When Paystack
+    refuses it but already has a transfer under this reference (a retry
+    after a crash or a double click), that transfer's status is returned:
+    nothing is sent twice."""
+    recipient = await _recipient(provider, employee, currency)
+    try:
+        return (await provider.transfer(amount_cents, currency, recipient, reference, reason))["status"]
+    except Exception as e:
+        try:
+            known = (await provider.verify_transfer(reference))["status"]
+        except Exception:
+            known = ""
+        if known:
+            return known
+        if "balance" in str(e).lower():
+            raise PayoutError("Your Paystack balance is too low for this payout. Top it up in Paystack, then pay again.", stop=True) from e
+        raise PayoutError(f"Paystack didn't send it: {e}") from e
+
+
+def _settle_transfer(item, status: str, reason: str, *, sent: str, paid: str, unpaid: str) -> bool:
+    """Moves a payroll line or claim to where Paystack's transfer status
+    puts it; True when it has just been paid. A failed transfer leaves it
+    unpaid with the reason, on a new try (a new reference) for next time.
+    shortcut: a reversal after "success" isn't undone here (nor its
+    journal); Paystack sends transfer.reversed instead of success in
+    practice -- handle one if it's ever seen."""
+    if item.status == paid:
+        return False
+    if status == "success":
+        item.status, item.payout_error = paid, ""
+        return True
+    if status in TRANSFER_FAILED:
+        item.status, item.payout_attempt = unpaid, item.payout_attempt + 1
+        item.payout_error = f"Paystack: {reason or status}"
+    elif not status:
+        item.status = unpaid  # Paystack never got it: the same reference is safe to send
+    else:
+        item.status = sent
+        item.payout_error = TRANSFER_OTP_HELP if status == "otp" else ""
+    return False
 
 
 async def _calendar_provider(org_id: str) -> GoogleCalendarProvider | None:
@@ -700,6 +810,41 @@ async def meeting_reminder(body: dict, session: AsyncSession = Depends(get_sessi
     await session.commit()
 
 
+@webhooks_router.post("/paystack-transfer", dependencies=[Depends(require_kernel_token)], status_code=204)
+async def paystack_transfer(body: dict, session: AsyncSession = Depends(get_session)):
+    """Subscribed to invoicing.paystack.transfer: Paystack's transfer.success,
+    .failed or .reversed for one of our references, its signature checked
+    by Invoicing's Paystack webhook. The event only says which transfer;
+    Paystack's verify says what happened to it."""
+    org_id = body["org_id"]
+    reference = str((body.get("payload") or {}).get("reference") or "")
+    await set_org_context(session, org_id)
+    if not reference or not await first_delivery(session, body):
+        return
+    line = await session.scalar(
+        select(PayrollLine).where(PayrollLine.org_id == uuid.UUID(org_id), PayrollLine.external_id == reference)
+    )
+    claim = None if line else await session.scalar(
+        select(ExpenseClaim).where(
+            ExpenseClaim.org_id == uuid.UUID(org_id), ExpenseClaim.paid_method == "paystack",
+            ExpenseClaim.paid_reference == reference,
+        )
+    )
+    if line is None and claim is None:
+        return  # an older try's reference, or not ours
+    config = await get_integration_config(org_id, "paystack")
+    if not config.get("secret_key"):
+        return
+    result = await PaystackProvider(config).verify_transfer(reference)
+    if line is not None:
+        _settle_transfer(line, result["status"], result["reason"], sent="sent", paid="confirmed", unpaid="pending")
+        await _finish_run(session, await session.get(PayrollRun, line.payroll_run_id), org_id)
+    elif _settle_transfer(claim, result["status"], result["reason"], sent="processing", paid="paid", unpaid="approved"):
+        claim.paid_at = datetime.now(UTC)
+        await _publish_claim_paid(session, org_id, claim, await session.get(Employee, claim.employee_id))
+    await session.commit()
+
+
 @webhooks_router.post("/pos-sale", dependencies=[Depends(require_kernel_token)], status_code=204)
 async def pos_sale_recorded(body: dict, session: AsyncSession = Depends(get_session)):
     """Subscribed to invoicing.pos_sale.recorded (see
@@ -779,7 +924,8 @@ async def list_employees(
         if not sees_pay and e.user_id != principal.user_id:
             row = row.model_copy(
                 update={"pay_rate_cents": None, "wallet_address": "", "wallet_network": "",
-                        "kra_pin": "", "national_id": "", "nssf_number": "", "sha_number": ""}
+                        "kra_pin": "", "national_id": "", "nssf_number": "", "sha_number": "",
+                        "payout_kind": "", "payout_number": "", "payout_bank_code": ""}
             )
         out.append(row)
     return out
@@ -1340,10 +1486,14 @@ async def pay_expense_claim(
     _pay: Scope = Depends(require("pay.write")),
     session: AsyncSession = Depends(get_org_session),
 ):
+    """Records or makes the payout. Paystack sends it from the business's
+    Paystack balance and leaves the claim 'processing' until Paystack says
+    (its webhook); paying a processing claim again asks Paystack how it
+    went instead of sending anything."""
     claim = await _get_owned_claim(session, principal, claim_id)
-    if claim.status != "approved":
-        raise HTTPException(400, f"claim is '{claim.status}', not 'approved'")
     pay = body or ExpenseClaimPay()
+    if claim.status != "approved" and not (claim.status == "processing" and pay.method == "paystack"):
+        raise HTTPException(400, f"claim is '{claim.status}', not 'approved'")
     if claim.float_id:
         raise HTTPException(400, "this came out of petty cash; its holder confirms it under Petty cash")
     if claim.reimburse and claim.request_id:
@@ -1352,12 +1502,34 @@ async def pay_expense_claim(
             raise HTTPException(400, "this comes out of the trip's advance; settle the trip instead")
     # The business's own money (petty cash, its M-Pesa, card or bank):
     # confirming it was paid books it; there's nothing to pay back.
-    if not claim.reimburse and pay.method == "crypto":
+    if not claim.reimburse and pay.method in ("crypto", "paystack"):
         raise HTTPException(422, "say how the business paid: M-Pesa, bank or cash")
     reference = pay.reference.strip()
     if pay.method in ("mpesa", "bank") and not reference:
         raise HTTPException(422, "add the M-Pesa code or bank reference")
     employee = await _get_owned_employee(session, principal, claim.employee_id)
+    if pay.method == "paystack":
+        provider = await _paystack(principal.org_id)
+        claim.paid_method = "paystack"
+        claim.paid_reference = _transfer_reference(claim.org_id, "claim", claim.id, claim.payout_attempt)
+        if claim.status == "processing":
+            result = await provider.verify_transfer(claim.paid_reference)
+            status, why = result["status"], result["reason"]
+        else:
+            try:
+                status = await _send_transfer(
+                    provider, employee, claim.amount_cents, claim.currency, claim.paid_reference,
+                    f"Expense claim: {claim.description}",
+                )
+            except PayoutError as e:
+                raise HTTPException(400, str(e)) from e
+            why = ""
+        if _settle_transfer(claim, status, why, sent="processing", paid="paid", unpaid="approved"):
+            claim.paid_at = datetime.now(UTC)
+            await _publish_claim_paid(session, principal.org_id, claim, employee)
+        await session.commit()
+        await session.refresh(claim)
+        return claim
     if pay.method == "crypto":
         if not employee.wallet_address:
             raise HTTPException(400, f"{employee.name} hasn't connected a wallet yet")
@@ -1371,18 +1543,25 @@ async def pay_expense_claim(
         )
     claim.status = "paid"
     claim.paid_method, claim.paid_reference, claim.paid_at = pay.method, reference, datetime.now(UTC)
-    # The books: a claim Guss booked as owed (its description ends "(Guss
-    # <id>)") clears 2150 Owed to staff; any other is a shop expense now.
-    # Saved with the claim's new status, in its transaction (plan 19.2).
+    await _publish_claim_paid(session, principal.org_id, claim, employee)
+    await session.commit()
+    await session.refresh(claim)
+    return claim
+
+
+async def _publish_claim_paid(session: AsyncSession, org_id: str, claim: ExpenseClaim, employee: Employee) -> None:
+    """The books: a claim Guss booked as owed (its description ends "(Guss
+    <id>)") clears 2150 Owed to staff; any other is a shop expense now.
+    Saved with the claim's new status, in its transaction (plan 19.2)."""
     await publish_event(
         "minions.expense_claim.paid",
-        principal.org_id,
+        org_id,
         {
             "claim_id": str(claim.id),
             # Paid back: they're told. The business's own money: nothing to tell.
             "to_user_ids": [employee.user_id] if employee.user_id and claim.reimburse else [],
-            "method": pay.method,
-            "reference": reference,
+            "method": claim.paid_method,
+            "reference": claim.paid_reference,
             "amount_cents": claim.amount_cents,
             "currency": claim.currency,
             "owed_booked": bool(re.search(r"\(Guss [0-9a-f]{8}\)$", claim.description)),
@@ -1390,9 +1569,6 @@ async def pay_expense_claim(
         },
         session=session,
     )
-    await session.commit()
-    await session.refresh(claim)
-    return claim
 
 
 @expense_claims_router.post("/{claim_id}/withdraw", response_model=ExpenseClaimOut)
@@ -1464,7 +1640,7 @@ async def create_payroll_run(
                 employee_name=employee.name,
                 to_address=employee.wallet_address,
                 network=employee.wallet_network,
-                status="pending" if employee.wallet_address else "blocked",
+                status="pending" if employee.wallet_address or run.payout_method == "fiat" else "blocked",
                 **{"gross_amount_cents": employee.pay_rate_cents, **await _with_advance(session, employee, await _with_unpaid(session, employee, run))},
             )
         )
@@ -1560,15 +1736,11 @@ async def pay_payroll_run(
     session: AsyncSession = Depends(get_org_session),
 ):
     run = await _get_owned_run(session, principal, run_id)
-    if run.status != "approved":
+    fiat = run.payout_method == "fiat"
+    if run.status != "approved" and not (fiat and run.status == "paying"):
         raise HTTPException(400, f"run is '{run.status}', not 'approved'")
-    if run.payout_method == "fiat":
-        # Bridge (packages/py-common/friday_common/integrations/bridge.py)
-        # is exactly the right interface for this -- fiat off-ramp via
-        # Acyn Wallet's own Bridge settlement is still a work in
-        # progress on Acyn's side, so this is a documented stub, same
-        # tier as every other unfinished integration. See INTEGRATIONS.md#bridge.
-        raise HTTPException(501, "Fiat payroll isn't available yet -- see INTEGRATIONS.md#bridge")
+    if fiat:
+        return await _pay_run_with_paystack(session, principal, run)
 
     provider = await _provider(principal)
     await session.refresh(run, attribute_names=["lines"])
@@ -1598,6 +1770,40 @@ async def pay_payroll_run(
     return PayrollRunOut.from_model(run)
 
 
+async def _pay_run_with_paystack(session: AsyncSession, principal: Principal, run: PayrollRun) -> PayrollRunOut:
+    """Fiat payroll: each unpaid line's net to the person's M-Pesa or bank
+    through the business's Paystack (Transfers). A line is 'sent' until
+    Paystack's webhook says it's paid; a problem with one person stays on
+    their line (payout_error) and the rest go, except a low balance,
+    which stops the run. Paying again sends only what isn't sent or paid,
+    under the same references."""
+    provider = await _paystack(principal.org_id)
+    await session.refresh(run, attribute_names=["lines"])
+    period = f"{run.period_start:%d %b} - {run.period_end:%d %b %Y}"
+    for line in run.lines:
+        if line.status not in ("pending", "blocked"):
+            continue
+        if line.paid_cents <= 0:
+            line.status, line.payout_error = "confirmed", ""  # nothing reaches them (an advance took it all)
+            continue
+        employee = await session.get(Employee, line.employee_id)
+        line.external_id = _transfer_reference(run.org_id, "line", line.id, line.payout_attempt)
+        try:
+            status = await _send_transfer(provider, employee, line.paid_cents, run.currency, line.external_id, f"Pay {period}")
+        except PayoutError as e:
+            line.status, line.payout_error = "pending", str(e)
+            if e.stop:
+                break
+            continue
+        _settle_transfer(line, status, "", sent="sent", paid="confirmed", unpaid="pending")
+    run.status = "paying"
+    run.updated_at = datetime.now(UTC)
+    await _finish_run(session, run, principal.org_id)
+    await session.commit()
+    await session.refresh(run, attribute_names=["lines"])
+    return PayrollRunOut.from_model(run)
+
+
 @payroll_router.post("/{run_id}/refresh-status", response_model=PayrollRunOut)
 async def refresh_payroll_run_status(
     run_id: uuid.UUID,
@@ -1612,6 +1818,19 @@ async def refresh_payroll_run_status(
     kernel/internal/gateway/events.go) posts Dr Salary Expense / Cr Cash
     for the lines that actually moved money."""
     run = await _get_owned_run(session, principal, run_id)
+    if run.payout_method == "fiat":
+        # Paystack's webhook normally settles these; this asks it directly.
+        paystack = await _paystack(principal.org_id)
+        await session.refresh(run, attribute_names=["lines"])
+        for line in run.lines:
+            if line.status == "sent" and line.external_id:
+                result = await paystack.verify_transfer(line.external_id)
+                _settle_transfer(line, result["status"], result["reason"], sent="sent", paid="confirmed", unpaid="pending")
+        await _finish_run(session, run, principal.org_id)
+        await session.commit()
+        await session.refresh(run, attribute_names=["lines"])
+        return PayrollRunOut.from_model(run)
+
     provider = await _provider(principal)
     await session.refresh(run, attribute_names=["lines"])
 
@@ -1626,9 +1845,22 @@ async def refresh_payroll_run_status(
             line.status = "failed"
         # else: still pending on Acyn's side, leave as "sent"
 
+    await _finish_run(session, run, principal.org_id)
+    await session.commit()
+    await session.refresh(run, attribute_names=["lines"])
+    return PayrollRunOut.from_model(run)
+
+
+async def _finish_run(session: AsyncSession, run: PayrollRun, org_id: str) -> None:
+    """Once every line is done the run is paid, and minions.payroll_run.paid
+    goes to the books for the lines that moved money. Crypto: blocked,
+    confirmed and failed are done. Fiat: only confirmed (a failed
+    Paystack transfer waits to be paid again)."""
     await session.flush()
     await session.refresh(run, attribute_names=["lines"])
-    newly_paid = run.status != "paid" and all(l.status in ("blocked", "confirmed", "failed") for l in run.lines)
+    fiat = run.payout_method == "fiat"
+    done = ("confirmed",) if fiat else ("blocked", "confirmed", "failed")
+    newly_paid = run.status != "paid" and all(l.status in done for l in run.lines)
     if newly_paid:
         run.status = "paid"
         run.updated_at = datetime.now(UTC)
@@ -1650,9 +1882,11 @@ async def refresh_payroll_run_status(
             # (both shares) as owed to KRA, NSSF and SHA.
             await publish_event(
                 "minions.payroll_run.paid",
-                principal.org_id,
+                org_id,
                 {
                     "payroll_run_id": str(run.id),
+                    # The account the net came out of (crypto: none, cash).
+                    **({"method": "paystack"} if fiat else {}),
                     "amount_cents": paid_cents,
                     "currency": run.currency,
                     "gross_cents": total("gross_amount_cents"),
@@ -1666,9 +1900,6 @@ async def refresh_payroll_run_status(
                 },
                 session=session,
             )
-    await session.commit()
-    await session.refresh(run, attribute_names=["lines"])
-    return PayrollRunOut.from_model(run)
 
 
 # Monthly statutory returns (HR plan phase 2): from the payslips of the

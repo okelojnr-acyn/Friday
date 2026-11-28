@@ -109,6 +109,42 @@ Every provider below is one of two things:
 - Which methods a business and each till offer: Business settings >
   Payments (kernel `payment_methods`, invoicing
   `pos_registers.payment_methods`).
+- **Transfers (staff payouts, Minions)**: a fiat payroll run (People >
+  Payroll, "Pay with Paystack") and an approved pay-back claim (method
+  "Pay with Paystack") send money from the business's Paystack balance
+  to the person's M-Pesa or bank account, set under People > Pay
+  details (`payout_kind`, `payout_number`, `payout_bank_code`).
+  - Recipient: `POST /transferrecipient` on the first payout, Kenya's
+    types: M-Pesa `mobile_money` with bank code `MPESA` (number as
+    `07...`), bank `kepss` with the bank's code from `GET
+    /bank?country=kenya&currency=KES`. The `recipient_code` is kept on
+    the employee and made again only when the details change.
+  - Transfer: `POST /transfer` with reference `<org hex>-<16 hex>`
+    (sha256 of the line or claim id and its try number): the same item
+    always sends the same reference and Paystack refuses a repeat, so a
+    retry, double click or crash never pays twice (a refused repeat
+    takes the status of the transfer Paystack already has). A failed
+    transfer moves the item to its next try, a new reference.
+  - States: a line is `sent` / a claim `processing` until Paystack's
+    `transfer.success` (paid), or `transfer.failed` / `transfer.reversed`
+    (unpaid again, with Paystack's reason). The webhook above takes them:
+    a reference in this shape is checked against that org's key and
+    passed on as `invoicing.paystack.transfer` to Minions'
+    `/internal/webhooks/paystack-transfer`, which asks `GET
+    /transfer/verify/:reference` (the body is never trusted). "Check
+    with Paystack" (a run's `refresh-status`, or paying a processing
+    claim again) asks the same, for a missed webhook.
+  - OTP: if the business still has OTP on for transfers, Paystack
+    answers `otp`; Friday shows how to turn it off (Paystack dashboard >
+    Settings > Preferences) and doesn't enter OTPs.
+  - A low balance stops the run with a clear message; those lines stay
+    unpaid.
+  - Books: paid out of 1030 Card and bank (`method: "paystack"` on
+    `minions.payroll_run.paid` / `minions.expense_claim.paid`).
+    Paystack's transfer fee (KES 20-60 per transfer) isn't booked yet:
+    there's no bank-charges account.
+  - Owner setup: Transfers enabled on the Paystack account (Kenya), the
+    webhook URL set, OTP for transfers off, and a funded balance.
 
 ### Pesapal -- code-ready
 

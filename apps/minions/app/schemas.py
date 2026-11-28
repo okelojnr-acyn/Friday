@@ -17,6 +17,10 @@ class EmployeeCreate(BaseModel):
     national_id: str = Field(default="", max_length=20)
     nssf_number: str = Field(default="", max_length=20)
     sha_number: str = Field(default="", max_length=20)
+    # Where Paystack pays them (fiat payroll, claims): M-Pesa or a bank.
+    payout_kind: Literal["", "mpesa", "bank"] = ""
+    payout_number: str = Field(default="", max_length=30)
+    payout_bank_code: str = Field(default="", max_length=20)
 
 
 class EmployeeOut(BaseModel):
@@ -36,6 +40,9 @@ class EmployeeOut(BaseModel):
     national_id: str = ""
     nssf_number: str = ""
     sha_number: str = ""
+    payout_kind: str = ""
+    payout_number: str = ""
+    payout_bank_code: str = ""
     created_at: datetime
     updated_at: datetime
 
@@ -99,10 +106,11 @@ class ExpenseClaimResend(BaseModel):
 
 
 class ExpenseClaimPay(BaseModel):
-    """How it was paid. crypto sends through the wallet; the others record
-    a payment made outside Friday (an M-Pesa code, a bank reference)."""
+    """How it was paid. crypto sends through the wallet, paystack through
+    the business's Paystack; the others record a payment made outside
+    Friday (an M-Pesa code, a bank reference)."""
 
-    method: Literal["crypto", "mpesa", "bank", "cash"] = "crypto"
+    method: Literal["crypto", "paystack", "mpesa", "bank", "cash"] = "crypto"
     reference: str = Field(default="", max_length=60)
 
 
@@ -153,6 +161,7 @@ class ExpenseClaimOut(BaseModel):
     customer_id: str = ""
     customer_name: str = ""
     billed_invoice_id: str = ""
+    payout_error: str = ""
 
     model_config = {"from_attributes": True}
 
@@ -184,6 +193,7 @@ class PayrollLineOut(BaseModel):
     advance_cents: int = 0
     unpaid_days: int = 0
     unpaid_cents: int = 0
+    payout_error: str = ""
 
     model_config = {"from_attributes": True}
 

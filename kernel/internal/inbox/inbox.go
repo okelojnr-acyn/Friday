@@ -170,7 +170,7 @@ func Compose(typ string, n Notice, loc *time.Location) (Message, bool) {
 		}
 		return Message{"A task is overdue", n.Task + ", given to " + n.AssigneeName, "/minions/", "/projects/task"}, true
 	case "minions.expense_claim.paid":
-		how := map[string]string{"mpesa": " by M-Pesa", "bank": " by bank transfer", "cash": " in cash", "crypto": " to your wallet"}[n.Method]
+		how := map[string]string{"mpesa": " by M-Pesa", "bank": " by bank transfer", "cash": " in cash", "crypto": " to your wallet", "paystack": " through Paystack"}[n.Method]
 		return Message{"Your claim was paid", fmt.Sprintf("%s (%s)%s.", what, amount, how),
 			"/minions/expense-claims", "/minions/expense-claims"}, true
 	}

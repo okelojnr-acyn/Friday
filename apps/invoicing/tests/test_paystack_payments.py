@@ -537,3 +537,21 @@ async def test_an_online_order_paid_on_collection(client, principal, as_principa
     r = await client.post("/pos/sales/WEB-W9/return", json={"client_return_id": "shop-x"})
     assert r.status_code == 201, r.text
     assert sum(p["amount_cents"] for p in r.json()["payments"]) == -48000
+
+
+async def test_a_signed_transfer_event_goes_to_minions(client, paystack, principal, monkeypatch):
+    """A Minions payout's transfer.* event is passed on (Minions asks
+    Paystack what happened); an unsigned one is not."""
+    sent = []
+
+    async def fake_publish(event_type, org_id, payload, **_):
+        sent.append((event_type, org_id, payload))
+
+    monkeypatch.setattr("app.webhooks.publish_event", fake_publish)
+    reference = f"{principal.org_id.replace('-', '')}-0123456789abcdef"
+    raw, headers = _signed({"event": "transfer.success", "data": {"reference": reference}})
+    bad = dict(headers, **{"x-paystack-signature": "0" * 128})
+    assert (await client.post("/external/webhooks/paystack", content=raw, headers=bad)).status_code == 200
+    assert sent == []
+    assert (await client.post("/external/webhooks/paystack", content=raw, headers=headers)).status_code == 200
+    assert sent == [("invoicing.paystack.transfer", principal.org_id, {"reference": reference, "event": "transfer.success"})]

@@ -9,7 +9,7 @@ export interface ExpenseClaim {
   description: string;
   amount_cents: number;
   currency: string;
-  status: "submitted" | "approved" | "rejected" | "paid" | "withdrawn";
+  status: "submitted" | "approved" | "rejected" | "paid" | "withdrawn" | "processing";
   receipt_url: string;
   /** false: the business paid (recorded only). Missing on older Minions = true. */
   reimburse?: boolean;
@@ -37,6 +37,9 @@ export interface ExpenseClaim {
   flag?: string;
   /** Part C: the petty cash float it came out of. */
   float_id?: string | null;
+  /** Paid through Paystack: why the last transfer didn't go (or the OTP
+   * hint). Missing on a Minions without Paystack payouts. */
+  payout_error?: string;
 }
 
 export type ForKind = "daily" | "task" | "project" | "vehicle" | "trip" | "meeting";
