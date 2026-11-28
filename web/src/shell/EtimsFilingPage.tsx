@@ -1,13 +1,14 @@
 import { fullDate } from "../ui/resource/fieldFormat";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ApiError } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import {
   downloadVatSales,
   etimsDetail,
   listEtims,
   recordFiled,
+  retryEtims,
   setBuyer,
   undoFiled,
   type EtimsLine,
@@ -20,8 +21,9 @@ import { FieldWrap, Input, Select } from "../ui/Field";
 
 const STATUS_LABEL: Record<EtimsRow["status"], string> = {
   unfiled: "To file",
+  pending: "Waiting for eTIMS",
   submitted: "Filed",
-  failed: "KRA refused",
+  failed: "Failed",
 };
 
 function thisMonth(): string {
@@ -30,15 +32,29 @@ function thisMonth(): string {
 }
 
 /** eTIMS filing (owner, 2026-11-16): the sales KRA needs an eTIMS invoice
- * for, laid out the way the eTIMS portal asks for them, and the invoice
- * number eTIMS gives back recorded against each. Filing is by hand until
- * automatic sending passes the production checks. */
+ * for, laid out the way the eTIMS portal asks for them. By hand: the
+ * invoice number eTIMS gives back is recorded against each. Through
+ * DigiTax (automatic): Pending / Failed / Filed, with Retry. */
 export function EtimsFilingPage() {
   const { session } = useAuth();
   const canFile = session?.role === "owner" || session?.role === "admin";
   const [month, setMonth] = useState(thisMonth());
   const [scope, setScope] = useState<"pin" | "all">("pin");
   const [status, setStatus] = useState("unfiled");
+  // DigiTax files by itself; an older kernel (or no access) means by hand.
+  const [auto, setAuto] = useState(false);
+  useEffect(() => {
+    if (!canFile) return;
+    api
+      .get<{ mode: string; enabled: boolean; automation_available: boolean }>("/orgs/etims")
+      .then((v) => {
+        if (v.mode === "digitax" && v.enabled && v.automation_available) {
+          setAuto(true);
+          setStatus((s) => (s === "unfiled" ? "pending" : s));
+        }
+      })
+      .catch(() => undefined);
+  }, [canFile]);
   const [rows, setRows] = useState<EtimsRow[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +88,12 @@ export function EtimsFilingPage() {
       <div className="page-header">
         <h1 className="page-title">eTIMS filing</h1>
       </div>
+      {auto ? (
+        <p className="card card-padded" style={{ margin: "0 0 16px", maxWidth: "70ch" }}>
+          DigiTax files every sale with KRA by itself. A sale waits here until KRA confirms it. If KRA refuses one, fix
+          what it says (the buyer PIN, a product's tax type) and press Retry.
+        </p>
+      ) : (
       <ol className="card card-padded" style={{ margin: "0 0 16px", paddingLeft: 36, display: "grid", gap: 6, maxWidth: "70ch" }}>
         <li>Open a sale below. It shows the buyer's PIN, each item with its tax type, and the VAT.</li>
         <li>
@@ -83,6 +105,7 @@ export function EtimsFilingPage() {
         </li>
         <li>Type the invoice number eTIMS gives back and save. The sale moves to Filed.</li>
       </ol>
+      )}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 16 }}>
         <FieldWrap label="Month">
           <Input type="month" value={month} onChange={(e) => setMonth(e.target.value || thisMonth())} style={{ width: 170 }} />
@@ -95,9 +118,9 @@ export function EtimsFilingPage() {
         </FieldWrap>
         <FieldWrap label="Status">
           <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="unfiled">To file</option>
+            {auto ? <option value="pending">Waiting for eTIMS</option> : <option value="unfiled">To file</option>}
+            <option value="failed">Failed</option>
             <option value="submitted">Filed</option>
-            <option value="failed">KRA refused</option>
             <option value="any">All</option>
           </Select>
         </FieldWrap>
@@ -115,7 +138,7 @@ export function EtimsFilingPage() {
         <div className="card card-padded field-label">Loading…</div>
       ) : rows.length === 0 ? (
         <div className="card card-padded field-label">
-          {status === "unfiled" ? "Nothing to file for this month." : "No sales here for this month."}
+          {status === "unfiled" || status === "pending" ? "Nothing waiting for this month." : "No sales here for this month."}
         </div>
       ) : (
         <div className="card" style={{ overflow: "hidden" }}>
@@ -154,7 +177,7 @@ export function EtimsFilingPage() {
                   {STATUS_LABEL[r.status]}
                 </Badge>
               </button>
-              {open === r.id ? <FilingSheet row={r} onChanged={replaced} /> : null}
+              {open === r.id ? <FilingSheet row={r} auto={auto || r.via === "digitax"} onChanged={replaced} /> : null}
             </div>
           ))}
         </div>
@@ -163,7 +186,7 @@ export function EtimsFilingPage() {
   );
 }
 
-function FilingSheet({ row, onChanged }: { row: EtimsRow; onChanged: (r: EtimsRow) => void }) {
+function FilingSheet({ row, auto, onChanged }: { row: EtimsRow; auto: boolean; onChanged: (r: EtimsRow) => void }) {
   const [lines, setLines] = useState<EtimsLine[] | null>(null);
   const [no, setNo] = useState("");
   const [pin, setPin] = useState(row.buyer_pin);
@@ -245,7 +268,7 @@ function FilingSheet({ row, onChanged }: { row: EtimsRow; onChanged: (r: EtimsRo
         </div>
       )}
 
-      {!filed ? (
+      {!filed && row.status !== "pending" ? (
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
           <FieldWrap label="Buyer KRA PIN">
             <Input name="etims-buyer-pin" autoComplete="off" value={pin} maxLength={14} onChange={(e) => setPin(e.target.value.toUpperCase())} placeholder="Walk-in: leave empty" style={{ width: 180 }} />
@@ -279,6 +302,29 @@ function FilingSheet({ row, onChanged }: { row: EtimsRow; onChanged: (r: EtimsRo
               Undo
             </Button>
           ) : null}
+        </div>
+      ) : auto ? (
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+          {row.error ? (
+            <div className="error-banner" style={{ flexBasis: "100%" }}>
+              {row.status === "failed" ? "KRA said" : "Last try"}: {row.error}
+            </div>
+          ) : null}
+          <span className="field-label">
+            {row.status === "failed"
+              ? "Fix the sale, then send it again."
+              : row.credit_note && !row.original_etims_no
+                ? "Goes once its sale is filed."
+                : "With DigiTax, waiting for KRA."}
+          </span>
+          {row.receipt_check_url ? (
+            <a href={row.receipt_check_url} target="_blank" rel="noopener noreferrer">
+              Check status
+            </a>
+          ) : null}
+          <Button variant={row.status === "failed" ? "primary" : "secondary"} disabled={busy || !row.pin_ok} onClick={() => run(() => retryEtims(row.id))}>
+            {row.status === "failed" ? "Retry" : "Check now"}
+          </Button>
         </div>
       ) : (
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ApiError } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fetchCatalog, installApp, uninstallApp } from "../lib/catalog";
 import { listIntegrations } from "../lib/integrations";
@@ -12,6 +12,7 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import { Modal } from "../ui/Modal";
+import { EtimsSection } from "./business/EtimsSection";
 import { GussAccessCard } from "./GussAccessCard";
 import { PROVIDERS, ProviderEditor, poweredApps, type ProviderDescriptor, type ProviderGroup } from "./integrations";
 
@@ -31,6 +32,7 @@ const GROUPS: [typeof APPS_GROUP | ProviderGroup, IconName][] = [
   ["Tell the team", "message-circle"],
   ["Schedule", "calendar"],
   ["Money & web3", "wallet"],
+  ["Tax", "receipt"],
 ];
 
 function ItemIcon({ item }: { item: Item }) {
@@ -74,8 +76,18 @@ export function AppsIntegrationsPage() {
         setApps([]);
         setError(err instanceof ApiError ? err.message : "Could not load apps");
       });
-    listIntegrations()
-      .then((rows) => setConnected(new Set(rows.map((r) => r.provider))))
+    Promise.all([
+      listIntegrations(),
+      // DigiTax lives in the eTIMS settings (owners and admins only).
+      canManage
+        ? api.get<{ mode: string; digitax_key_set?: boolean }>("/orgs/etims").catch(() => null)
+        : Promise.resolve(null),
+    ])
+      .then(([rows, etims]) => {
+        const on = new Set(rows.map((r) => r.provider));
+        if (etims?.mode === "digitax" && etims.digitax_key_set) on.add("digitax");
+        setConnected(on);
+      })
       .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load integrations"));
   }
   useEffect(load, []);
@@ -276,13 +288,17 @@ export function AppsIntegrationsPage() {
                 ) : current.provider.webhook === "automatic" ? (
                   <p style={{ margin: 0 }}>Friday gives {current.provider.label} its webhook address itself; nothing to paste.</p>
                 ) : null}
-                <ProviderEditor
-                  key={current.key}
-                  provider={current.provider}
-                  connected={current.enabled}
-                  canManage={canManage}
-                  onChanged={load}
-                />
+                {current.provider.etims ? (
+                  <EtimsSection canEdit={canManage} />
+                ) : (
+                  <ProviderEditor
+                    key={current.key}
+                    provider={current.provider}
+                    connected={current.enabled}
+                    canManage={canManage}
+                    onChanged={load}
+                  />
+                )}
                 {current.key === "guss" && current.enabled ? <GussAccessCard canManage={canManage} /> : null}
               </>
             )}

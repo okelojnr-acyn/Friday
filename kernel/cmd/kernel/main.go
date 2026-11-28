@@ -74,6 +74,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "etims-digitax" {
+		if err := runEtimsDigitax(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "delete-org" {
 		if err := runDeleteOrg(os.Args[2:]); err != nil {
 			log.Fatal(err)
@@ -91,7 +97,7 @@ func main() {
 	// server on arguments it doesn't know hung CI for 20 minutes
 	// (2026-11-15); say what's wrong instead.
 	if len(os.Args) > 1 {
-		log.Fatalf("unknown command %q; commands: bootstrap, preset, suspend, delete-org, move-out, move-in, export, dbcheck (no arguments starts the server)", strings.Join(os.Args[1:], " "))
+		log.Fatalf("unknown command %q; commands: bootstrap, preset, suspend, etims-digitax, delete-org, move-out, move-in, export, dbcheck (no arguments starts the server)", strings.Join(os.Args[1:], " "))
 	}
 	ctx := context.Background()
 
@@ -226,10 +232,11 @@ func main() {
 	mux.HandleFunc("POST /public/orders/{id}/pay", shopHandlers.Pay)
 	mux.Handle("GET /orgs/settings", requireAuth(http.HandlerFunc(orgSettings.Get)))
 	mux.Handle("PUT /orgs/settings", requireAuth(http.HandlerFunc(orgSettings.Put)))
-	orgEtims := &org.Etims{Pool: pool, InternalToken: eventsToken, Automation: os.Getenv("ETIMS_AUTOMATION") == "1"}
+	orgEtims := &org.Etims{Pool: pool, InternalToken: eventsToken, Automation: os.Getenv("ETIMS_AUTOMATION") == "1", PublicURL: kernelPublicURL}
 	mux.Handle("GET /orgs/etims", requireAuth(http.HandlerFunc(orgEtims.Get)))
 	mux.Handle("PUT /orgs/etims", requireAuth(http.HandlerFunc(orgEtims.Put)))
 	mux.HandleFunc("GET /internal/etims/{org_id}", orgEtims.GetInternal)
+	mux.HandleFunc("GET /internal/etims-digitax", orgEtims.DigitaxOrgs)
 	mux.Handle("GET /orgs/apps", requireAuth(http.HandlerFunc(catalog.List)))
 	mux.Handle("POST /orgs/apps/{app}/install", requireAuth(catalog.SetInstalled(true)))
 	mux.Handle("DELETE /orgs/apps/{app}/install", requireAuth(catalog.SetInstalled(false)))
