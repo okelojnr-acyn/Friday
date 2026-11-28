@@ -18,6 +18,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/acyn-innovation/friday/kernel/internal/sealed"
 )
 
 // DigitaxURL is DigiTax's Kenya API (the same host for TEST and LIVE
@@ -98,7 +100,7 @@ func logEtims(ctx context.Context, tx pgx.Tx, orgID, actor, change string) error
 // (`kernel etims-digitax`). Same fields as an owner pastes, marked
 // managed_by=platform so the business sees "Managed by Friday Host" and
 // cannot change them; logged with the staff member's name.
-func SetDigitaxManaged(ctx context.Context, pool *pgxpool.Pool, orgID, key, secret, staff string, automation bool) (DigitaxInfo, error) {
+func SetDigitaxManaged(ctx context.Context, pool *pgxpool.Pool, box *sealed.Box, orgID, key, secret, staff string, automation bool) (DigitaxInfo, error) {
 	if key == "" || !strings.HasPrefix(secret, "whsec_") {
 		return DigitaxInfo{}, errors.New("need the DigiTax API key and its webhook secret (whsec_...)")
 	}
@@ -115,6 +117,14 @@ func SetDigitaxManaged(ctx context.Context, pool *pgxpool.Pool, orgID, key, secr
 	if msg := digitaxPINMismatch(info, tax.TaxPIN); msg != "" {
 		return info, errors.New(msg)
 	}
+	sealedKey, err := box.SealText(key)
+	if err != nil {
+		return info, err
+	}
+	sealedSecret, err := box.SealText(secret)
+	if err != nil {
+		return info, err
+	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return info, err
@@ -125,7 +135,7 @@ func SetDigitaxManaged(ctx context.Context, pool *pgxpool.Pool, orgID, key, secr
 		VALUES ($1, $2, 'digitax', $3, $4, $5, 'platform', now())
 		ON CONFLICT (org_id) DO UPDATE SET enabled = $2, mode = 'digitax', digitax_api_key = $3,
 		       digitax_webhook_secret = $4, digitax_business_id = $5, managed_by = 'platform', updated_at = now()`,
-		orgID, automation && tax.TaxPIN != "", key, secret, info.BusinessID); err != nil {
+		orgID, automation && tax.TaxPIN != "", sealedKey, sealedSecret, info.BusinessID); err != nil {
 		return info, err
 	}
 	if err := logEtims(ctx, tx, orgID, "Friday Host: "+staff, "DigiTax set up by Friday Host (business "+info.BusinessID+")"); err != nil {

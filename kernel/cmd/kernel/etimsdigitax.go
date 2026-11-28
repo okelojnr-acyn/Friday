@@ -17,6 +17,7 @@ import (
 
 	"github.com/acyn-innovation/friday/kernel/internal/db"
 	"github.com/acyn-innovation/friday/kernel/internal/org"
+	"github.com/acyn-innovation/friday/kernel/internal/sealed"
 )
 
 func runEtimsDigitax(args []string) error {
@@ -44,7 +45,11 @@ func runEtimsDigitax(args []string) error {
 	if len(lines) < 2 {
 		return errors.New("give the DigiTax API key and the webhook secret on stdin, one per line")
 	}
-	info, err := org.SetDigitaxManaged(ctx, pool, args[0], lines[0], lines[1], args[1], os.Getenv("ETIMS_AUTOMATION") == "1")
+	box, err := sealed.New(os.Getenv("FRIDAY_SECRETS_KEY"))
+	if err != nil {
+		return err
+	}
+	info, err := org.SetDigitaxManaged(ctx, pool, box, args[0], lines[0], lines[1], args[1], os.Getenv("ETIMS_AUTOMATION") == "1")
 	if err != nil {
 		return err
 	}

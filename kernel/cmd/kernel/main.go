@@ -285,8 +285,14 @@ func main() {
 			} else if n > 0 {
 				log.Printf("sealed %d stored integration configs", n)
 			}
+			if n, err := org.SealEtims(context.Background(), pool, secretsBox); err != nil {
+				log.Printf("seal stored eTIMS keys: %v", err)
+			} else if n > 0 {
+				log.Printf("sealed the eTIMS keys of %d businesses", n)
+			}
 		}()
 	}
+	orgEtims.Box = secretsBox
 	integrationHandlers := &integrations.Handlers{
 		Pool:          pool,
 		Box:           secretsBox,

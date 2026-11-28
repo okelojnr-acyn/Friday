@@ -1,7 +1,9 @@
 package org
 
 import (
+	"context"
 	"encoding/json"
+	"github.com/acyn-innovation/friday/kernel/internal/sealed"
 	"github.com/acyn-innovation/friday/kernel/internal/svcauth"
 	"net/http"
 	"net/url"
@@ -32,7 +34,55 @@ type Etims struct {
 	// PublicURL is this Friday's public address, handed to the apps so
 	// DigiTax can call back (<PublicURL>/external/webhooks/digitax/<org>).
 	PublicURL string
+	// Box seals the CMC and DigiTax keys at rest (FRIDAY_SECRETS_KEY);
+	// nil stores them plain, as integration credentials do without a key.
+	Box *sealed.Box
 }
+
+// SealEtims seals eTIMS keys still stored plain (rows from before
+// FRIDAY_SECRETS_KEY, or before this kernel sealed them). Startup, like
+// integrations.SealAll; no-op without a key.
+func SealEtims(ctx context.Context, pool *pgxpool.Pool, box *sealed.Box) (int, error) {
+	if box == nil {
+		return 0, nil
+	}
+	rows, err := pool.Query(ctx, `SELECT org_id::text, cmc_key, digitax_api_key, digitax_webhook_secret FROM core.org_etims
+		WHERE cmc_key <> '' OR digitax_api_key <> '' OR digitax_webhook_secret <> ''`)
+	if err != nil {
+		return 0, err
+	}
+	type row struct{ org, cmc, key, secret string }
+	var todo []row
+	for rows.Next() {
+		var x row
+		if rows.Scan(&x.org, &x.cmc, &x.key, &x.secret) == nil &&
+			(plainText(x.cmc) || plainText(x.key) || plainText(x.secret)) {
+			todo = append(todo, x)
+		}
+	}
+	rows.Close()
+	n := 0
+	for _, x := range todo {
+		vals := []string{x.cmc, x.key, x.secret}
+		for i, v := range vals {
+			if plainText(v) {
+				if vals[i], err = box.SealText(v); err != nil {
+					return n, err
+				}
+			}
+		}
+		// Only if unchanged since read: a save in between already sealed it.
+		if _, err := pool.Exec(ctx, `UPDATE core.org_etims SET cmc_key = $5, digitax_api_key = $6, digitax_webhook_secret = $7
+			WHERE org_id::text = $1 AND cmc_key = $2 AND digitax_api_key = $3 AND digitax_webhook_secret = $4`,
+			x.org, x.cmc, x.key, x.secret, vals[0], vals[1], vals[2]); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
+func plainText(s string) bool { return s != "" && !sealed.IsSealed([]byte(s)) }
 
 type etimsView struct {
 	Enabled      bool   `json:"enabled"`
@@ -256,6 +306,15 @@ func (e *Etims) Put(w http.ResponseWriter, r *http.Request) {
 	failed := func() {
 		writeSettingsJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save the eTIMS settings"})
 	}
+	// Keys go in sealed (FRIDAY_SECRETS_KEY), like integration credentials.
+	for _, p := range []*string{cmc, dtKey, dtSecret} {
+		if p != nil {
+			if *p, err = e.Box.SealText(*p); err != nil {
+				failed()
+				return
+			}
+		}
+	}
 	tx, err := e.Pool.Begin(r.Context())
 	if err != nil {
 		failed()
@@ -311,6 +370,12 @@ func (e *Etims) GetInternal(w http.ResponseWriter, r *http.Request) {
 	var raw []byte
 	var inclusive bool
 	e.Pool.QueryRow(r.Context(), `SELECT cmc_key, digitax_api_key, digitax_webhook_secret FROM core.org_etims WHERE org_id = $1`, orgID).Scan(&cmc, &dtKey, &dtSecret)
+	for _, p := range []*string{&cmc, &dtKey, &dtSecret} {
+		if *p, err = e.Box.OpenText(*p); err != nil {
+			writeSettingsJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not open the stored eTIMS keys"})
+			return
+		}
+	}
 	e.Pool.QueryRow(r.Context(), `SELECT name, tax_profile, prices_include_tax FROM core.orgs WHERE id = $1`, orgID).Scan(&name, &raw, &inclusive)
 	tax := DefaultTaxProfile()
 	json.Unmarshal(raw, &tax)

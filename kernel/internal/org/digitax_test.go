@@ -3,6 +3,7 @@ package org
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/acyn-innovation/friday/kernel/internal/auth"
 	"github.com/acyn-innovation/friday/kernel/internal/db"
+	"github.com/acyn-innovation/friday/kernel/internal/sealed"
 )
 
 // fakeDigitax answers GET /etims-info for the key "good" only.
@@ -69,7 +71,17 @@ func TestDigitaxSettingsAndFridayHostManaged(t *testing.T) {
 	if err := pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug, tax_profile) VALUES ('Duka', 'duka-' || gen_random_uuid(), '{"tax_pin":"P051234567X"}') RETURNING id::text`).Scan(&orgID); err != nil {
 		t.Fatal(err)
 	}
-	e := &Etims{Pool: pool, InternalToken: "tok", Automation: true, PublicURL: "https://shop.example/kernel"}
+	box, _ := sealed.New(base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	e := &Etims{Pool: pool, InternalToken: "tok", Automation: true, PublicURL: "https://shop.example/kernel", Box: box}
+	// The keys are sealed at rest: never the plain value in the row.
+	assertSealed := func(what string) {
+		t.Helper()
+		var key, secret string
+		pool.QueryRow(ctx, `SELECT digitax_api_key, digitax_webhook_secret FROM core.org_etims WHERE org_id = $1`, orgID).Scan(&key, &secret)
+		if key == "good" || secret == "whsec_c2VjcmV0" || !sealed.IsSealed([]byte(key)) || !sealed.IsSealed([]byte(secret)) {
+			t.Fatalf("%s: DigiTax keys stored in the clear", what)
+		}
+	}
 	call := func(h func(http.ResponseWriter, *http.Request), method, body string) (int, map[string]any) {
 		r := httptest.NewRequest(method, "/", bytes.NewBufferString(body))
 		r = r.WithContext(auth.WithClaims(r.Context(), &auth.Claims{OrgID: orgID, Role: "owner", Email: "owner@duka.ke", RegisteredClaims: jwt.RegisteredClaims{Subject: "u"}}))
@@ -96,6 +108,16 @@ func TestDigitaxSettingsAndFridayHostManaged(t *testing.T) {
 	if _, ok := v["digitax_api_key"]; ok {
 		t.Fatal("the DigiTax key was sent back")
 	}
+	assertSealed("owner's save")
+	// A CMC key saved now is sealed too.
+	if code, _ := call(e.Put, http.MethodPut, `{"cmc_key":"secret-cmc"}`); code != 200 {
+		t.Fatalf("save CMC key: %d", code)
+	}
+	var cmcStored string
+	pool.QueryRow(ctx, `SELECT cmc_key FROM core.org_etims WHERE org_id = $1`, orgID).Scan(&cmcStored)
+	if cmcStored == "secret-cmc" || !sealed.IsSealed([]byte(cmcStored)) {
+		t.Fatal("CMC key stored in the clear")
+	}
 	var logged int
 	pool.QueryRow(ctx, `SELECT count(*) FROM core.org_etims_log WHERE org_id = $1 AND actor = 'owner@duka.ke' AND change LIKE '%DigiTax key replaced%' AND change NOT LIKE '%good%'`, orgID).Scan(&logged)
 	if logged != 1 {
@@ -109,7 +131,8 @@ func TestDigitaxSettingsAndFridayHostManaged(t *testing.T) {
 	e.GetInternal(w, r)
 	var internal map[string]any
 	json.Unmarshal(w.Body.Bytes(), &internal)
-	if internal["digitax_api_key"] != "good" || internal["mode"] != "digitax" || internal["public_url"] != "https://shop.example/kernel" {
+	if internal["digitax_api_key"] != "good" || internal["digitax_webhook_secret"] != "whsec_c2VjcmV0" || internal["cmc_key"] != "secret-cmc" ||
+		internal["mode"] != "digitax" || internal["public_url"] != "https://shop.example/kernel" {
 		t.Fatalf("internal: %v", internal)
 	}
 	r = httptest.NewRequest(http.MethodGet, "/internal/etims-digitax", nil)
@@ -121,9 +144,10 @@ func TestDigitaxSettingsAndFridayHostManaged(t *testing.T) {
 	}
 
 	// Friday Host staff take over: the owner can no longer change it.
-	if _, err := SetDigitaxManaged(ctx, pool, orgID, "good", "whsec_c2VjcmV0", "Amina", true); err != nil {
+	if _, err := SetDigitaxManaged(ctx, pool, box, orgID, "good", "whsec_c2VjcmV0", "Amina", true); err != nil {
 		t.Fatal(err)
 	}
+	assertSealed("Friday Host's setup")
 	code, v = call(e.Get, http.MethodGet, "")
 	if code != 200 || v["managed_by"] != "platform" || v["enabled"] != true {
 		t.Fatalf("managed: %d %v", code, v)
@@ -141,5 +165,30 @@ func TestDigitaxSettingsAndFridayHostManaged(t *testing.T) {
 	pool.QueryRow(ctx, `SELECT count(*) FROM core.org_etims_log WHERE org_id = $1 AND actor = 'Friday Host: Amina'`, orgID).Scan(&logged)
 	if logged != 2 {
 		t.Fatalf("staff changes logged: %d", logged)
+	}
+
+	// Keys stored plain (before FRIDAY_SECRETS_KEY, or by an earlier
+	// kernel) are sealed at startup and still read back the same.
+	if _, err := pool.Exec(ctx, `UPDATE core.org_etims SET cmc_key = 'plain-cmc', digitax_api_key = 'good', digitax_webhook_secret = 'whsec_c2VjcmV0' WHERE org_id = $1`, orgID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := SealEtims(ctx, pool, box); err != nil || n < 1 {
+		t.Fatalf("seal plain eTIMS keys: %d %v", n, err)
+	}
+	assertSealed("startup sealing")
+	var cmc string
+	pool.QueryRow(ctx, `SELECT cmc_key FROM core.org_etims WHERE org_id = $1`, orgID).Scan(&cmc)
+	if !sealed.IsSealed([]byte(cmc)) {
+		t.Fatal("CMC key still plain after sealing")
+	}
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest(http.MethodGet, "/internal/etims/"+orgID, nil)
+	r.SetPathValue("org_id", orgID)
+	r.Header.Set("Authorization", "Bearer tok")
+	e.GetInternal(w, r)
+	internal = map[string]any{}
+	json.Unmarshal(w.Body.Bytes(), &internal)
+	if internal["cmc_key"] != "plain-cmc" || internal["digitax_api_key"] != "good" {
+		t.Fatalf("read back after sealing: %v", internal)
 	}
 }

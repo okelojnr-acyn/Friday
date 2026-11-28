@@ -290,7 +290,9 @@ wallet.
   same address).
 - Not stored as an integration key: the card opens the eTIMS settings
   (kernel `core.org_etims`, `PUT /orgs/etims`): mode **DigiTax**, the API
-  key and webhook secret (write-only), the DigiTax business id (asked
+  key and webhook secret (write-only, sealed at rest with
+  `FRIDAY_SECRETS_KEY` like integration credentials, the CMC key too;
+  opened only for `/internal/etims/{org}`), the DigiTax business id (asked
   from `GET /etims-info` when the key is saved: a key DigiTax refuses, or
   one for another KRA PIN than Tax settings, is not saved), and who
   manages it (`managed_by`).

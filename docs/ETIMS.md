@@ -123,7 +123,9 @@ with the key and secret, and the settings show *Managed by Friday Host*.
   (`/saveItem`). The item code follows the specification:
   `KE` + product type + packaging + unit + 7-digit sequence.
 - **Kernel:** `GET /internal/etims/{org}` hands the config, CMC and
-  DigiTax keys included, to Friday's apps only.
+  DigiTax keys included, to Friday's apps only. The keys are sealed at
+  rest with `FRIDAY_SECRETS_KEY` (plain rows are sealed 10 minutes after
+  start, like integration keys) and resealed on `move-out`/`move-in`.
 
 Everything automated is refused unless the server sets
 `ETIMS_AUTOMATION=1`.
