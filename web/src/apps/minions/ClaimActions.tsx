@@ -110,6 +110,7 @@ export function ClaimDecision({
 }
 
 const METHODS = [
+  ["paystack", "Pay with Paystack (sends it now)", ""],
   ["mpesa", "M-Pesa", "M-Pesa code"],
   ["bank", "Bank transfer", "Bank reference"],
   ["cash", "Cash", "Note (optional)"],
@@ -118,13 +119,15 @@ const METHODS = [
 type Method = (typeof METHODS)[number][0];
 
 /** Records how an approved pay-back claim was paid; the books take it from
- * that account. Crypto sends the money through the wallet; the others
- * record a payment already made. */
+ * that account. Crypto sends the money through the wallet, Paystack to the
+ * person's M-Pesa or bank from their pay details; the others record a
+ * payment already made. */
 export function ClaimMarkPaid({
   claim,
   onDone,
   base = "/api/minions/expense_claims",
   business = false,
+  paystack = false,
 }: {
   claim: { id: string };
   onDone: (c: ExpenseClaim) => void;
@@ -132,8 +135,10 @@ export function ClaimMarkPaid({
   base?: string;
   /** The business's own money paid it: confirm how (books it); no wallet. */
   business?: boolean;
+  /** Offer Paystack (a Minions with Paystack payouts, a pay-back claim). */
+  paystack?: boolean;
 }) {
-  const [method, setMethod] = useState<Method>("mpesa");
+  const [method, setMethod] = useState<Method>(paystack && !business ? "paystack" : "mpesa");
   const [reference, setReference] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -169,7 +174,7 @@ export function ClaimMarkPaid({
           value={method}
           onChange={(e) => setMethod(e.target.value as Method)}
         >
-          {METHODS.filter(([m]) => !business || m !== "crypto").map(([m, label]) => (
+          {METHODS.filter(([m]) => (m === "paystack" ? paystack && !business : !business || m !== "crypto")).map(([m, label]) => (
             <option key={m} value={m}>
               {label}
             </option>
@@ -191,7 +196,13 @@ export function ClaimMarkPaid({
           disabled={busy || (needsRef && !reference.trim())}
           onClick={pay}
         >
-          {business ? "Confirm the business paid" : method === "crypto" ? "Send payment" : "Mark as paid"}
+          {business
+            ? "Confirm the business paid"
+            : method === "paystack"
+              ? "Pay with Paystack"
+              : method === "crypto"
+                ? "Send payment"
+                : "Mark as paid"}
         </Button>
       </div>
     </div>

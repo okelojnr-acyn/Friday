@@ -20,6 +20,7 @@ import { SupplierLinkPanel, SupplierStatusPanel } from "../../apps/inventory/Sup
 import { ClaimReviewPanel } from "../../apps/minions/ClaimReviewPanel";
 import { AdvanceReviewPanel } from "../../apps/minions/AdvanceReviewPanel";
 import { ClaimDecision } from "../../apps/minions/ClaimActions";
+import { PayrollRunPanel } from "../../apps/minions/PayrollRunPanel";
 import { amountInputToCents, centsToAmountInput, toDateInputValue, toDatetimeInputValue } from "./fieldFormat";
 import { fromLocalDatetimeInput } from "../../lib/localTime";
 
@@ -183,6 +184,9 @@ export function FormView({ spec, app, schema, record, onClose, onSaved }: FormVi
       ) : null}
       {isEdit && app === "minions" && spec.name === "expense_claim" ? (
         <ClaimReviewPanel record={record!} onChanged={onSaved} />
+      ) : null}
+      {isEdit && app === "minions" && spec.name === "payroll_run" ? (
+        <PayrollRunPanel record={record!} onChanged={onSaved} />
       ) : null}
     </Modal>
   );

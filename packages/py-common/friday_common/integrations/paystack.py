@@ -4,7 +4,7 @@ keys: the org's stored config holds `secret_key` (`sk_live_...` or
 payment counts only after `verify(reference)` says so -- never a webhook
 body or a redirect on its own. Call sites: apps/invoicing/app/paystack.py
 (POS checkout, invoice pay links, settling) and webhooks.py's
-paystack_webhook.
+paystack_webhook; Minions pays staff through Transfers.
 """
 
 import hashlib
@@ -160,6 +160,59 @@ class PaystackProvider(PaymentProvider):
             )
         if resp.status_code >= 400 and resp.status_code != 404:
             resp.raise_for_status()
+
+    async def create_transfer_recipient(
+        self, *, type: str, name: str, account_number: str, bank_code: str, currency: str
+    ) -> str:
+        """POST /transferrecipient (Transfers, https://paystack.com/docs/transfers/).
+        Kenya: M-Pesa is type "mobile_money", bank_code "MPESA"; a bank
+        account is type "kepss" with the bank's code from GET /bank.
+        Returns the recipient_code, made once and reused."""
+        body = {"type": type, "name": name, "account_number": account_number, "bank_code": bank_code, "currency": currency.upper()}
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(f"{PAYSTACK_API_BASE}/transferrecipient", json=body, headers=self._headers())
+        data = resp.json() if resp.content else {}
+        if resp.status_code >= 400 or not data.get("status"):
+            raise RuntimeError(f"Paystack recipient failed: {data.get('message') or resp.status_code}")
+        return str(data["data"]["recipient_code"])
+
+    async def transfer(self, amount_cents: int, currency: str, recipient: str, reference: str, reason: str) -> dict:
+        """POST /transfer from the Paystack balance. `reference` is ours
+        (16-50 chars of a-z, 0-9, -, _) and Paystack refuses a repeat, so a
+        retry never pays twice. Returns `{"status", "transfer_code"}`:
+        pending/received (wait for the webhook), otp (the business still
+        has OTP on for transfers), success, or failed."""
+        body = {
+            "source": "balance",
+            "amount": int(amount_cents),
+            "currency": currency.upper(),
+            "recipient": recipient,
+            "reference": reference,
+            "reason": reason[:100],
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(f"{PAYSTACK_API_BASE}/transfer", json=body, headers=self._headers())
+        data = resp.json() if resp.content else {}
+        if resp.status_code >= 400 or not data.get("status"):
+            raise RuntimeError(str(data.get("message") or resp.status_code))
+        d = data.get("data") or {}
+        return {"status": str(d.get("status", "")).lower(), "transfer_code": str(d.get("transfer_code") or "")}
+
+    async def verify_transfer(self, reference: str) -> dict:
+        """GET /transfer/verify/:reference. Returns `{"status", "reason"}`;
+        status "" when Paystack has no such transfer."""
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                f"{PAYSTACK_API_BASE}/transfer/verify/{quote(reference, safe='')}", headers=self._headers()
+            )
+        if resp.status_code in (400, 404):
+            return {"status": "", "reason": ""}
+        resp.raise_for_status()
+        d = resp.json().get("data") or {}
+        return {
+            "status": str(d.get("status", "")).lower(),
+            "reason": str(d.get("gateway_response") or d.get("failures") or ""),
+        }
 
     def verify_webhook_signature(self, payload: bytes, signature: str) -> bool:
         """`x-paystack-signature` is the hex HMAC-SHA512 of the raw body

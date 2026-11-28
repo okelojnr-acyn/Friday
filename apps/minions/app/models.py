@@ -12,7 +12,7 @@ class Base(DeclarativeBase):
 
 EMPLOYEE_STATUSES = ("active", "inactive")
 PAY_FREQUENCIES = ("weekly", "biweekly", "monthly")
-EXPENSE_CLAIM_STATUSES = ("submitted", "approved", "rejected", "paid", "withdrawn")
+EXPENSE_CLAIM_STATUSES = ("submitted", "approved", "rejected", "paid", "withdrawn", "processing")
 PAYROLL_RUN_STATUSES = ("draft", "approved", "paying", "paid")
 PAYOUT_METHODS = ("crypto", "fiat")
 PAYROLL_LINE_STATUSES = ("pending", "blocked", "sent", "confirmed", "failed")
@@ -54,6 +54,14 @@ class Employee(Base):
     sha_number: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # Monthly sales target (0015); 0 = none.
     sales_target_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    # Fiat payouts through Paystack (0020): "mpesa" or "bank", the M-Pesa
+    # number or account number, the bank's Paystack code; the recipient
+    # made from them and the details it was made for.
+    payout_kind: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    payout_number: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    payout_bank_code: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    paystack_recipient_code: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    paystack_recipient_for: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -114,6 +122,9 @@ class ExpenseClaim(Base):
     float_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("petty_floats.id", ondelete="SET NULL"), nullable=True
     )
+    # Paid through Paystack (0020): the try it's on and why the last failed.
+    payout_attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    payout_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
 class ClaimReceipt(Base):
@@ -195,6 +206,10 @@ class PayrollLine(Base):
     network: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     external_id: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Paid through Paystack (0020): external_id is the transfer reference;
+    # the try it's on and why the last failed.
+    payout_attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    payout_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
     payroll_run: Mapped["PayrollRun"] = relationship(back_populates="lines")
 

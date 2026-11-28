@@ -38,6 +38,9 @@ MONEY_ACCOUNT = {
     "stripe": "1030",
     "cheque": "1030",
     "petty_cash": "1040",
+    # Staff payouts from the Paystack balance (Minions, Transfers).
+    # shortcut: Paystack's transfer fee isn't booked (no bank-charges account yet); add one when a shop reconciles Paystack.
+    "paystack": "1030",
 }
 
 
@@ -615,12 +618,13 @@ async def payroll_paid(body: dict, session: AsyncSession = Depends(get_session))
     # (Minions 0009): Dr salaries (gross) and the employer's share, Cr cash
     # (net) and what's owed to KRA, NSSF and SHA. Older events: gross = paid.
     p = lambda k: int(payload.get(k) or 0)  # noqa: E731
+    cash = MONEY_ACCOUNT.get(payload.get("method") or "cash", "1010")
     if p("gross_cents"):
         employer = p("employer_nssf_cents") + p("employer_levy_cents")
         legs = [
             ("6000", p("gross_cents"), 0, "Salaries (gross)"),
             ("6010", employer, 0, "Employer NSSF and Housing Levy"),
-            ("1010", 0, amount_cents, "Net pay paid out"),
+            (cash, 0, amount_cents, "Net pay paid out"),
             ("2310", 0, p("paye_cents"), "PAYE withheld"),
             ("2320", 0, p("nssf_cents") + p("employer_nssf_cents"), "NSSF, both shares"),
             ("2330", 0, p("shif_cents"), "SHIF withheld"),
@@ -628,7 +632,7 @@ async def payroll_paid(body: dict, session: AsyncSession = Depends(get_session))
             ("1210", 0, p("advance_cents"), "Salary advances taken back"),
         ]
     else:
-        legs = [("6000", amount_cents, 0, "Salary expense"), ("1010", 0, amount_cents, "Cash paid out")]
+        legs = [("6000", amount_cents, 0, "Salary expense"), (cash, 0, amount_cents, "Cash paid out")]
     legs = [leg for leg in legs if leg[1] or leg[2]]
     if sum(leg[1] for leg in legs) != sum(leg[2] for leg in legs):
         raise ValueError(f"payroll run {payroll_run_id}: the payslips don't add up; nothing booked")

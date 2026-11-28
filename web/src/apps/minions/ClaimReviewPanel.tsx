@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { api, ApiError } from "../../lib/api";
 import { claimReceiptBlob, type ExpenseClaim } from "../../lib/minions";
 import { formatMoney } from "../../lib/orgSettings";
 import type { RecordRow } from "../../lib/types";
+import { Button } from "../../ui/Button";
 import { ClaimDecision, ClaimMarkPaid } from "./ClaimActions";
 
 /** People > Expense claims, one claim: the receipt photo, who it waits on,
@@ -20,7 +22,23 @@ export function ClaimReviewPanel({
   // Only a Minions that records payment methods sends paid_method; an older
   // one would ignore the method and pay by crypto, so it gets no choice.
   const knowsMethods = "paid_method" in record;
+  // Only a Minions with Paystack payouts sends payout_error.
+  const knowsPaystack = "payout_error" in record;
   const done = (c: ExpenseClaim) => onChanged(c as unknown as RecordRow);
+  const [checking, setChecking] = useState(false);
+
+  // Paying a processing claim again asks Paystack how it went; sends nothing.
+  async function check() {
+    setChecking(true);
+    setError(null);
+    try {
+      done(await api.post<ExpenseClaim>(`/api/minions/expense_claims/${record.id}/pay`, { method: "paystack" }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not reach Paystack");
+    } finally {
+      setChecking(false);
+    }
+  }
 
   useEffect(() => {
     if (!hasReceipt) return;
@@ -66,9 +84,23 @@ export function ClaimReviewPanel({
       ) : null}
       {claim.status === "paid" && claim.paid_method ? (
         <p className="field-label">
-          Paid by {claim.paid_method === "mpesa" ? "M-Pesa" : claim.paid_method}
+          Paid by {claim.paid_method === "mpesa" ? "M-Pesa" : claim.paid_method === "paystack" ? "Paystack" : claim.paid_method}
           {claim.paid_reference ? ` (${claim.paid_reference})` : ""}
         </p>
+      ) : null}
+      {claim.status === "processing" ? (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span className="field-label">Processing with Paystack. It shows paid once Paystack confirms.</span>
+          <Button size="sm" disabled={checking} onClick={check}>
+            {checking ? "Checking..." : "Check with Paystack"}
+          </Button>
+        </div>
+      ) : null}
+      {claim.payout_error && (claim.status === "processing" || claim.status === "approved") ? (
+        <div className="error-banner" role="alert">
+          {claim.status === "approved" ? "Not paid. " : ""}
+          {claim.payout_error}
+        </div>
       ) : null}
       {error ? <div className="error-banner">{error}</div> : null}
       {!hasReceipt ? (
@@ -93,7 +125,7 @@ export function ClaimReviewPanel({
         <ClaimDecision claim={claim} onDone={done} />
       ) : null}
       {claim.status === "approved" && knowsMethods ? (
-        <ClaimMarkPaid claim={claim} onDone={done} business={claim.reimburse === false} />
+        <ClaimMarkPaid claim={claim} onDone={done} business={claim.reimburse === false} paystack={knowsPaystack} />
       ) : null}
     </div>
   );

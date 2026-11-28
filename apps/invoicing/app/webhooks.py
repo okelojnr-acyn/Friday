@@ -17,11 +17,12 @@
 
 import json
 import logging
+import re
 import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from friday_common import first_delivery, get_integration_config, require_kernel_token, set_org_context
+from friday_common import first_delivery, get_integration_config, publish_event, require_kernel_token, set_org_context
 from friday_common.db import get_session
 from friday_common.integrations import PaystackProvider, PesapalProvider, StripeProvider
 from friday_common.integrations.config import forwarding_configs
@@ -299,6 +300,10 @@ async def settle_pesapal_sale(session: AsyncSession, org_id: str, invoice: Invoi
         await session.commit()
 
 
+# A Minions payout's transfer reference (minions main._transfer_reference).
+_TRANSFER_REF = re.compile(r"^([0-9a-f]{32})-[0-9a-f]{16}$")
+
+
 @external_router.post("/paystack")
 async def paystack_webhook(request: Request, session: AsyncSession = Depends(get_session)):
     """The business's Paystack calls this (the URL is set in their Paystack
@@ -319,6 +324,17 @@ async def paystack_webhook(request: Request, session: AsyncSession = Depends(get
     data = event.get("data") or {}
     signature = request.headers.get("x-paystack-signature", "")
     reference = str(data.get("reference") or "")
+    transfer = _TRANSFER_REF.match(reference)
+    if transfer and str(event.get("event") or "").startswith("transfer."):
+        # A staff payout (Minions, Transfers): passed on once it checks out
+        # against that org's key; Minions asks Paystack what happened.
+        org_id = str(uuid.UUID(transfer.group(1)))
+        config = await get_integration_config(org_id, "paystack")
+        if config.get("secret_key") and PaystackProvider(config).verify_webhook_signature(raw_body, signature):
+            await set_org_context(session, org_id)
+            await publish_event("invoicing.paystack.transfer", org_id, {"reference": reference, "event": event["event"]}, session=session)
+            await session.commit()
+            return {"ok": True}
     parsed = parse_reference(reference)
     debt = parse_debt_reference(reference)
     pay_request = _pay_request_target(event) if parsed is None and debt is None else None
