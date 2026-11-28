@@ -161,10 +161,14 @@ export const PROVIDERS: ProviderDescriptor[] = [
     key: "africastalking",
     label: "SMS (Africa's Talking)",
     icon: "message-circle",
-    group: "Talk to customers",
+    group: "Tell customers",
     blurb:
       "Texts customers from your own Africa's Talking account: online shop orders when they're placed, paid, ready and cancelled (if the shopper gave a phone), an invoice's pay link when you choose Text it, and a till receipt when the cashier types a number. One text per event, at most the daily limit below (200 if empty). Username \"sandbox\" uses Africa's Talking's free test sandbox. For delivery reports, paste the URL below as the SMS delivery reports callback in Africa's Talking.",
-    codeReady: true,
+    powers: [
+      { app: "Online shop", does: "Order placed, paid, ready and cancelled texts to the shopper" },
+      { app: "Invoices", does: "Text an invoice's balance and pay link" },
+      { app: "Till", does: "SMS receipt with the KRA check link" },
+    ],
     docAnchor: "sms-africas-talking",
     webhook: "paste",
     fields: [
