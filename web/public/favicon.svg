@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Friday</title>
+  <rect width="32" height="32" rx="8" fill="#0a0a0a"/>
+  <g transform="translate(16 16) scale(0.72) translate(-16 -16)">
+    <g fill="#f5f4ef">
+      <rect x="4" y="4" width="8" height="24" rx="3"/>
+      <rect x="14" y="4" width="14" height="7" rx="3"/>
+      <rect x="14" y="13" width="10" height="7" rx="3"/>
+    </g>
+    <circle cx="24" cy="24.5" r="3.75" fill="#e07a35"/>
+  </g>
+</svg>
