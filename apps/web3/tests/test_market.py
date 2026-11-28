@@ -64,3 +64,17 @@ async def test_market_does_not_require_a_connected_provider(client, monkeypatch)
     monkeypatch.setattr(main, "CoinGeckoProvider", FakeCoinGecko)
     resp = await client.get("/market/prices")
     assert resp.status_code == 200
+
+
+async def test_coingecko_busy_is_a_503_not_a_500(client, monkeypatch):
+    from friday_common.integrations import MarketDataUnavailable
+
+    class Busy(FakeCoinGecko):
+        async def get_prices(self, coin_ids):
+            raise MarketDataUnavailable("CoinGecko is busy right now; try again in a minute")
+
+    monkeypatch.setattr(main, "get_integration_config", _empty_config)
+    monkeypatch.setattr(main, "CoinGeckoProvider", Busy)
+    resp = await client.get("/market/prices")
+    assert resp.status_code == 503
+    assert "busy" in resp.json()["detail"]

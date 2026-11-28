@@ -37,6 +37,7 @@ from friday_common.access import (
 )
 from friday_common.integrations import (
     AcynWalletProvider,
+    FlowProvider,
     GoogleCalendarProvider,
     IntegrationConfigUnavailable,
     PaystackProvider,
@@ -324,11 +325,17 @@ async def _resolve_employee_by_identity(
     return employee
 
 
-async def _provider(principal: Principal) -> AcynWalletProvider:
+async def _provider(principal: Principal) -> FlowProvider | AcynWalletProvider:
+    """Crypto payouts go through Flow when it is connected; the legacy
+    Acyn Wallet only when that is the one connected (same rule as
+    apps/web3's _provider)."""
+    config = await get_integration_config(principal.org_id, "flow")
+    if config.get("api_key"):
+        return FlowProvider(config)
     config = await get_integration_config(principal.org_id, "acyn_wallet")
-    if not config.get("api_key"):
-        raise HTTPException(400, "Acyn Wallet is not connected -- add an API key in Settings > Integrations")
-    return AcynWalletProvider(config)
+    if config.get("api_key"):
+        return AcynWalletProvider(config)
+    raise HTTPException(400, "Flow is not connected: add its API key in Apps & integrations")
 
 
 async def _paystack(org_id: str) -> PaystackProvider:
@@ -1810,7 +1817,7 @@ async def refresh_payroll_run_status(
     principal: Principal = Depends(require_role("admin")),
     session: AsyncSession = Depends(get_org_session),
 ):
-    """Polls Acyn Wallet for every line that's been sent but not yet
+    """Polls the wallet (Flow, or legacy Acyn Wallet) for every line that's been sent but not yet
     confirmed -- identical shape to apps/web3's refresh_transaction_status.
     Once every line has reached a terminal state (blocked/confirmed/
     failed), the run itself is marked paid, which is also the moment

@@ -12,7 +12,7 @@ from friday_common import (
     get_org_session,
     resource,
 )
-from friday_common.integrations import AcynWalletProvider, CoinGeckoProvider
+from friday_common.integrations import AcynWalletProvider, CoinGeckoProvider, FlowProvider, MarketDataUnavailable
 from friday_common.access import Scope, require, whole_business
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,15 +70,27 @@ def _org(principal: Principal) -> uuid.UUID:
     return uuid.UUID(principal.org_id)
 
 
-async def _provider(principal: Principal) -> AcynWalletProvider:
-    """Every route that talks to Acyn Wallet goes through this -- a
-    missing/disconnected integration is a clean 400 ("connect it in
-    Settings"), not an exception leaking out of the provider's own
-    `config["api_key"]` KeyError."""
+async def _provider(principal: Principal) -> FlowProvider | AcynWalletProvider:
+    """Flow when the business connected it; the legacy Acyn Wallet only
+    when that is the one connected. Neither is a clean 400, not a
+    KeyError out of the provider."""
+    config = await get_integration_config(principal.org_id, "flow")
+    if config.get("api_key"):
+        return FlowProvider(config)
     config = await get_integration_config(principal.org_id, "acyn_wallet")
-    if not config.get("api_key"):
-        raise HTTPException(400, "Acyn Wallet is not connected -- add an API key in Settings > Integrations")
-    return AcynWalletProvider(config)
+    if config.get("api_key"):
+        return AcynWalletProvider(config)
+    raise HTTPException(400, "Flow is not connected: add its API key in Apps & integrations")
+
+
+@wallets_router.get("/provider")
+async def wallet_provider(principal: Principal = Depends(get_current_principal)):
+    """Which wallet the Treasury uses. Also how the web tells this app
+    knows Flow (an older one answers 404: press Update in Friday Host)."""
+    try:
+        return {"provider": getattr(await _provider(principal), "key", "acyn_wallet")}
+    except HTTPException:
+        return {"provider": None}
 
 
 @wallets_router.get("", response_model=list[WalletOut])
@@ -101,7 +113,7 @@ async def refresh_wallets(
     session: AsyncSession = Depends(get_org_session),
 ):
     """Pulls the treasury's registered networks and per-network balances
-    from Acyn Wallet and upserts the cached `Wallet` rows -- the
+    from the wallet (Flow, or legacy Acyn Wallet) and upserts the cached `Wallet` rows -- the
     "Refresh" button on the Treasury panel, not a background poll (see
     ARCHITECTURE.md's "no message broker" posture)."""
     provider = await _provider(principal)
@@ -124,7 +136,8 @@ async def refresh_wallets(
             if wallet is None:
                 wallet = Wallet(org_id=_org(principal), network=network, currency=b["currency"])
                 session.add(wallet)
-            wallet.address = address
+            wallet.provider = getattr(provider, "key", "acyn_wallet")
+            wallet.address = b.get("address") or address
             wallet.balance = str(b["balance"])
             wallet.updated_at = now
 
@@ -237,23 +250,28 @@ async def market_prices(
     ids: str | None = None,
     principal: Principal = Depends(get_current_principal),
 ):
-    """The Market mini-app's one read -- Web3 isn't only the Acyn
-    Wallet-backed Treasury mini-app; this is the other one, live crypto
-    prices via CoinGecko's free public API. `ids` is a comma-separated
-    list of CoinGecko coin ids; falls back to the org's saved watchlist
-    (Settings > Integrations > CoinGecko), or a small sensible default
-    if that was never configured either -- see CoinGeckoProvider's
-    DEFAULT_WATCHLIST. No API key required for this to work at all."""
+    """The Market mini-app's prices, from CoinGecko through one cache
+    every business shares (5 minutes, see coingecko.py), so a page view
+    costs almost no CoinGecko calls. `ids` is a comma-separated list of
+    CoinGecko coin ids; else the org's saved watchlist, else a default.
+    Each coin carries `last_updated_at` (unix seconds): when CoinGecko is
+    busy the last good prices come back and the page says how old."""
     config = await get_integration_config(principal.org_id, "coingecko")
     provider = CoinGeckoProvider(config)
     coin_ids = ids.split(",") if ids else provider.watchlist
-    return await provider.get_prices(coin_ids)
+    try:
+        return await provider.get_prices(coin_ids)
+    except MarketDataUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 @market_router.get("/trending")
 async def market_trending(principal: Principal = Depends(get_current_principal)):
     config = await get_integration_config(principal.org_id, "coingecko")
-    return await CoinGeckoProvider(config).get_trending()
+    try:
+        return await CoinGeckoProvider(config).get_trending()
+    except MarketDataUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 app.include_router(wallets_router)

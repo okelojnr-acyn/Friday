@@ -64,10 +64,9 @@ connecting them is cheap:
   `INTEGRATIONS.md` and following the nearest code-ready adapter's
   shape -- the architecture is legible enough that this is a reasonable
   ask, not a multi-week integration project.
-- Stripe, Slack, and Acyn Wallet are real, working reference
-  implementations today; Calendly, Google Calendar, Paystack, Pesapal,
-  MongoDB Atlas, Bridge, Alchemy, and Turnkey are documented, consistent
-  stubs -- a forker finishes the ones their business actually needs.
+- Every provider on Apps & integrations does a real job in a Friday
+  app (see `INTEGRATIONS.md`, "What it does in Friday"); there are no
+  stubs.
 
 This is deliberately an open-ended list, not a fixed roadmap: the
 requirement is the *pattern* (one credential store, one adapter
@@ -84,12 +83,11 @@ becoming a crypto company to get any of it. Friday's position:
 Web3-shaped mini-apps, not a single wallet feature with a vendor name on
 it:
 
-- The **wallet** mini-app's default path is **Acyn Wallet** -- a
-  business creates an account there, gets verified, and connects it to
-  Friday exactly like connecting Stripe. Acyn Wallet's own custody
-  (Turnkey), on-chain reads (Alchemy), and settlement verification
-  (Bridge) are already handled on that side, so a Friday deployment
-  never needs to become its own custodian to offer this.
+- The **wallet** mini-app (Treasury) runs on **Flow** -- a business
+  connects its Flow partner key exactly like connecting Paystack. Flow's
+  own custody (Turnkey), on-chain reads (Alchemy) and fiat rails
+  (Bridge) stay on that side, so Friday never holds wallet keys. Acyn
+  Wallet is the legacy option, used only where it's already connected.
 - The **market** mini-app (CoinGecko) needs no account connection at
   all -- live prices and trending coins work out of the box, the only
   thing a Friday org can configure is which coins it watches.
@@ -98,10 +96,8 @@ it:
   one adapter in `friday_common/integrations`, one small panel in
   `web/src/apps/web3`, documented in `INTEGRATIONS.md`.
 
-Forks that want to run their own custody stack instead of going
-through Acyn Wallet can -- the direct Alchemy/Turnkey/Bridge adapters
-exist as documented stubs for exactly that -- but it's not the path most
-businesses should need.
+Friday deliberately has no direct Alchemy/Turnkey/Bridge adapters:
+holding a business's signing keys would make Friday a hot wallet.
 
 ## What "done" looks like for a new app area or integration
 

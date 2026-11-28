@@ -16,8 +16,8 @@ meant to be touched to do that.
   POS and skips Projects & Helpdesk; a consultancy does the opposite.
   Nothing to build, this already works per-org out of the box.
 - **Which integrations are connected**: Settings > Integrations -- see
-  `INTEGRATIONS.md`. A salon business might only ever connect Stripe and
-  Calendly; a retailer connects Stripe and nothing Web3-shaped.
+  `INTEGRATIONS.md`. A salon business might only ever connect Paystack and
+  Google Calendar; a retailer connects Paystack and nothing Web3-shaped.
 
 ### 2. Retheme (CSS, no logic)
 
@@ -69,13 +69,8 @@ it earned one. Reach for the generic renderer first.
 Some of what's in this repo is intentionally unfinished, for a fork to
 complete only if it actually needs that piece:
 
-- Every **stub** integration adapter in `INTEGRATIONS.md` (Calendly,
-  Google Calendar, Paystack, Pesapal, Atlas, Bridge, Alchemy, Turnkey) --
-  a real interface and a docstring, no real HTTP calls yet. Finish the
-  ones your business actually uses; leave the rest.
-- The direct Alchemy/Turnkey/Bridge path for Web3 custody, as opposed to
-  going through Acyn Wallet -- only worth building if you specifically
-  need your own custody stack instead of a managed one.
+- A new integration: `INTEGRATIONS.md`'s "Adding a provider" (a real
+  adapter with tests, never a stub).
 - `apps/invoicing/app/main.py`'s `generate_recurring_invoices` has no
   built-in scheduler calling it (Friday deliberately has none -- see
   `ARCHITECTURE.md`'s "what we explicitly did not build"). A deployment
@@ -96,7 +91,7 @@ what to leave alone:
 | Business | Enable | Retheme | Extend |
 |---|---|---|---|
 | Retail shop | Inventory, POS, Invoicing | Brand colors, "Shop" labels | Barcode-driven reorder thresholds already exist; maybe a loyalty-points field on Customer |
-| Service business (salon, repair) | CRM, Projects & Helpdesk, Invoicing | Rename "Projects" to "Bookings"/"Work Orders" | Calendly integration (finish the stub) for booking links |
+| Service business (salon, repair) | CRM, Projects & Helpdesk, Invoicing | Rename "Projects" to "Bookings"/"Work Orders" | A booking form that writes to Google Calendar |
 | B2B SaaS / consultancy | CRM, Invoicing, Projects & Helpdesk | Minimal -- defaults suit this best | Stripe recurring billing (already code-ready), a `Contract` resource |
 | Fintech / payments-adjacent | Invoicing, Web3 | Compliance-forward copy | Finish the Web3 app's direct-custody path if Acyn Wallet's model doesn't fit |
 

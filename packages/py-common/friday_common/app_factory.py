@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from .db import make_engine
 from .integrations.config import IntegrationConfigUnavailable
+from .integrations.flow import FlowError
 from .public import PublicURLMiddleware
 from .resource import all_resources
 from .settings import get_settings
@@ -99,6 +100,11 @@ def create_app(service_name: str, version: str = "0.1.0") -> FastAPI:
             content={"error": "couldn't reach settings, try again"},
             headers={"Retry-After": "5"},
         )
+    @app.exception_handler(FlowError)
+    async def _flow_said_no(request, exc: FlowError):
+        """Flow's own message (a bad key, a payout over the balance), not
+        a 500: 400 when Flow refused the request, 502 when Flow was down."""
+        return JSONResponse(status_code=400 if 400 <= exc.status < 500 else 502, content={"error": str(exc)})
 
     # Sends this app's outbox (events.publish_event) and retries anything
     # the kernel didn't take. Not started by test clients (no lifespan).

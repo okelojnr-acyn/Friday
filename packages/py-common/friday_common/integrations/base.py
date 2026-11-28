@@ -65,7 +65,7 @@ class EmailProvider(ABC):
 
 
 class CalendarProvider(ABC):
-    """Calendly, Google Calendar -- booking links and calendar events."""
+    """Google Calendar -- events on the business's calendar."""
 
     @abstractmethod
     async def create_event(self, title: str, start_iso: str, end_iso: str, attendees: list[str]) -> dict: ...
@@ -83,10 +83,11 @@ class CalendarProvider(ABC):
 
 
 class WalletProvider(ABC):
-    """A custodial business wallet -- Acyn Wallet's Partner API shape
-    (see `acyn_wallet.py`), which itself wraps Turnkey custody, Alchemy
-    on-chain reads, and Bridge settlement behind one API key. This is the
-    interface `apps/web3` is built against."""
+    """A custodial business wallet behind a partner API: Flow (`flow.py`),
+    or the legacy Acyn Wallet (`acyn_wallet.py`), same API shape. Custody,
+    chain reads and fiat rails live inside the wallet, never in Friday:
+    Friday holds a partner API key, never a signing key. This is the
+    interface `apps/web3` and Minions' crypto payouts are built against."""
 
     @abstractmethod
     async def get_wallet_info(self) -> dict:
@@ -114,41 +115,6 @@ class WalletProvider(ABC):
     async def get_credit_transfer_status(self, transfer_id: str) -> dict: ...
 
 
-class OnChainProvider(ABC):
-    """Direct on-chain reads/writes (Alchemy) -- only needed if a fork
-    builds its own custody instead of going through Acyn Wallet's
-    WalletProvider."""
-
-    @abstractmethod
-    async def get_balance(self, address: str, network: str) -> dict: ...
-
-    @abstractmethod
-    async def get_transaction(self, tx_hash: str, network: str) -> dict: ...
-
-
-class CustodyProvider(ABC):
-    """Key custody / signing (Turnkey) -- only needed if a fork builds its
-    own wallet provisioning instead of going through Acyn Wallet."""
-
-    @abstractmethod
-    async def create_wallet(self, label: str) -> dict: ...
-
-    @abstractmethod
-    async def sign_transaction(self, wallet_id: str, unsigned_tx: dict) -> dict: ...
-
-
-class OnOffRampProvider(ABC):
-    """Fiat <-> crypto on/off-ramp (Bridge) -- only needed if a fork
-    builds its own settlement instead of going through Acyn Wallet, which
-    already wires Bridge in as its settlement verification source."""
-
-    @abstractmethod
-    async def create_transfer(self, amount: str, currency: str, destination: dict) -> dict: ...
-
-    @abstractmethod
-    async def get_transfer_status(self, transfer_id: str) -> dict: ...
-
-
 class MarketDataProvider(ABC):
     """Price/trending data for crypto assets (CoinGecko) -- the other
     half of Web3 beyond a business wallet. Not every Web3 mini-app needs
@@ -160,14 +126,3 @@ class MarketDataProvider(ABC):
 
     @abstractmethod
     async def get_trending(self) -> list[dict]: ...
-
-
-class BaaSProvider(ABC):
-    """A managed backend-as-a-service (MongoDB Atlas, etc.) offering more
-    than "just point DATABASE_URL at it" -- e.g. Atlas App Services
-    functions/triggers. Most forks that just want managed Postgres don't
-    need this at all: point `DATABASE_URL` at the managed instance and
-    skip this interface entirely."""
-
-    @abstractmethod
-    async def health_check(self) -> dict: ...

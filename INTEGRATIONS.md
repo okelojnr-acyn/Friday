@@ -1,114 +1,62 @@
 # Integrations
 
-Friday connects to the tools a real business already uses -- payments,
-chat, calendars, a BaaS, and Web3 -- through one small, consistent
-pattern instead of a bespoke integration per provider:
+Every integration on **Apps & integrations** does a real job in a Friday
+app once it's connected. There are no stubs and no "coming soon" cards:
+a provider is added here when its adapter works, and removed when it
+stops earning its place.
 
-1. An org admin pastes an API key (or webhook URL, or key pair -- whatever
-   that provider needs) into **Settings > Integrations**
-   (`web/src/shell/IntegrationsSettingsPage.tsx`). That gets stored as a
-   JSON blob per `(org, provider)` in the kernel's
-   `core.integration_credentials` table (`kernel/internal/integrations`).
-2. An app fetches that config with one call --
-   `friday_common.get_integration_config(org_id, provider)` -- which
-   returns `{}` if the org never connected it; an unconfigured provider
-   just means "this feature isn't available for this org." If the kernel
-   can't be reached it raises `IntegrationConfigUnavailable` (an
-   `httpx.HTTPError`), which the app factory turns into a 503 "couldn't
-   reach settings, try again", so a kernel blip never reads as "not
-   connected". Best-effort callers (Slack, invoice emails, reminders,
-   Calendar sync) catch it and skip. A connected config is kept 60 s per
-   process (keyed by org and provider), so a key changed in Apps &
-   integrations reaches each app within a minute; "not connected" isn't
-   kept, so a key pasted now works at once.
+How it fits together:
+
+1. An org admin pastes a provider's key (or webhook URL, or key pair)
+   into **Apps & integrations** (`web/src/shell/AppsIntegrationsPage.tsx`,
+   cards from `PROVIDERS` in `web/src/shell/integrations.tsx`). It is
+   stored, sealed, as a JSON blob per `(org, provider)` in the kernel's
+   `core.integration_credentials` (`kernel/internal/integrations`).
+2. An app fetches it with `friday_common.get_integration_config(org_id,
+   provider)`, which returns `{}` if the org never connected it: "this
+   feature isn't available for this org". If the kernel can't be reached
+   it raises `IntegrationConfigUnavailable`, which the app factory turns
+   into a 503 (best-effort callers catch it and skip). A connected config
+   is kept 60 s per process; "not connected" isn't kept.
 3. An **adapter** (`packages/py-common/friday_common/integrations/*.py`)
-   wraps that provider's actual API behind one of a handful of small
-   interfaces (`base.py`): `PaymentProvider`, `ChatProvider`,
-   `EmailProvider`, `CalendarProvider`, `WalletProvider`,
-   `OnChainProvider`, `CustodyProvider`, `OnOffRampProvider`,
-   `BaaSProvider`. An app's call site depends on the *interface*, not the
-   vendor -- swapping Stripe for Paystack in a deployment is a config
-   change, not a code change.
+   wraps the provider's API behind a small interface in `base.py`:
+   `PaymentProvider`, `ChatProvider`, `EmailProvider`,
+   `CalendarProvider`, `WalletProvider`, `MarketDataProvider`.
 
-Every provider below is one of two things:
+Each card shows the apps it works in; its settings list "What it does in
+Friday" (`powers` on each `ProviderDescriptor`). Keep those, this file
+and the adapter in step.
 
-- **Code-ready** -- a real adapter making real HTTP calls, with test
-  coverage. Stripe, Slack, and Acyn Wallet are code-ready today.
-- **Stub** -- the same interface, a `NotImplementedError` body, and a
-  docstring describing exactly what to fill in. **If you're a coding
-  agent being asked to wire one of these up**: open the stub file first,
-  read its docstring, then copy the shape of the nearest code-ready
-  adapter (`stripe.py` for anything payment-shaped, `acyn_wallet.py` for
-  anything wallet-shaped) rather than inventing a new pattern. The
-  config dict's keys are already decided (see each section below) --
-  don't rename them without also updating
-  `IntegrationsSettingsPage.tsx`'s matching `ProviderDescriptor`.
+The web goes live on merge, the apps only when the owner presses Update.
+A provider that needs a new app route sets `needsApi` on its descriptor:
+connecting checks that route first and, on an older Friday, says "Press
+Update in Friday Host to use …" instead of saving a key nothing reads.
 
-## Payments
+## Get paid
 
-### Stripe -- code-ready
+### Paystack
 
-- Adapter: `friday_common/integrations/stripe.py` (`StripeProvider`).
-- Config: `publishable_key` (`pk_test_...` / `pk_live_...`, for Stripe.js
-  in the browser), `secret_key` (`sk_test_...` / `sk_live_...`),
-  `webhook_secret` (`whsec_...`, from the Stripe Dashboard's webhook
-  endpoint settings). `pay_with_card` refuses (400) before creating a
-  PaymentIntent when the publishable key is missing.
-- The webhook's `Stripe-Signature` must be under 5 minutes old (Stripe's
-  default tolerance; older is a replay) and any of its `v1` values may
-  match (Stripe sends several while a secret is rolled).
-  `payment_intent.succeeded` is recorded once per PaymentIntent
-  (`client_ref = "stripe:<pi id>"`, invoice row locked), however often
-  Stripe delivers it.
-- Call site: `apps/invoicing/app/main.py`'s `pay_with_card` (creates a
-  PaymentIntent for an invoice's balance) and
-  `apps/invoicing/app/webhooks.py`'s `stripe_webhook` (marks the invoice
-  paid once Stripe confirms it). Frontend: `web/src/apps/invoicing/
-  PayWithCardPanel.tsx` loads Stripe.js and mounts a real card Element.
-- **Deployment note**: `stripe_webhook` lives at
-  `/external/webhooks/stripe` and deliberately *isn't* behind the
-  kernel's JWT gateway (Stripe can't carry a Friday session token). A
-  production deployment needs to route Stripe's webhook calls straight
-  to the invoicing service's `/external/webhooks/stripe`, bypassing the
-  kernel for that one path (e.g. a separate ingress rule, or exposing
-  that one path on the invoicing service directly). See that function's
-  own doc comment for the signature-verification trust model this uses
-  instead of a bearer token.
+- Adapter: `paystack.py`. Config: `secret_key` (the business's own
+  `sk_live_...`), optional `receipt_email`, `forward_to`.
+- What it does in Friday:
+  - **Till**: card and M-Pesa payments (`POST /pos/sales/pay-with-paystack`),
+    refunds when a sale is returned;
+  - **Invoices**: pay links (`POST /invoices/{id}/paystack-link`) and
+    pay requests emailed to the customer;
+  - **Guss**: debt pay links (`/paylink`) that mark the debt paid;
+  - **Online shop**: checkout.
+- Paid only when `GET /transaction/verify/:reference` says so in the
+  invoice's currency (exact amount for a till sale). The till's status
+  poll verifies by itself, so the webhook is optional but faster:
+  `POST /external/webhooks/paystack`, signed `x-paystack-signature`.
+  Mobile money is booked as M-Pesa (1020), card as card, the rest as
+  bank transfer (1030). Code: `apps/invoicing/app/paystack_pay.py`.
+- `paymentrequest.success` settles an invoice's pay request at once (the
+  scheduled checks stay as the fallback). An event for a business that
+  disconnected Paystack gets a 200, so Paystack doesn't retry for 72 h.
+- Guss pay links: Friday asks Paystack at most once a minute in a link's
+  first hour of checks and every 15 minutes after (`paystack_link_checks`).
 
-### Paystack -- code-ready
-
-- Adapter: `friday_common/integrations/paystack.py` (`PaystackProvider`).
-- Config: `secret_key` (the business's own `sk_live_...`/`sk_test_...`;
-  never Friday Cloud Labs' keys).
-- Call sites (`apps/invoicing/app/paystack_pay.py`):
-  - POS: `POST /pos/sales/pay-with-paystack` (the till's "Paystack"
-    button) makes a `pending` sale and returns Paystack's checkout page;
-  - invoices: `POST /invoices/{id}/paystack-link` returns a page for the
-    balance, to send to the customer.
-- Paid only when `GET /transaction/verify/:reference` says `success` in
-  the invoice's currency (and the exact amount for a POS sale). The
-  till's status poll (`GET /pos/sales/{id}/status`) verifies by itself,
-  so no webhook is needed for it to work.
-- The method is booked from Paystack's channel: `mobile_money` as
-  M-Pesa (1020), card as card and the rest as bank transfer (1030).
-- Webhook (optional, faster): `POST /external/webhooks/paystack`, set in
-  the business's Paystack dashboard. Signed with `x-paystack-signature`
-  (HMAC-SHA512 of the body with the secret key), then verified anyway.
-  Route it straight to the invoicing service like Stripe's and Pesapal's.
-  `charge.success` settles a till sale, invoice link or debt link;
-  `paymentrequest.success` settles an invoice's Payment Request at once
-  (found from the `org_id`/`invoice_id` metadata Friday sent with it; the
-  scheduled checks stay as the fallback and stop once it's paid). An
-  event for a business that has disconnected Paystack gets a 200, so
-  Paystack doesn't retry it for 72 hours.
-- Pay links Guss sends (`GET /pos/debts/paystack-link/{reference}`): Guss
-  asks often for 14 days, but Friday asks Paystack at most once a minute
-  in the link's first hour of checks and every 15 minutes after
-  (`paystack_link_checks`, claimed atomically); in between it answers
-  `pending`. A recorded payment (from the webhook) is answered at once.
-- Which methods a business and each till offer: Business settings >
-  Payments (kernel `payment_methods`, invoicing
-  `pos_registers.payment_methods`).
 - **Transfers (staff payouts, Minions)**: a fiat payroll run (People >
   Payroll, "Pay with Paystack") and an approved pay-back claim (method
   "Pay with Paystack") send money from the business's Paystack balance
@@ -146,221 +94,156 @@ Every provider below is one of two things:
   - Owner setup: Transfers enabled on the Paystack account (Kenya), the
     webhook URL set, OTP for transfers off, and a funded balance.
 
-### Pesapal -- code-ready
+### Pesapal
 
-- Adapter: `friday_common/integrations/pesapal.py` (`PesapalProvider`).
-- Config: `consumer_key`, `consumer_secret` (from a Pesapal merchant
-  account's API settings).
-- Call site: POS checkout only, not invoices -- `apps/invoicing/app/
-  main.py`'s `pay_with_pesapal` (`POST /pos/sales/pay-with-pesapal`,
-  wired to the "Mobile Money" button in `web/src/apps/pos/PosPage.tsx`)
-  starts a hosted Pesapal order and returns a `redirect_url`; the actual
-  "mark this sale paid" side effect happens in
-  `apps/invoicing/app/webhooks.py`'s `pesapal_webhook`, once Pesapal's
-  IPN callback lands *and* a fresh `GetTransactionStatus` call confirms
-  it -- same "the webhook is the only thing that moves money
-  server-side" posture as Stripe's `pay_with_card`, just with an extra
-  verification step since Pesapal's IPN body is never trusted on its own.
-- The IPN is answered with the acknowledgement Pesapal documents
-  (`{"orderNotificationType", "orderTrackingId", "orderMerchantReference",
-  "status": 200}`), and the sale's row is locked before recording, so two
-  IPNs in flight (or an IPN and a poll) record one payment.
-- The till's status poll asks Pesapal (`GetTransactionStatus` for the
-  sale's stored `pesapal_tracking_id`) when the sale is still pending, on
-  the same schedule as Paystack's (every 5 s for 2 min, 15 s to 10 min,
-  then 60 s), so a lost IPN still settles.
-- The IPN id from `RegisterIPN` is stored per business, Pesapal account
-  and URL (`pesapal_ipns`), so restarts and other workers reuse it
-  instead of registering the URL again.
-- **Deployment note**: unlike Stripe (where the webhook URL is typed
-  into the Stripe Dashboard by hand), Pesapal's callback URL is
-  registered by the adapter itself at runtime (`RegisterIPN`), which
-  means this service needs to know its own externally-reachable URL --
-  set `APP_PUBLIC_URL` (see `.env.example`) on the **invoicing**
-  service's deployment specifically (no other app needs this). That URL
-  must be routed straight to the invoicing service bypassing the kernel,
-  the same way `/external/webhooks/stripe` already has to be (see that
-  section's own deployment note) -- `/external/webhooks/pesapal` needs
-  the identical treatment. On Friday Host, this is already-built, not a
-  gap: expose the `invoicing` tenant container directly via Friday
-  Host's own `POST /servers/{id}/expose` (see `INSTALL.md`'s Pesapal
-  callout for the tradeoff that comes with doing so).
-- Checkout is deliberately online-only: unlike cash/card, there's no
-  offline-queue path for a Pesapal sale (pos-engine's `OfflineQueue` is
-  cash/card only) -- the register shows a waiting state until the IPN
-  confirms, it doesn't optimistically clear the cart first.
+- Adapter: `pesapal.py`. Config: `consumer_key`, `consumer_secret`.
+- What it does in Friday:
+  - **Till**: M-Pesa, Airtel and card checkout
+    (`POST /pos/sales/pay-with-pesapal`), paid once the IPN lands *and*
+    `GetTransactionStatus` confirms it;
+  - **Invoices**: pay requests sent to the customer.
+- Friday registers its own IPN URL (`RegisterIPN`), so the invoicing
+  service needs `APP_PUBLIC_URL` and `/external/webhooks/pesapal`
+  routed to it (see `INSTALL.md`). Online only: no offline-queue path.
+- The IPN gets Pesapal's documented acknowledgement, the sale row is
+  locked before recording (one payment however many IPNs), the till's
+  status poll asks `GetTransactionStatus` itself so a lost IPN still
+  settles, and the IPN id is stored per business (`pesapal_ipns`).
 
-## Notifications
+### Stripe
 
-### Slack -- code-ready
+- Adapter: `stripe.py`. Config: `publishable_key` (for Stripe.js),
+  `secret_key`, `webhook_secret`. `pay_with_card` refuses (400) without
+  the publishable key. Webhook signatures older than 5 minutes are
+  rejected; `payment_intent.succeeded` is recorded once per
+  PaymentIntent (`client_ref = "stripe:<pi id>"`).
+- **Not available to Kenyan merchants** (Stripe sends Kenya to
+  Paystack); kept for businesses outside Kenya.
+- What it does in Friday:
+  - **Invoices**: card payment on an invoice (`pay_with_card`, Stripe.js
+    in `web/src/apps/invoicing/PayWithCardPanel.tsx`), settled by
+    `stripe_webhook` at `/external/webhooks/stripe`;
+  - **Invoices**: Stripe invoices emailed to the customer (pay requests).
 
-- Adapter: `friday_common/integrations/slack.py` (`SlackProvider`).
-- Config: `webhook_url` (an Incoming Webhook URL from
-  `https://api.slack.com/apps` -> an app -> "Incoming Webhooks").
-- Call site: `apps/crm/app/main.py`'s `_notify_slack`, fired on an
-  opportunity moving to "won" or "lost". A new notification elsewhere
-  follows the same three lines: fetch the org's `slack` config, skip if
-  unconfigured, call `SlackProvider(config).notify(text)` inside a
-  `try/except` so a notification failure never fails the request that
-  triggered it.
+## Tell customers
 
-### Resend -- code-ready
+### Resend
 
-- Adapter: `friday_common/integrations/resend.py` (`ResendProvider`,
-  implementing the new `EmailProvider` interface).
-- Config: `api_key` (`re_...`, from https://resend.com/api-keys);
-  `from_email` is optional and defaults to Resend's own shared sending
-  domain (`onboarding@resend.dev`) so an org can send real email the
-  moment they paste a key, before verifying their own sending domain.
-- This is deliberately separate from the kernel's own `kernel/internal/
-  mail` package (plain SMTP, already works against Resend's SMTP relay
-  too -- see `.env.example`'s `SMTP_HOST` block). That one is the
-  *platform's* mail, used only for the passwordless-login OTP, and is
-  configured once per deployment, not per org. `ResendProvider` is for
-  apps emailing an org's *customers* -- bring-your-own-credentials, same
-  as Stripe or Slack, connected from Settings > Integrations like any
-  other provider.
-- Call site: `apps/invoicing/app/main.py`'s `_email_invoice`, fired from
-  `set_invoice_status` the moment an invoice first moves to "sent". Best
-  effort, same posture as `_notify_slack`: no connected Resend config, or
-  no email on the customer record, just means no email goes out -- it
-  never fails the status update itself.
+- Adapter: `resend.py`. Config: `api_key` (`re_...`) and `from_email`.
+- **A From address on a domain verified in Resend is required to email
+  customers.** Without one Friday sends from `onboarding@resend.dev`,
+  which Resend only delivers to the Resend account owner; Resend's 403
+  is logged as "verify your domain in Resend and set the From address".
+- What it does in Friday:
+  - **Invoices**: emails the invoice when it moves to "sent"
+    (`_email_invoice`);
+  - **Invoices**: reminders 1, 7 and 14 days after the due date
+    (`statements.py`).
+- Best effort: no Resend, or no customer email, means no email; it never
+  fails the request. Separate from the kernel's own SMTP mail (login
+  codes only).
 
-## Scheduling
+## Tell the team
 
-### Calendly -- stub
+### Guss
 
-- Adapter: `friday_common/integrations/calendly.py` (`CalendlyProvider`).
-- Config: `api_key` (a personal access token from
-  `https://developer.calendly.com`).
-- Calendly is scheduling-*link*-driven, not create-event-driven -- the
-  stub's docstring flags that `create_event` needs a different shape
-  than a literal event POST before you implement it.
+- Kernel package `kernel/internal/guss`, not a py-common adapter.
+  Config: `url`, `token` (from Friday Host: Servers, Guss, Settings).
+- What it does in Friday:
+  - **Guss**: records sales, stock, expenses and debts from WhatsApp and
+    Telegram into Friday (its sync loop, every 30 s);
+  - **Approvals**: Telegram alerts for approvals, expense claims, tasks
+    and meetings (`notify.go`);
+  - **Till**: the owner approves void requests from chat.
 
-### Google Calendar -- code-ready
+### Slack
 
-- Adapter: `friday_common/integrations/google_calendar.py`
-  (`GoogleCalendarProvider`).
-- Config: `client_id`, `client_secret`, `refresh_token`. Unlike every
-  other provider in this doc, `refresh_token` is never pasted in by
-  hand -- it's obtained through a real OAuth2 consent flow.
-- To connect: in Google Cloud Console, create an OAuth client (any
-  project), enable the Calendar API, add
+- Adapter: `slack.py`. Config: `webhook_url` (an Incoming Webhook URL).
+- What it does in Friday:
+  - **CRM**: a message when a deal is won or lost (`_notify_slack`).
+- A new notification follows the same three lines: fetch the org's
+  `slack` config, skip if unconfigured, `SlackProvider(config).notify(text)`
+  inside a `try/except`.
+
+## Schedule
+
+### Google Calendar
+
+- Adapter: `google_calendar.py`. Config: `client_id`, `client_secret`,
+  `refresh_token` (from the OAuth consent, never pasted).
+- What it does in Friday:
+  - **People**: meetings go on attendees' calendars; editing or deleting
+    the meeting updates or cancels the event (`_sync_meeting_to_calendar`).
+- To connect: create an OAuth client in Google Cloud Console, enable the
+  Calendar API, add
   `{KERNEL_PUBLIC_URL}/orgs/integrations/google_calendar/oauth/callback`
-  as an Authorized redirect URI (this is the kernel's own callback, not
-  per-org -- see `.env.example`'s `KERNEL_PUBLIC_URL`), then in Settings
-  -> Integrations -> Google Calendar, paste that client's `client_id`/
-  `client_secret`, Save, then click **Connect with Google** and complete
-  the consent screen. The kernel
-  (`kernel/internal/integrations/google_oauth.go`) handles the redirect,
-  code exchange, and storing the resulting `refresh_token` -- nothing to
-  paste manually.
-- If a deployed instance's `KERNEL_PUBLIC_URL` is ever wrong, the
-  redirect_uri sent to Google won't match what's registered in Cloud
-  Console and the consent flow fails at Google's end, not silently.
-- Consumed by: Minions' `meeting` resource (`apps/minions/app/main.py`'s
-  `_sync_meeting_to_calendar`) -- scheduling a meeting there creates a
-  real event on the org's connected calendar; editing its
-  title/time/attendees patches that same event; deleting the meeting
-  cancels it. `create_event`/`update_event`/`delete_event` are all
-  implemented now, not just `create_event`.
+  as a redirect URI, paste the client id and secret, Save, then
+  **Connect with Google** (`kernel/internal/integrations/google_oauth.go`).
+- The access token is cached per process until a minute before it
+  expires, so a calendar change costs one Google call.
 
-## BaaS
+## Money & web3
 
-### MongoDB Atlas -- stub
+Friday never holds wallet keys. Custody (Turnkey), chain reads (Alchemy)
+and fiat rails (Bridge) live inside Flow; Friday holds one partner API
+key per business. That is why there are no Turnkey, Alchemy or Bridge
+cards: a business bringing its own Turnkey key would make Friday a hot
+wallet.
 
-- Adapter: `friday_common/integrations/atlas.py` (`AtlasProvider`).
-- Config: `public_key`, `private_key`, `project_id`.
-- Most forks that just want managed Postgres instead of self-hosted
-  don't need this file at all -- point `DATABASE_URL` at a managed
-  instance, no code change. This adapter is only for Atlas's *extra*
-  services (App Services functions/triggers, Atlas Search) beyond "a
-  database."
+### Flow
 
-## Market data
+- Adapter: `flow.py` (`FlowProvider`, a `WalletProvider`). Flow's
+  Partner API (`/api/v1/partners`, `x-api-key`): `wallet-info`,
+  `balance`, `send`, `send/:id`, `credit-transfer`, `credit-transfer/:id`.
+- Config: `api_key` (a Flow partner key, `pk_live_...`), optional
+  `base_url` (default `https://api.truebell.io`).
+- What it does in Friday:
+  - **Treasury** (`apps/web3`): USDC balances, network by network
+    (Refresh); the receive address;
+  - **Treasury**: send and payouts, queued in Flow until approved there
+    (`POST /transactions/payout`, then "check status");
+  - **People** (Minions): staff crypto payouts for payroll runs, expense
+    claims and salary advances.
+- Apps use Flow when `flow` is connected and fall back to the legacy
+  `acyn_wallet` only when that is the one connected (`_provider` in
+  `apps/web3/app/main.py` and `apps/minions/app/main.py`). Flow's own
+  refusals (a bad key, a payout over the balance) come back as its
+  message, not a 500 (`FlowError`, handled in `create_app`).
+- Flow's org-scoped keys are receive-only for now: payouts need a
+  treasury (Sender) key, and Flow says so if not.
+- `GET /api/web3/wallets/provider` says which wallet is in use; an older
+  Web3 app answers 404, which is how the web knows to ask for Update.
 
-### CoinGecko -- code-ready, no credential required
+### Acyn Wallet (legacy, being replaced by Flow)
 
-- Adapter: `friday_common/integrations/coingecko.py` (`CoinGeckoProvider`,
-  implementing `MarketDataProvider`).
-- Config: entirely optional. `watchlist` (a list of CoinGecko coin ids)
-  defaults to `["bitcoin", "ethereum", "solana"]` if never set; `api_key`
-  switches to CoinGecko's paid Pro tier (higher rate limits) if a
-  deployment needs it.
-- Call site: `apps/web3/app/main.py`'s `/market/prices` and
-  `/market/trending` -- Web3's other mini-app alongside the Acyn
-  Wallet-backed Treasury one (`web/src/apps/web3/MarketPage.tsx`). Web3
-  isn't just a wallet; it's a small surface for Web3-shaped mini-apps,
-  and Market is the first one that isn't custody-related.
-- Editing the watchlist happens on the Market page itself, not Settings
-  > Integrations (the watchlist is a list, not a single string field,
-  so it doesn't fit that screen's generic text-input form — see
-  `IntegrationsSettingsPage.tsx`'s `ProviderCard` for why its save merges
-  into the existing config instead of replacing it: exactly so editing
-  an unrelated field there, like a Pro API key, can never clobber a
-  watchlist saved from the Market page).
+- Adapter: `acyn_wallet.py`, untouched. Config: `api_key`, optional
+  `base_url`.
+- Shown on Apps & integrations only to a business that already has it
+  connected. Used only while Flow isn't connected.
 
-## Web3
+### CoinGecko
 
-### Acyn Wallet -- code-ready (the recommended path for the wallet mini-app)
+- Adapter: `coingecko.py`. Config, all optional: `watchlist` (coin ids,
+  edited on the Market page), `api_key`, `plan` (`demo`, the default, or
+  `pro`). Demo keys use `api.coingecko.com` with `x-cg-demo-api-key`;
+  Pro keys `pro-api.coingecko.com` with `x-cg-pro-api-key`.
+- What it does in Friday:
+  - **Market** (`apps/web3`): prices for the watchlist and trending coins
+    (`/market/prices`, `/market/trending`).
+- One in-process cache for every business on the server, 5 minutes per
+  (coins, currency) and for trending: a Market view costs about 0 calls.
+  On a 429 or 5xx the last good prices are served (each coin carries
+  `last_updated_at`, and the page shows "prices from HH:MM"); with
+  nothing cached it is a 503, not a 500. Prices are in USD.
 
-- Adapter: `friday_common/integrations/acyn_wallet.py`
-  (`AcynWalletProvider`, implementing `WalletProvider`).
-- Config: `api_key` (a partner API key -- `pk_live_...`), optional
-  `base_url` (defaults to `https://wallet-api.acyninnovation.com`).
-- **Setup**: create a business account at Acyn Wallet, complete
-  verification, generate a partner API key from its admin console's
-  Partner API screen, paste it into `apps/web3`'s Treasury panel
-  ("Connect Acyn Wallet") or Settings > Integrations > Acyn Wallet --
-  same shape as connecting Stripe or Slack.
-- What you get: a real custodial business wallet, with Turnkey custody,
-  Alchemy on-chain reads, and Bridge settlement verification already
-  wired in on Acyn Wallet's side. Friday's `apps/web3` never talks to
-  Turnkey/Alchemy/Bridge directly on this path -- see
-  `kernel/internal/registry/registry.go`'s `web3` entry and
-  `apps/web3/app/main.py` for the resources (`Wallet`, `Transaction`)
-  and actions (balance refresh, payout request, ISO 20022-shaped credit
-  transfer submission) this unlocks.
-- This is the path almost every deployment should take. The three
-  adapters below exist for the smaller case: a fork building its own
-  custody stack instead of going through Acyn Wallet.
+## Adding a provider
 
-### Alchemy -- stub (direct on-chain reads, bypasses Acyn Wallet)
-
-- Adapter: `friday_common/integrations/alchemy.py` (`AlchemyProvider`,
-  implementing `OnChainProvider`).
-- Config: `api_key` (used as a URL path segment, not a header -- see the
-  stub's docstring).
-- Only needed if you're not using Acyn Wallet.
-
-### Turnkey -- stub (direct custody, bypasses Acyn Wallet)
-
-- Adapter: `friday_common/integrations/turnkey.py` (`TurnkeyProvider`,
-  implementing `CustodyProvider`).
-- Config: `api_public_key`, `api_private_key`, `organization_id`.
-- Turnkey authenticates with a signed request stamp, not a bearer token
-  -- real cryptographic work to get right. Read Turnkey's own SDKs for
-  the canonical stamp format before implementing this; don't hand-roll
-  it from the docstring alone.
-- Only needed if you're not using Acyn Wallet.
-
-### Bridge -- stub (direct on/off-ramp, bypasses Acyn Wallet)
-
-- Adapter: `friday_common/integrations/bridge.py` (`BridgeProvider`,
-  implementing `OnOffRampProvider`).
-- Config: `api_key`.
-- Only needed if you're not using Acyn Wallet, which already wires
-  Bridge in as its own settlement-verification source.
-
-## Adding a new provider
-
-1. Pick (or add) a category interface in `base.py`.
-2. Add a `<provider>.py` file implementing it. Code-ready if you have
-   real credentials to test against; otherwise a stub following the
-   shape above -- `NotImplementedError` bodies, a docstring stating the
-   config keys and the real endpoint shapes.
-3. Export it from `integrations/__init__.py`.
-4. Add a `ProviderDescriptor` to `IntegrationsSettingsPage.tsx`'s
-   `PROVIDERS` array (icon, category, config fields) so an org can
-   actually connect it from the UI.
-5. Document it in this file, in the matching category section.
+1. Use (or add) an interface in `base.py`, and add `<provider>.py` with
+   real calls and tests. No stubs: if it can't do a job yet, it isn't
+   added.
+2. Export it from `integrations/__init__.py`.
+3. Add a `ProviderDescriptor` to `PROVIDERS` in
+   `web/src/shell/integrations.tsx`: group, blurb, `powers` (every app
+   and operation it does), fields, and `needsApi` if older apps can't
+   use it.
+4. Add its section here, with "What it does in Friday".

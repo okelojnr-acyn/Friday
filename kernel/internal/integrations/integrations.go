@@ -1,5 +1,5 @@
 // Package integrations is the kernel's per-org store for third-party
-// integration credentials (Stripe, Slack, Calendly, Acyn Wallet, ...).
+// integration credentials (Paystack, Slack, Flow, Google Calendar, ...).
 // It's the one place an org admin configures an API key, and the one
 // place an app service fetches that key back -- the same role this
 // package plays for integrations that core.apps/core.app_installs plays

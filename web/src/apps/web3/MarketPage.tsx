@@ -7,7 +7,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
 
-/** Web3's other mini-app, alongside the Acyn Wallet-backed Treasury one
+/** Web3's other mini-app, alongside the Flow-backed Treasury one
  * (see TreasuryPage.tsx): live crypto prices and trending coins via
  * CoinGecko. No wallet, no API key, no "Connect" step required -- it
  * works with a sensible default watchlist out of the box; editing the
@@ -29,6 +29,16 @@ export function MarketPage() {
   }
 
   useEffect(load, []);
+
+  // Prices are cached 5 minutes for every business; older than 10 means
+  // CoinGecko was busy and these are the last good ones.
+  const oldest = prices
+    ? Math.min(...Object.values(prices).map((p) => p.last_updated_at ?? Infinity))
+    : Infinity;
+  const staleSince =
+    Number.isFinite(oldest) && Date.now() / 1000 - oldest > 600
+      ? new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(oldest * 1000))
+      : null;
 
   async function openEditor() {
     setEditing(true);
@@ -71,7 +81,7 @@ export function MarketPage() {
       {editing ? (
         <Card style={{ marginBottom: 16 }}>
           <div className="field-label" style={{ marginBottom: 8 }}>
-            Coin ids, comma-separated (CoinGecko ids, e.g. bitcoin, ethereum, solana)
+            Coin ids, comma-separated (CoinGecko ids, for example bitcoin, ethereum, solana)
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <Input value={watchlistInput} onChange={(e) => setWatchlistInput(e.target.value)} style={{ flex: 1 }} />
@@ -88,9 +98,10 @@ export function MarketPage() {
       <Card style={{ marginBottom: 16 }}>
         <div className="field-label" style={{ marginBottom: 10 }}>
           <Icon name="trend-up" size={13} /> Watched prices
+          {staleSince ? ` · prices from ${staleSince}` : null}
         </div>
         {!prices ? (
-          <div className="spinner">Loading...</div>
+          <div className="spinner">Loading…</div>
         ) : Object.keys(prices).length === 0 ? (
           <div className="empty-state">No coins watched yet -- edit the watchlist above.</div>
         ) : (

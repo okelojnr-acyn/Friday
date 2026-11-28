@@ -13,7 +13,7 @@ import { Button } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import { Modal } from "../ui/Modal";
 import { GussAccessCard } from "./GussAccessCard";
-import { PROVIDERS, ProviderEditor, type ProviderDescriptor } from "./integrations";
+import { PROVIDERS, ProviderEditor, poweredApps, type ProviderDescriptor, type ProviderGroup } from "./integrations";
 
 /** One card on the page: a Friday app or an integration. */
 type Item =
@@ -21,13 +21,16 @@ type Item =
   | { kind: "integration"; key: string; label: string; group: string; enabled: boolean; provider: ProviderDescriptor };
 
 const APPS_GROUP = "Friday apps";
-const GROUPS: [string, IconName][] = [
+// Integrations grouped by the job they do (owner, 2026-11-28). A group
+// with nothing in it isn't shown.
+const GROUPS: [typeof APPS_GROUP | ProviderGroup, IconName][] = [
   [APPS_GROUP, "apps"],
   ["Get paid", "credit-card"],
-  ["Talk to customers", "message-circle"],
+  ["Pay out", "send"],
+  ["Tell customers", "mail"],
+  ["Tell the team", "message-circle"],
   ["Schedule", "calendar"],
-  ["Web3", "chain"],
-  ["Data", "database"],
+  ["Money & web3", "wallet"],
 ];
 
 function ItemIcon({ item }: { item: Item }) {
@@ -82,7 +85,8 @@ export function AppsIntegrationsPage() {
       ...(apps ?? []).map(
         (app): Item => ({ kind: "app", key: app.name, label: APP_ICONS[app.name]?.label ?? app.label, group: APPS_GROUP, enabled: app.installed, app }),
       ),
-      ...PROVIDERS.map(
+      // A legacy provider (Acyn Wallet) only for a business already on it.
+      ...PROVIDERS.filter((p) => !p.legacy || connected.has(p.key)).map(
         (p): Item => ({
           kind: "integration",
           key: p.key,
@@ -108,7 +112,10 @@ export function AppsIntegrationsPage() {
   const q = query.trim().toLowerCase();
   const shown = items.filter(
     (i) =>
-      (!q || i.label.toLowerCase().includes(q) || i.group.toLowerCase().includes(q)) &&
+      (!q ||
+        i.label.toLowerCase().includes(q) ||
+        i.group.toLowerCase().includes(q) ||
+        (i.kind === "integration" && poweredApps(i.provider).toLowerCase().includes(q))) &&
       (view !== "enabled" || i.enabled) &&
       (view === "home" || view === "all" || view === "enabled" || i.group === view),
   );
@@ -157,7 +164,7 @@ export function AppsIntegrationsPage() {
           {navButton("all", "All")}
           {navButton("enabled", "Enabled", undefined, enabledCount)}
           <hr />
-          {GROUPS.map(([g, icon]) => navButton(g, g, icon))}
+          {GROUPS.filter(([g]) => items.some((i) => i.group === g)).map(([g, icon]) => navButton(g, g, icon))}
         </nav>
         <div className="hub-main">
           <div className="hub-head">
@@ -180,7 +187,7 @@ export function AppsIntegrationsPage() {
             <div className="error-banner">Could not connect Google Calendar. Check the client ID and secret and try again.</div>
           ) : null}
           {error ? <div className="error-banner">{error}</div> : null}
-          {apps === null ? <div className="spinner">Loading...</div> : null}
+          {apps === null ? <div className="spinner">Loading…</div> : null}
           {apps !== null && sections.length === 0 ? <p className="field-label">Nothing matches.</p> : null}
           {sections.map(([title, list]) => (
             <section key={title} className="hub-section">
@@ -200,7 +207,10 @@ export function AppsIntegrationsPage() {
                 {list.map((i) => (
                   <button key={`${i.kind}:${i.key}`} type="button" className="hub-card" onClick={() => go({ item: i.key })}>
                     <ItemIcon item={i} />
-                    <span className="hub-card-label">{i.label}</span>
+                    <span className="hub-card-text">
+                      <span className="hub-card-label">{i.label}</span>
+                      {i.kind === "integration" ? <span className="hub-card-sub">{poweredApps(i.provider)}</span> : null}
+                    </span>
                     {i.enabled ? <span className="hub-dot" title={i.kind === "app" ? "Installed" : "Connected"} /> : null}
                   </button>
                 ))}
@@ -225,7 +235,6 @@ export function AppsIntegrationsPage() {
                       ? "Connected"
                       : "Not connected"}
                 </Badge>
-                {current.kind === "integration" && !current.provider.codeReady ? <Badge tone="neutral">Coming soon</Badge> : null}
               </div>
             </div>
             {current.kind === "app" ? (
@@ -248,6 +257,18 @@ export function AppsIntegrationsPage() {
             ) : (
               <>
                 <p style={{ margin: 0 }}>{current.provider.blurb}</p>
+                <section aria-labelledby="hub-powers-title">
+                  <h3 id="hub-powers-title" className="hub-powers-title">
+                    What it does in Friday
+                  </h3>
+                  <ul className="hub-powers">
+                    {current.provider.powers.map((p) => (
+                      <li key={`${p.app}:${p.does}`}>
+                        <strong>{p.app}</strong>: {p.does}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
                 {current.provider.webhook === "paste" ? (
                   <p style={{ margin: 0 }}>
                     Webhook URL: <code style={{ userSelect: "all", wordBreak: "break-all" }}>{webhookUrl(current.key)}</code>

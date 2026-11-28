@@ -1942,6 +1942,30 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.hub-card-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* "Till · Invoices · Guss": the apps an integration works in. */
+.hub-card-sub {
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub-powers-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.hub-powers {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+}
 .hub-icon {
   flex: none;
   width: 40px;
