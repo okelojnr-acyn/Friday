@@ -8,7 +8,8 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 from friday_common.integrations import AfricasTalkingProvider, TalkSasaProvider
-from friday_common.integrations.africastalking import e164, fit_sms
+from friday_common.integrations.africastalking import fit_sms
+from friday_common.phone import e164
 
 from app import main as main_mod
 from app import sms

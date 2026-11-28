@@ -39,6 +39,13 @@ const SYNONYMS: Record<string, string[]> = {
   payment_terms_days: ["paymentterms", "terms", "termsdays"],
   reorder_point: ["reorderpoint", "reorderlevel", "minstock", "minimumstock"],
   track_inventory: ["trackinventory", "trackstock", "stocked"],
+  unit: ["unit", "uom", "unitofmeasure"],
+  product: ["product", "item", "productid", "itemcode", "sku"],
+  warehouse: ["store", "branch", "warehouse", "location", "shop"],
+  qty: ["quantity", "qty", "instock", "onhand", "balance", "stock"],
+  id_number: ["idnumber", "idno", "nationalid"],
+  job_title: ["jobtitle", "role", "position"],
+  pay_rate_cents: ["pay", "salary", "wage", "payrate"],
 };
 
 function guessColumn(field: { name: string; label: string }, columns: string[]): string {
@@ -288,7 +295,7 @@ export function ImportPage() {
         <h1 className="page-title">Import</h1>
       </div>
       <p className="field-label" style={{ maxWidth: "60ch", marginBottom: 16 }}>
-        Bring customers, products and suppliers over from a spreadsheet or your old system&apos;s
+        Bring customers, products, suppliers, stock and staff over from a spreadsheet or your old system&apos;s
         database. Run the same import again any time: rows it already brought in are updated, not
         added twice.
       </p>
@@ -483,8 +490,9 @@ export function ImportPage() {
               ) : null}
               {target && target.app === "inventory" && target.entity === "product" ? (
                 <p className="field-label" style={{ maxWidth: "60ch" }}>
-                  Stock levels aren&apos;t imported: count stock in Inventory afterwards, so every unit
-                  has a stock move behind it.
+                  {targets?.some((t) => t.app === "inventory" && t.entity === "opening_stock")
+                    ? "Stock levels come in on their own: import them as Opening stock once the products are in."
+                    : "Stock levels aren't imported: count stock in Inventory afterwards, so every unit has a stock move behind it."}
                 </p>
               ) : null}
             </div>

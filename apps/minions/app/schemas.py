@@ -30,6 +30,8 @@ class EmployeeOut(BaseModel):
     name: str
     email: str
     department: str
+    phone: str = ""
+    job_title: str = ""
     # None when the caller doesn't handle pay (plan 12.2).
     pay_rate_cents: int | None
     pay_frequency: str

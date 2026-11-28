@@ -1960,9 +1960,11 @@ app.include_router(
                 (
                     ImportField("name", "Name", required=True),
                     ImportField("email", "Email", "email"),
+                    ImportField("phone", "Phone", "phone"),
                     ImportField("company", "Company"),
                     ImportField("payment_terms_days", "Payment terms (days)", "int"),
                 ),
+                in_use="EXISTS (SELECT 1 FROM invoices i WHERE i.customer_id = t.id)",
             )
         ]
     )

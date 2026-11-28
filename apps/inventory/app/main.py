@@ -5,7 +5,7 @@ from decimal import Decimal
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from friday_common.importer import ImportField, ImportTarget, import_router
+from friday_common.importer import ImportBatch, ImportField, ImportTarget, import_router
 from friday_common import (
     first_delivery,
     publish_event,
@@ -31,7 +31,7 @@ from .supplier import router as supplier_router
 from .supplier import staff_router as po_invoice_router
 from .purchases import price_purchase_vat, publish_purchase_received
 from .purchases import router as purchases_router
-from .uom import fixed_factor, settle_units
+from .uom import ensure_standard_units, fixed_factor, settle_units
 from .uom import router as uoms_router
 from .models import (
     ProductImage,
@@ -540,41 +540,59 @@ async def adjust_stock(
     if warehouse_id is not None and not scope.everywhere:
         warehouse = await session.get(Warehouse, warehouse_id)
         require_place(scope, warehouse.location_id if warehouse else None, "that warehouse")
+    await _change_stock(session, principal, product, Decimal(body.delta), body.reason, body.reference, warehouse_id)
+    await session.commit()
+    await session.refresh(product)
+    return product
+
+
+async def _change_stock(
+    session: AsyncSession,
+    principal: Principal,
+    product: Product,
+    delta: Decimal,
+    reason: str,
+    reference: str,
+    warehouse_id: uuid.UUID | None,
+    opening: bool = False,
+) -> StockMove:
+    """A stock move plus on_hand_qty, and the books at cost. `opening`
+    (imported opening stock, or its undo) books against Owner's Equity
+    both ways."""
     now = datetime.now(UTC)
-    product.on_hand_qty = Decimal(product.on_hand_qty) + body.delta
+    product.on_hand_qty = Decimal(product.on_hand_qty) + delta
     product.updated_at = now
-    session.add(
-        StockMove(
-            org_id=_org(principal),
-            product_id=product.id,
-            product_name=product.name,
-            qty_delta=body.delta,
-            reason=body.reason,
-            reference=body.reference,
-            warehouse_id=warehouse_id,
-            created_at=now,
-        )
+    move = StockMove(
+        org_id=_org(principal),
+        product_id=product.id,
+        product_name=product.name,
+        qty_delta=delta,
+        reason=reason,
+        reference=reference,
+        warehouse_id=warehouse_id,
+        created_at=now,
     )
+    session.add(move)
     # Stock counted in or out by hand reaches the books at cost (plan
     # 20.2 #1: received stock never did, so Inventory Asset went to
     # -29,710). Guss books its own restocks at what was paid ("guss:").
-    value_cents = int((Decimal(body.delta) * product.cost_cents).to_integral_value())
-    if body.reason in ("received", "write_off", "manual_adjustment") and value_cents and not body.reference.startswith("guss:"):
+    value_cents = int((delta * product.cost_cents).to_integral_value())
+    if reason in ("received", "write_off", "manual_adjustment") and value_cents and not reference.startswith("guss:"):
         await publish_event(
             "inventory.stock.adjusted",
             principal.org_id,
             {
                 "product_name": product.name,
-                "delta": float(body.delta),
+                "delta": float(delta),
                 "value_cents": value_cents,
-                "reason": body.reason,
-                "reference": body.reference,
+                "reason": reason,
+                "reference": reference,
+                **({"opening": True} if opening else {}),
             },
             session=session,
         )
-    await session.commit()
-    await session.refresh(product)
-    return product
+    await session.flush()
+    return move
 
 
 @products_router.post("/{product_id}/transfer", response_model=ProductOut)
@@ -1048,8 +1066,110 @@ async def create_warehouse(
 app.include_router(products_router)
 app.include_router(etims_router)
 app.include_router(purchases_router)
-# Stock levels are not importable: on_hand_qty moves only through stock
-# moves. Import the catalogue, then count stock with adjustments.
+UNIT_ALIASES = {
+    "pcs": "pc", "piece": "pc", "pieces": "pc", "kgs": "kg", "ltr": "l", "ltrs": "l",
+    "litre": "l", "litres": "l", "liter": "l", "ctn": "carton", "ctns": "carton", "dz": "dozen",
+}
+
+
+async def _import_product_unit(session: AsyncSession, principal: Principal, values: dict) -> dict:
+    """`unit` (a code, name or symbol: "kg", "Carton", "pcs") becomes the
+    unit the product is counted, bought and sold in."""
+    unit = values.pop("unit", "")
+    if not unit:
+        return values
+    org = _org(principal)
+    await ensure_standard_units(session, org)
+    low = unit.lower()
+    found = (
+        await session.execute(
+            select(UnitOfMeasure.id).where(
+                UnitOfMeasure.org_id == org,
+                (UnitOfMeasure.code == UNIT_ALIASES.get(low, low))
+                | (func.lower(UnitOfMeasure.name) == low)
+                | (func.lower(UnitOfMeasure.abbreviation) == low),
+            )
+        )
+    ).scalars().first()
+    if found is None:
+        raise ValueError(f"Unit: {unit!r} isn't a unit in Friday (add it under Units first)")
+    return {**values, "base_uom_id": found, "purchase_uom_id": found, "sales_uom_id": found, "purchase_factor": 1, "sales_factor": 1}
+
+
+async def _import_opening_stock(session: AsyncSession, principal: Principal, batch: ImportBatch, ext: str, values: dict) -> tuple[uuid.UUID, bool]:
+    """Counts a product's opening stock in at a store, once per batch,
+    product and store, through the same move and books as a stock count
+    (Dr Inventory, Cr Owner's Equity). The product is found by its id in
+    the same import source, else by its SKU."""
+    org = _org(principal)
+    ref = values["product"]
+    ids = (
+        await session.execute(
+            text("SELECT id FROM products WHERE org_id = :org AND external_source = :source AND external_id = :ref"),
+            {"org": org, "source": batch.source.strip(), "ref": ref},
+        )
+    ).scalars().all() or (
+        await session.execute(select(Product.id).where(Product.org_id == org, Product.sku == ref).limit(2))
+    ).scalars().all()
+    if len(ids) > 1:
+        raise ValueError(f"Product: more than one product has SKU {ref!r}")
+    if not ids:
+        raise ValueError(f"Product: no product with id or SKU {ref!r} (import products first)")
+    product = await session.get(Product, ids[0], with_for_update=True)
+    if not product.track_inventory:
+        raise ValueError(f"{product.name} doesn't track stock")
+    warehouse_id = product.default_warehouse_id
+    store = values.get("warehouse", "")
+    if store:
+        warehouse_id = (
+            await session.execute(
+                select(Warehouse.id).where(
+                    Warehouse.org_id == org,
+                    (func.lower(Warehouse.name) == store.lower()) | ((Warehouse.code != "") & (func.lower(Warehouse.code) == store.lower())),
+                )
+            )
+        ).scalars().first()
+        if warehouse_id is None:
+            raise ValueError(f"Store: no store or warehouse called {store!r}")
+    qty = values["qty"]
+    if qty <= 0:
+        raise ValueError("Quantity: opening stock is more than 0")
+    key = f"import:{batch.batch_id or batch.source.strip()}:{product.id}:{warehouse_id or '-'}"
+    existing = (await session.execute(select(StockMove.id).where(StockMove.org_id == org, StockMove.reference == key))).scalar_one_or_none()
+    if existing is not None:
+        return existing, False
+    if values.get("cost_cents"):
+        product.cost_cents = values["cost_cents"]
+    move = await _change_stock(session, principal, product, qty, "manual_adjustment", key, warehouse_id, opening=True)
+    return move.id, True
+
+
+async def _undo_opening_stock(session: AsyncSession, principal: Principal, move_id: uuid.UUID) -> bool:
+    """Counts imported opening stock back out (Dr Owner's Equity, Cr
+    Inventory), unless the product has moved since (a sale, a count)."""
+    move = await session.get(StockMove, move_id)
+    if move is None or not move.reference.startswith("import:"):
+        return True
+    product = await session.get(Product, move.product_id, with_for_update=True)
+    used = (
+        await session.execute(
+            select(StockMove.id).where(
+                StockMove.product_id == product.id,
+                StockMove.created_at > move.created_at,
+                StockMove.reference.notlike("import%"),
+            )
+        )
+    ).first()
+    if used is not None:
+        return False
+    rest = move.reference.removeprefix("import:")
+    move.reference = f"import-undone:{rest}"
+    await _change_stock(session, principal, product, -Decimal(move.qty_delta), "manual_adjustment", f"import-undo:{rest}", move.warehouse_id, opening=True)
+    return True
+
+
+# Stock levels come in only as opening stock: on_hand_qty moves only
+# through stock moves, so the import writes one per product and store.
 app.include_router(
     import_router(
         [
@@ -1062,11 +1182,22 @@ app.include_router(
                     ImportField("sku", "SKU"),
                     ImportField("barcode", "Barcode"),
                     ImportField("category", "Category"),
+                    ImportField("description", "Description"),
+                    ImportField("unit", "Unit"),
                     ImportField("price_cents", "Price", "cents"),
                     ImportField("cost_cents", "Cost", "cents"),
                     ImportField("reorder_point", "Reorder point", "int"),
                     ImportField("track_inventory", "Track stock", "bool"),
                 ),
+                # Sold, counted, bought or ordered since. Its own undone
+                # opening stock doesn't count; opening stock still on it does.
+                in_use=(
+                    "EXISTS (SELECT 1 FROM stock_moves m WHERE m.product_id = t.id AND m.reference NOT LIKE 'import-undo%')"
+                    " OR EXISTS (SELECT 1 FROM purchase_order_lines l WHERE l.product_id = t.id)"
+                    " OR EXISTS (SELECT 1 FROM shop_order_lines l WHERE l.product_id = t.id)"
+                    " OR EXISTS (SELECT 1 FROM products v WHERE v.variant_of = t.id)"
+                ),
+                resolve=_import_product_unit,
             ),
             ImportTarget(
                 "supplier",
@@ -1077,6 +1208,20 @@ app.include_router(
                     ImportField("email", "Email", "email"),
                     ImportField("phone", "Phone", "phone"),
                 ),
+                in_use="EXISTS (SELECT 1 FROM purchase_orders o WHERE o.supplier_id = t.id)",
+            ),
+            ImportTarget(
+                "opening_stock",
+                "Opening stock",
+                "stock_moves",
+                (
+                    ImportField("product", "Product (its id or SKU)", required=True),
+                    ImportField("warehouse", "Store or warehouse"),
+                    ImportField("qty", "Quantity", "decimal", required=True),
+                    ImportField("cost_cents", "Unit cost", "cents"),
+                ),
+                write=_import_opening_stock,
+                undo=_undo_opening_stock,
             ),
         ]
     )

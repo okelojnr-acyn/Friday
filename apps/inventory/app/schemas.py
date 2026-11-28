@@ -81,6 +81,7 @@ class ProductOut(BaseModel):
     sku: str
     barcode: str
     category: str = ""
+    description: str = ""
     image_sha: str = ""
     variant_of: uuid.UUID | None = None
     variant_name: str = ""

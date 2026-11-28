@@ -34,7 +34,8 @@ from friday_common import (
 from friday_common.access import Scope, require
 from friday_common.db import get_session
 from friday_common.integrations import AfricasTalkingProvider, TalkSasaProvider
-from friday_common.integrations.africastalking import e164, fit_sms
+from friday_common.integrations.africastalking import fit_sms
+from friday_common.phone import e164
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert

@@ -65,6 +65,8 @@ class Product(Base):
     barcode: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # Shelf grouping on the till (Groceries, Dairy, ...); free text.
     category: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Free text, brought in by imports (0021).
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # Changes with the photo (0010); "" = no photo.
     image_sha: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # A variant names the product it is a variant of (0010).
