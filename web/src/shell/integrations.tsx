@@ -182,6 +182,25 @@ export const PROVIDERS: ProviderDescriptor[] = [
     ],
   },
   {
+    key: "talksasa",
+    label: "SMS (Talk Sasa)",
+    icon: "message-circle",
+    group: "Tell customers",
+    blurb:
+      "Texts customers from your own Talk Sasa account: online shop orders when they're placed, paid, ready and cancelled (if the shopper gave a phone), an invoice's pay link when you choose Text it, and a till receipt when the cashier types a number. One text per event, at most the daily limit below (200 if empty). Copy the API token and sender ID from the Talk Sasa SMS dashboard. If Africa's Talking is connected too, texts go through Talk Sasa.",
+    powers: [
+      { app: "Online shop", does: "Order placed, paid, ready and cancelled texts to the shopper" },
+      { app: "Invoices", does: "Text an invoice's balance and pay link" },
+      { app: "Till", does: "SMS receipt with the KRA check link" },
+    ],
+    docAnchor: "sms-talk-sasa",
+    fields: [
+      { key: "api_token", label: "API token", secret: true },
+      { key: "sender_id", label: "Sender ID", placeholder: "TALKSASA" },
+      { key: "daily_cap", label: "Most texts a day (optional)", placeholder: "200" },
+    ],
+  },
+  {
     key: "google_calendar",
     label: "Google Calendar",
     logo: "/integrations/google_calendar.svg",

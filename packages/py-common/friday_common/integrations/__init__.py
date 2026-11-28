@@ -34,6 +34,7 @@ from .pesapal import PesapalProvider
 from .resend import ResendProvider
 from .slack import SlackProvider
 from .stripe import StripeProvider
+from .talksasa import TalkSasaProvider
 
 __all__ = [
     "AcynWalletProvider",
@@ -54,6 +55,7 @@ __all__ = [
     "SlackProvider",
     "SmsProvider",
     "StripeProvider",
+    "TalkSasaProvider",
     "WalletProvider",
     "IntegrationConfigUnavailable",
     "get_integration_config",

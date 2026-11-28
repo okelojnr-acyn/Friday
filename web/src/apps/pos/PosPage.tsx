@@ -6,7 +6,7 @@ import { fetchProductCatalog, shortWarning, type Product } from "../../lib/inven
 import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
 import type { PosRegister, PosShift } from "../../lib/posApi";
 import { listIntegrations } from "../../lib/integrations";
-import { SMS_PROVIDER, textReceipt } from "../../lib/sms";
+import { hasSms, textReceipt } from "../../lib/sms";
 import {
   cancelPosSale,
   offeredMethods,
@@ -800,7 +800,7 @@ export function PosPage({
                 {paid.drawer}
               </div>
             ) : null}
-            {connected.includes(SMS_PROVIDER) && paid.receipt ? (
+            {hasSms(connected) && paid.receipt ? (
               <form
                 style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}
                 onSubmit={(e) => {
