@@ -3,6 +3,7 @@ import { api, ApiError } from "../../lib/api";
 import type { RecordRow } from "../../lib/types";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
+import { TextPayLink } from "./TextPayLink";
 
 const NAME: Record<string, string> = { paystack: "Paystack", stripe: "Stripe", pesapal: "Pesapal" };
 
@@ -51,6 +52,7 @@ export function PayRequestPanel({ record, onChanged }: { record: RecordRow; onCh
             {provider ? "Ask again" : "Ask the customer to pay"}
           </Button>
         </div>
+        <TextPayLink invoiceId={String(record.id)} phone="" />
       </div>
     </Card>
   );

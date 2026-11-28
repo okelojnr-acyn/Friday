@@ -271,7 +271,7 @@ export function AppsIntegrationsPage() {
                 </section>
                 {current.provider.webhook === "paste" ? (
                   <p style={{ margin: 0 }}>
-                    Webhook URL: <code style={{ userSelect: "all", wordBreak: "break-all" }}>{webhookUrl(current.key)}</code>
+                    Webhook URL: <code style={{ userSelect: "all", wordBreak: "break-all" }}>{webhookUrl(current.key, session?.orgId)}</code>
                   </p>
                 ) : current.provider.webhook === "automatic" ? (
                   <p style={{ margin: 0 }}>Friday gives {current.provider.label} its webhook address itself; nothing to paste.</p>
@@ -294,7 +294,10 @@ export function AppsIntegrationsPage() {
 }
 
 /** Where a payment provider sends its events: this Friday's own address,
- * on whatever domain it runs; the kernel passes them to invoicing. */
-function webhookUrl(provider: string): string {
-  return new URL(`${KERNEL_URL.replace(/\/$/, "")}/external/webhooks/${provider}`, window.location.origin).href;
+ * on whatever domain it runs; the kernel passes them to invoicing. SMS
+ * delivery reports name the business (they carry only a message id). */
+function webhookUrl(provider: string, orgId = ""): string {
+  const url = new URL(`${KERNEL_URL.replace(/\/$/, "")}/external/webhooks/${provider}`, window.location.origin);
+  if (provider === "africastalking") url.searchParams.set("org", orgId);
+  return url.href;
 }

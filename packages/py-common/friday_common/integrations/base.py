@@ -64,6 +64,17 @@ class EmailProvider(ABC):
     async def send(self, to: str, subject: str, html: str) -> dict: ...
 
 
+class SmsProvider(ABC):
+    """Africa's Talking, or anything else that can text a customer's phone
+    (an order update, a pay link, a receipt). Per-org credentials, like
+    EmailProvider."""
+
+    @abstractmethod
+    async def send(self, to: str, message: str) -> dict:
+        """`to` in E.164 (+254...). Returns {"message_id", "status", "cost"};
+        raises if the provider didn't accept it."""
+
+
 class CalendarProvider(ABC):
     """Google Calendar -- events on the business's calendar."""
 

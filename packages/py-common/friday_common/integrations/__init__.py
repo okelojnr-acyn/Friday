@@ -15,12 +15,14 @@ never reads as "not connected"; best-effort callers catch it.
 """
 
 from .acyn_wallet import AcynWalletProvider
+from .africastalking import AfricasTalkingProvider
 from .base import (
     CalendarProvider,
     ChatProvider,
     EmailProvider,
     MarketDataProvider,
     PaymentProvider,
+    SmsProvider,
     WalletProvider,
 )
 from .coingecko import CoinGeckoProvider, MarketDataUnavailable
@@ -35,6 +37,7 @@ from .stripe import StripeProvider
 
 __all__ = [
     "AcynWalletProvider",
+    "AfricasTalkingProvider",
     "CalendarProvider",
     "ChatProvider",
     "CoinGeckoProvider",
@@ -49,6 +52,7 @@ __all__ = [
     "PesapalProvider",
     "ResendProvider",
     "SlackProvider",
+    "SmsProvider",
     "StripeProvider",
     "WalletProvider",
     "IntegrationConfigUnavailable",

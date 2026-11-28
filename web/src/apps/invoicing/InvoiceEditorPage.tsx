@@ -11,6 +11,7 @@ import { Button } from "../../ui/Button";
 import { FieldWrap, Input, Select } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
 import { ReferenceInput } from "../../ui/resource/ReferenceInput";
+import { TextPayLink } from "./TextPayLink";
 import { amountInputToCents, fullDate } from "../../ui/resource/fieldFormat";
 
 interface Line {
@@ -92,7 +93,7 @@ export function InvoiceEditorPage({ kind = "invoice" }: { kind?: "invoice" | "qu
   const [products, setProducts] = useState<RecordRow[]>([]);
   const [busy, setBusy] = useState<"draft" | "send" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ invoice: RecordRow; sent: boolean; email: string } | null>(null);
+  const [done, setDone] = useState<{ invoice: RecordRow; sent: boolean; email: string; phone: string } | null>(null);
   const [payLink, setPayLink] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
   // Spends charged on to the picked customer, not on an invoice yet.
@@ -186,7 +187,7 @@ export function InvoiceEditorPage({ kind = "invoice" }: { kind?: "invoice" | "qu
           })),
         });
         const final = send ? await updateRecord("invoicing", "quote", quote.id, { status: "sent" }) : quote;
-        setDone({ invoice: final, sent: send, email: String(customer?.email ?? "") });
+        setDone({ invoice: final, sent: send, email: String(customer?.email ?? ""), phone: String(customer?.phone ?? "") });
         return;
       }
       const invoice = await createRecord("invoicing", "invoice", {
@@ -215,7 +216,7 @@ export function InvoiceEditorPage({ kind = "invoice" }: { kind?: "invoice" | "qu
         }
       }
       const final = send ? await updateRecord("invoicing", "invoice", invoice.id, { status: "sent" }) : invoice;
-      setDone({ invoice: final, sent: send, email: String(customer?.email ?? "") });
+      setDone({ invoice: final, sent: send, email: String(customer?.email ?? ""), phone: String(customer?.phone ?? "") });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : `Could not save the ${kind}.`);
     } finally {
@@ -235,7 +236,7 @@ export function InvoiceEditorPage({ kind = "invoice" }: { kind?: "invoice" | "qu
   }
 
   if (done) {
-    const { invoice, sent, email } = done;
+    const { invoice, sent, email, phone } = done;
     return (
       <div className="page">
         <div className="card card-padded invoice-done">
@@ -264,6 +265,7 @@ export function InvoiceEditorPage({ kind = "invoice" }: { kind?: "invoice" | "qu
               </Button>
               {payLink ? <code className="invoice-link">{payLink}</code> : null}
               {linkError ? <div className="error-banner">{linkError}</div> : null}
+              <TextPayLink invoiceId={String(invoice.id)} phone={phone} />
             </div>
           ) : null}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

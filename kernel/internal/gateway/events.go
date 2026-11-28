@@ -68,6 +68,8 @@ var subscriptions = []subscription{
 	{Event: "inventory.stock.adjusted", App: "accounting", WebhookPath: "/internal/webhooks/stock-adjusted"},
 	// Online shop orders: the shopper's email (Deliverer.Local["shopmail"]).
 	{Event: "inventory.shop_order.updated", App: "shopmail"},
+	// ...and a text to their phone, when the business connected SMS.
+	{Event: "inventory.shop_order.updated", App: "invoicing", WebhookPath: "/internal/webhooks/shop-order-sms"},
 	// Tell people: their inbox (the bell) and Guss (Deliverer.Local["notify"]).
 	{Event: "minions.approval.needed", App: "notify"},
 	{Event: "minions.expense_claim.decided", App: "notify"},
@@ -101,7 +103,6 @@ var subscriptions = []subscription{
 	// Paystack's transfer.success/failed/reversed for a Minions payout, signature checked by Invoicing's Paystack webhook.
 	{Event: "invoicing.paystack.transfer", App: "minions", WebhookPath: "/internal/webhooks/paystack-transfer"},
 }
-
 
 func newEventID() string {
 	b := make([]byte, 16)

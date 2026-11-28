@@ -26,7 +26,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import pay_requests, statements
+from . import pay_requests, sms, statements
 from .credit import _owed, _unpaid
 from .credit import customer_by_name, rebook_ref
 from .credit import router as credit_router
@@ -89,6 +89,7 @@ resource(
             FieldSpec("name", "Name", "text", required=True),
             FieldSpec("company", "Company", "text"),
             FieldSpec("email", "Email", "email"),
+            FieldSpec("phone", "Phone", "phone", help="For texts (SMS): pay links, and receipts if you connect SMS in Apps & integrations."),
             FieldSpec("payment_terms_days", "Payment terms (days)", "number", help="Days this customer has to pay. An invoice's due date is the issue date plus this; 0 means pay on receipt."),
             FieldSpec("credit_limit_cents", "Credit limit", "currency", list_visible=False, help="The most this customer may owe on credit sales at the till or through Guss. Leave it empty or 0 for no limit. Invoices you send aren't limited."),
             FieldSpec("created_at", "Added", "datetime", form_visible=False),
@@ -1973,5 +1974,6 @@ app.include_router(etims_router)
 app.include_router(pay_requests.router)
 app.include_router(statements.router)
 app.include_router(statements.hooks)
+app.include_router(sms.router)
 app.include_router(webhooks_router)
 app.include_router(external_router)

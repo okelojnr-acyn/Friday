@@ -81,16 +81,17 @@ func (p *People) SetMyTimeZone(w http.ResponseWriter, r *http.Request) {
 }
 
 // OrgTimeZone (GET /internal/orgs/{org_id}/time-zone): the business's zone
-// for apps' days and months ("" = not set: UTC). Apps only.
+// for apps' days and months ("" = not set: UTC), with its name and
+// currency (what a text to a customer signs off with). Apps only.
 func (p *People) OrgTimeZone(w http.ResponseWriter, r *http.Request) {
 	if !svcauth.Bearer(r, p.InternalToken) {
 		peopleError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	var tz string
-	if err := p.Pool.QueryRow(r.Context(), `SELECT time_zone FROM core.orgs WHERE id::text = $1`, r.PathValue("org_id")).Scan(&tz); err != nil {
+	var tz, name, currency string
+	if err := p.Pool.QueryRow(r.Context(), `SELECT time_zone, name, currency FROM core.orgs WHERE id::text = $1`, r.PathValue("org_id")).Scan(&tz, &name, &currency); err != nil {
 		peopleError(w, http.StatusNotFound, "organisation not found")
 		return
 	}
-	peopleJSON(w, http.StatusOK, map[string]string{"time_zone": tz})
+	peopleJSON(w, http.StatusOK, map[string]string{"time_zone": tz, "name": name, "currency": currency})
 }

@@ -36,6 +36,7 @@ class Customer(Base):
     org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     email: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    phone: Mapped[str] = mapped_column(Text, nullable=False, default="")
     company: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # Days after an invoice is created that it's due -- see create_invoice,
     # which sets due_at from this at creation time (net-30 by default).
@@ -322,4 +323,21 @@ class PosPaidOut(Base):
     category: Mapped[str] = mapped_column(Text, nullable=False, default="other")
     by_user_id: Mapped[str] = mapped_column(Text, nullable=False, default="")
     by_email: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SmsMessage(Base):
+    """A text sent to a customer (app/sms.py): once per `key`, counted for
+    the daily cap, its status from the provider's delivery report."""
+
+    __tablename__ = "sms_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    key: Mapped[str] = mapped_column(Text, nullable=False)
+    phone: Mapped[str] = mapped_column(Text, nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    provider_id: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="sending")
+    cost: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
