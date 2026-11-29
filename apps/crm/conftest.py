@@ -80,3 +80,10 @@ def _integrations_not_connected(monkeypatch):
         return {}
 
     monkeypatch.setattr("friday_common.integrations.config._fetch", not_connected)
+
+
+@pytest.fixture
+def kernel_auth_header():
+    from friday_common.settings import get_settings
+
+    return {"Authorization": f"Bearer {get_settings().kernel_events_token}"}

@@ -27,7 +27,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import pay_requests, sms, statements
+from . import leases, pay_requests, sms, statements
 from .credit import _owed, _unpaid
 from .credit import customer_by_name, rebook_ref
 from .credit import router as credit_router
@@ -122,7 +122,7 @@ resource(
             FieldSpec("total_cents", "Total", "currency", form_visible=False),
             FieldSpec("balance_cents", "Balance", "currency", form_visible=False),
             FieldSpec(
-                "source", "Source", "select", options=("manual", "crm", "pos", "credit_note"), form_visible=False
+                "source", "Source", "select", options=("manual", "crm", "pos", "credit_note", "properties"), form_visible=False
             ),
             # form_visible=False on both: recurring_interval is only ever
             # set at creation time (InvoiceCreateModal's "Repeats" picker)
@@ -367,11 +367,14 @@ def _in_scope(q, scope: Scope):
 
 @invoices_router.get("", response_model=list[InvoiceOut])
 async def list_invoices(
+    source: str | None = Query(None, description="Only invoices from here (e.g. properties)"),
     principal: Principal = Depends(get_current_principal),
     scope: Scope = Depends(require("invoices.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     q = select(Invoice).where(Invoice.org_id == uuid.UUID(principal.org_id), Invoice.kind == "invoice")
+    if source:
+        q = q.where(Invoice.source == source)
     rows = await session.execute(_in_scope(q, scope).order_by(Invoice.created_at.desc()))
     return [InvoiceOut.from_model(inv) for inv in rows.scalars().all()]
 
@@ -612,6 +615,44 @@ async def paystack_pay_link(
     return PaystackCheckoutOut(invoice_id=inv.id, redirect_url=redirect_url)
 
 
+async def bill_next(session: AsyncSession, template: Invoice, now: datetime) -> Invoice:
+    """The template's next invoice (a copy of its lines), and the template
+    moved on a period. A rent template (source "properties", apps/properties)
+    bills the tenant straight away: sent, due on the day it was due, with
+    the lease as its source, so the landlord's Rent screen finds it."""
+    await session.refresh(template, attribute_names=["lines"])
+    rent = template.source == "properties"
+    new_invoice = Invoice(
+        org_id=template.org_id,
+        customer_id=template.customer_id,
+        number=f"INV-{now:%Y%m}-{uuid.uuid4().hex[:6].upper()}",
+        status="sent" if rent else "draft",
+        currency=template.currency,
+        source=template.source if rent else "manual",
+        source_ref=template.source_ref if rent else str(template.id),
+        issued_at=now if rent else None,
+        due_at=template.next_recurrence_at if rent else None,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(new_invoice)
+    await session.flush()
+    for line in template.lines:
+        session.add(
+            InvoiceLine(
+                org_id=template.org_id,
+                invoice_id=new_invoice.id,
+                description=line.description,
+                quantity=line.quantity,
+                unit_price_cents=line.unit_price_cents,
+            )
+        )
+    template.next_recurrence_at = _advance(template.next_recurrence_at, template.recurring_interval)
+    if rent:
+        await statements.schedule_reminders(session, str(template.org_id), new_invoice)
+    return new_invoice
+
+
 @invoices_router.post("/generate-recurring")
 async def generate_recurring_invoices(
     principal: Principal = Depends(get_current_principal),
@@ -633,34 +674,7 @@ async def generate_recurring_invoices(
             Invoice.next_recurrence_at <= now,
         )
     )
-    created = []
-    for template in due.scalars().all():
-        await session.refresh(template, attribute_names=["lines"])
-        new_invoice = Invoice(
-            org_id=template.org_id,
-            customer_id=template.customer_id,
-            number=f"INV-{now:%Y%m}-{uuid.uuid4().hex[:6].upper()}",
-            status="draft",
-            currency=template.currency,
-            source="manual",
-            source_ref=str(template.id),
-            created_at=now,
-            updated_at=now,
-        )
-        session.add(new_invoice)
-        await session.flush()
-        for line in template.lines:
-            session.add(
-                InvoiceLine(
-                    org_id=template.org_id,
-                    invoice_id=new_invoice.id,
-                    description=line.description,
-                    quantity=line.quantity,
-                    unit_price_cents=line.unit_price_cents,
-                )
-            )
-        template.next_recurrence_at = _advance(template.next_recurrence_at, template.recurring_interval)
-        created.append(new_invoice)
+    created = [await bill_next(session, template, now) for template in due.scalars().all()]
 
     await session.commit()
     for inv in created:
@@ -1981,6 +1995,7 @@ app.include_router(etims_router)
 app.include_router(pay_requests.router)
 app.include_router(statements.router)
 app.include_router(statements.hooks)
+app.include_router(leases.hooks)
 app.include_router(sms.router)
 app.include_router(webhooks_router)
 app.include_router(external_router)

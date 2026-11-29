@@ -67,6 +67,13 @@ const MARKS: Record<string, ReactNode> = {
       <path d="M20 9H31L44 24L31 39H20L33 24Z" />
     </>
   ),
+  // Properties: a house, its door in a lighter tone.
+  properties: (
+    <>
+      <path d="M24 5L44 22H38V43H10V22H4Z" />
+      <rect x="19" y="29" width="10" height="14" opacity={0.55} />
+    </>
+  ),
   // Web3: a block in the chain, its core held inside.
   web3: (
     <path

@@ -23,6 +23,8 @@
   "claims.approve":        {"owner": "all", "admin": "all", "branch_manager": "loc", "team_leader": "team"},
   "deliveries.read":       {"owner": "all", "admin": "all", "branch_manager": "loc", "team_leader": "team", "member": "own+logistics", "viewer": "all"},
   "deliveries.write":      {"owner": "all", "admin": "all", "branch_manager": "loc", "team_leader": "team", "member": "own+logistics"},
+  "properties.read":       {"owner": "all", "admin": "all", "branch_manager": "all", "member": "all+sales", "viewer": "all"},
+  "properties.write":      {"owner": "all", "admin": "all", "branch_manager": "all", "member": "all+sales"},
   "settings.write":        {"owner": "all", "admin": "all"},
   "tills.write":           {"owner": "all", "admin": "all", "branch_manager": "loc"},
   "payment_methods.write": {"owner": "all", "admin": "all", "branch_manager": "loc"},

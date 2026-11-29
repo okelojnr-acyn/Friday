@@ -5,6 +5,10 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException
 from friday_common import (
     FieldSpec,
+    first_delivery,
+    get_session,
+    require_kernel_token,
+    set_org_context,
     Principal,
     ResourceSpec,
     create_app,
@@ -280,5 +284,33 @@ async def create_activity(
     return activity
 
 
+hooks = APIRouter(prefix="/internal/webhooks", tags=["webhooks"])
+
+
+@hooks.post("/viewing-requested", dependencies=[Depends(require_kernel_token)], status_code=204)
+async def viewing_requested(body: dict, session: AsyncSession = Depends(get_session)):
+    """properties.viewing.requested (apps/properties): someone asked to see
+    a unit, so it's a new deal in the pipeline too. Once per event."""
+    org_id = body["org_id"]
+    await set_org_context(session, org_id)
+    if not await first_delivery(session, body):
+        return
+    p = body.get("payload", {})
+    now = datetime.now(UTC)
+    note = "\n".join(x for x in (f"Viewing: {p.get('unit_title', '')}", p.get("phone", ""), p.get("note", "")) if x)
+    session.add(
+        Opportunity(
+            org_id=uuid.UUID(org_id),
+            contact_name=p.get("name") or "Viewing request",
+            contact_email=p.get("email", ""),
+            notes=note,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    await session.commit()
+
+
 app.include_router(router)
 app.include_router(activities_router)
+app.include_router(hooks)

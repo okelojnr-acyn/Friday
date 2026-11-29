@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        app: [crm, invoicing, projects, inventory, web3, accounting, minions, fleets]
+        app: [crm, invoicing, projects, inventory, web3, accounting, minions, fleets, properties]
     services:
       # Each app's conftest.py (friday_common/testing.py) migrates its
       # own "<app>_test" schema on this server at session start -- no
@@ -189,6 +189,7 @@ jobs:
           - { image: friday-accounting, dockerfile: infra/python-app.Dockerfile, app: accounting, port: "8006" }
           - { image: friday-minions, dockerfile: infra/python-app.Dockerfile, app: minions, port: "8007" }
           - { image: friday-fleets, dockerfile: infra/python-app.Dockerfile, app: fleets, port: "8008" }
+          - { image: friday-properties, dockerfile: infra/python-app.Dockerfile, app: properties, port: "8009" }
           - { image: friday-web, dockerfile: infra/web.Dockerfile, app: "", port: "" }
     steps:
       - uses: actions/checkout@v4
@@ -309,7 +310,7 @@ jobs:
           org=$(docker compose -f compose.yml --env-file .env exec -T kernel ./kernel bootstrap "Own DB Shop" owndb@example.com)
           [ ${#org} -eq 36 ]
           docker exec extdb psql -U shop -d shop -tAc "SELECT name FROM core.orgs" | grep -q 'Own DB Shop'
-          for s in crm invoicing projects inventory web3 accounting minions fleets; do
+          for s in crm invoicing projects inventory web3 accounting minions fleets properties; do
             docker exec extdb psql -U shop -d shop -tAc "SELECT count(*) FROM $s.schema_migrations" | grep -qv '^0$'
           done
           docker compose -f compose.yml --env-file .env exec -T postgres sh -c 'pg_dump -Fc "$FRIDAY_DATABASE_URL"' | wc -c | awk '$1 > 10000 {ok=1} END {exit !ok}'

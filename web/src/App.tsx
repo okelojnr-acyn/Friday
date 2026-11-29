@@ -30,6 +30,9 @@ import { OverviewPage as AccountingOverviewPage } from "./apps/accounting/Overvi
 import { PipelinePage } from "./apps/crm/PipelinePage";
 import { ReceivablesPage } from "./apps/invoicing/ReceivablesPage";
 import { InvoiceEditorPage } from "./apps/invoicing/InvoiceEditorPage";
+import { UnitsPage as PropertyUnitsPage } from "./apps/properties/UnitsPage";
+import { RentPage } from "./apps/properties/RentPage";
+import { RequestsPage } from "./apps/properties/RequestsPage";
 
 // Integrations moved onto Apps & integrations; Google's OAuth callback
 // still lands here, so its result rides along and opens Google Calendar.
@@ -82,6 +85,10 @@ export default function App() {
             <Route path="/accounting" element={<AccountingOverviewPage />} />
             <Route path="/accounting/reports" element={<ReportsPage />} />
             <Route path="/web3/market" element={<MarketPage />} />
+            {/* Properties: three screens in landlord words, no generic lists. */}
+            <Route path="/properties" element={<PropertyUnitsPage />} />
+            <Route path="/properties/rent" element={<RentPage />} />
+            <Route path="/properties/requests" element={<RequestsPage />} />
             {/* People is Minions' admin side (owner, 2026-11-22); /minions/ is the staff app. */}
             <Route path="/people" element={<PeoplePage />} />
             <Route path="/people/:resource" element={<FreshResourcePage app="minions" />} />

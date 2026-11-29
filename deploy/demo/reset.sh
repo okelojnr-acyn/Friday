@@ -3,7 +3,7 @@
 set -eu
 cd /opt/friday-demo
 dc() { docker compose -p friday-demo -f compose.yml -f compose.demo.yml --env-file .env "$@"; }
-APPS="kernel crm invoicing projects inventory web3 accounting minions fleets"
+APPS="kernel crm invoicing projects inventory web3 accounting minions fleets properties"
 dc stop $APPS
 dc exec -T postgres pg_restore -U friday -d friday --clean --if-exists --no-owner < golden.dump
 dc start $APPS

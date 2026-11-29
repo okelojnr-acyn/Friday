@@ -321,3 +321,87 @@ func TestShopperEmails(t *testing.T) {
 		t.Fatalf("emails: %+v", f.sent)
 	}
 }
+
+func TestPublicListingsPhotosAndViewings(t *testing.T) {
+	dsn := os.Getenv("KERNEL_TEST_DATABASE_URL")
+	if dsn == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KERNEL_TEST_DATABASE_URL must be set in CI")
+		}
+		t.Skip("KERNEL_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	var orgID string
+	pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug, currency) VALUES ('Nyumba', $1, 'KES') RETURNING id::text`,
+		fmt.Sprintf("nyumba-%d", time.Now().UnixNano())).Scan(&orgID)
+	key := "fpk_" + strings.Repeat("b", 30) + fmt.Sprint(time.Now().UnixNano()%1e9)
+	pool.Exec(ctx, `INSERT INTO core.shop_keys (org_id, name, key) VALUES ($1::uuid, 'Web', $2)`, orgID, key)
+
+	issuer := auth.NewIssuer(strings.Repeat("s", 32), time.Hour)
+	const unit = "11111111-2222-3333-4444-555555555555"
+	var seen *auth.Claims
+	properties := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen, _ = issuer.Verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		switch {
+		case r.URL.Path == "/shop/listings":
+			w.Write([]byte(`[{"id":"` + unit + `","title":"A2, Jacaranda Court","photos":[{"n":1,"is_360":true,"sha":"ab"}]}]`))
+		case r.URL.Path == "/shop/listings/"+unit+"/photos/1":
+			w.Header().Set("Content-Type", "image/webp")
+			w.Write([]byte("RIFF"))
+		case r.Method == "POST" && r.URL.Path == "/shop/viewings":
+			w.WriteHeader(201)
+			w.Write([]byte(`{"id":"r1","status":"new"}`))
+		default:
+			w.WriteHeader(404)
+			w.Write([]byte(`{"detail":"no photo"}`))
+		}
+	}))
+	defer properties.Close()
+	h := &Handlers{Pool: pool, Issuer: issuer, PropertiesURL: properties.URL}
+
+	call := func(hf http.HandlerFunc, method, path string, vals map[string]string, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		for k, v := range vals {
+			r.SetPathValue(k, v)
+		}
+		w := httptest.NewRecorder()
+		hf(w, r)
+		return w
+	}
+	w := call(h.Listings, "GET", "/public/listings?key="+key, nil, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"currency":"KES"`) || !strings.Contains(w.Body.String(), `"listings":[{"id":"`+unit) {
+		t.Fatalf("listings: %d %s", w.Code, w.Body)
+	}
+	if seen == nil || seen.Via != Via || seen.OrgID != orgID {
+		t.Fatalf("Properties got %+v", seen)
+	}
+	if w := call(h.Listings, "GET", "/public/listings", nil, ""); w.Code != 401 {
+		t.Fatalf("no key: %d", w.Code)
+	}
+	w = call(h.ListingPhoto, "GET", "/public/listings/"+unit+"/photos/1?key="+key, map[string]string{"id": unit, "n": "1"}, "")
+	if w.Code != 200 || w.Header().Get("Content-Type") != "image/webp" || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("photo: %d %v", w.Code, w.Header())
+	}
+	for _, n := range []string{"2", "x", "0"} {
+		if w := call(h.ListingPhoto, "GET", "/public/listings/"+unit+"/photos/"+n+"?key="+key, map[string]string{"id": unit, "n": n}, ""); w.Code != 404 {
+			t.Fatalf("photo %s: %d", n, w.Code)
+		}
+	}
+	w = call(h.Viewing, "POST", "/public/viewings?key="+key, nil, `{"unit_id":"`+unit+`","name":"Baraka","phone":"0700"}`)
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"status":"new"`) {
+		t.Fatalf("viewing: %d %s", w.Code, w.Body)
+	}
+	// A Friday without the app says so instead of failing oddly.
+	h.PropertiesURL = ""
+	if w := call(h.Listings, "GET", "/public/listings?key="+key, nil, ""); w.Code != 404 {
+		t.Fatalf("no app: %d", w.Code)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,9 +40,10 @@ const perMinute = 600
 type Handlers struct {
 	Pool   *pgxpool.Pool
 	Issuer *auth.Issuer
-	// InventoryURL and InvoicingURL are the apps' own addresses (registry).
-	InventoryURL, InvoicingURL string
-	HTTP                       *http.Client
+	// InventoryURL, InvoicingURL and PropertiesURL are the apps' own
+	// addresses (registry).
+	InventoryURL, InvoicingURL, PropertiesURL string
+	HTTP                                      *http.Client
 
 	mu     sync.Mutex
 	window time.Time
@@ -292,44 +294,75 @@ func (h *Handlers) app(ctx context.Context, k keyInfo, base, path string, body .
 
 // Catalog (GET /public/catalog?key=fpk_...): what the shop sells.
 func (h *Handlers) Catalog(w http.ResponseWriter, r *http.Request) {
+	h.list(w, r, h.InventoryURL, "/shop/catalog", "products", "the shop's catalogue")
+}
+
+// Listings (GET /public/listings?key=fpk_...): the business's vacant units
+// marked "Show on website" (apps/properties), for a realty site.
+func (h *Handlers) Listings(w http.ResponseWriter, r *http.Request) {
+	h.list(w, r, h.PropertiesURL, "/shop/listings", "listings", "the listings")
+}
+
+// list relays an app's JSON array as {"currency", <field>: [...]}.
+func (h *Handlers) list(w http.ResponseWriter, r *http.Request, base, path, field, what string) {
 	k, ok := h.public(w, r)
 	if !ok {
 		return
 	}
-	resp, err := h.inventory(r.Context(), k, "/shop/catalog")
+	if base == "" {
+		writeError(w, http.StatusNotFound, what+" aren't on this Friday yet")
+		return
+	}
+	resp, err := h.app(r.Context(), k, base, path)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "the shop's catalogue isn't reachable")
+		writeError(w, http.StatusBadGateway, what+" isn't reachable")
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		writeError(w, http.StatusBadGateway, "the shop's catalogue isn't reachable")
+		writeError(w, http.StatusBadGateway, what+" isn't reachable")
 		return
 	}
-	var products []json.RawMessage
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&products); err != nil {
-		writeError(w, http.StatusBadGateway, "the shop's catalogue isn't readable")
+	var items []json.RawMessage
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&items); err != nil {
+		writeError(w, http.StatusBadGateway, what+" isn't readable")
 		return
 	}
-	if products == nil {
-		products = []json.RawMessage{}
+	if items == nil {
+		items = []json.RawMessage{}
 	}
 	w.Header().Set("Cache-Control", "public, max-age=30")
-	writeJSON(w, http.StatusOK, map[string]any{"currency": k.currency, "products": products})
+	writeJSON(w, http.StatusOK, map[string]any{"currency": k.currency, field: items})
 }
 
 // Image (GET /public/catalog/products/{id}/image?key=...&v=<sha>).
 func (h *Handlers) Image(w http.ResponseWriter, r *http.Request) {
+	h.photo(w, r, h.InventoryURL, "/shop/products/"+url.PathEscape(r.PathValue("id"))+"/image")
+}
+
+// ListingPhoto (GET /public/listings/{id}/photos/{n}?key=...&v=<sha>): a
+// listed unit's photo; a 360 photo is one of them, flagged in the listing.
+func (h *Handlers) ListingPhoto(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 1 || n > 1000 {
+		writeError(w, http.StatusNotFound, "no photo")
+		return
+	}
+	h.photo(w, r, h.PropertiesURL, "/shop/listings/"+url.PathEscape(r.PathValue("id"))+"/photos/"+strconv.Itoa(n))
+}
+
+// photo relays an app's image for a public page, cached for good (the
+// page asks with ?v=<sha>, which changes with the photo).
+func (h *Handlers) photo(w http.ResponseWriter, r *http.Request, base, path string) {
 	k, ok := h.public(w, r)
 	if !ok {
 		return
 	}
-	id := r.PathValue("id")
-	if len(id) != 36 {
+	if len(r.PathValue("id")) != 36 || base == "" {
 		writeError(w, http.StatusNotFound, "no photo")
 		return
 	}
-	resp, err := h.inventory(r.Context(), k, "/shop/products/"+url.PathEscape(id)+"/image")
+	resp, err := h.app(r.Context(), k, base, path)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "photo not reachable")
 		return
@@ -373,7 +406,7 @@ func (h *Handlers) relay(w http.ResponseWriter, k keyInfo, resp *http.Response) 
 	writeJSON(w, resp.StatusCode, out)
 }
 
-func (h *Handlers) post(w http.ResponseWriter, r *http.Request, path string, orders bool) {
+func (h *Handlers) post(w http.ResponseWriter, r *http.Request, base, path string, orders bool) {
 	k, ok := h.public(w, r)
 	if !ok {
 		return
@@ -388,7 +421,11 @@ func (h *Handlers) post(w http.ResponseWriter, r *http.Request, path string, ord
 		writeError(w, http.StatusBadRequest, "send JSON")
 		return
 	}
-	resp, err := h.inventory(r.Context(), k, path, body)
+	if base == "" {
+		writeError(w, http.StatusNotFound, "not on this Friday yet")
+		return
+	}
+	resp, err := h.app(r.Context(), k, base, path, body)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "the shop isn't reachable")
 		return
@@ -399,12 +436,21 @@ func (h *Handlers) post(w http.ResponseWriter, r *http.Request, path string, ord
 
 // Quote (POST /public/quote?key=): {"lines": [{"product_id", "quantity"}]}
 // priced by Friday, with anything that can't be bought.
-func (h *Handlers) Quote(w http.ResponseWriter, r *http.Request) { h.post(w, r, "/shop/quote", false) }
+func (h *Handlers) Quote(w http.ResponseWriter, r *http.Request) {
+	h.post(w, r, h.InventoryURL, "/shop/quote", false)
+}
 
 // PlaceOrder (POST /public/orders?key=): the basket plus who and how
 // (pickup or delivery). Returns the order and its tracking token once.
 func (h *Handlers) PlaceOrder(w http.ResponseWriter, r *http.Request) {
-	h.post(w, r, "/shop/orders", true)
+	h.post(w, r, h.InventoryURL, "/shop/orders", true)
+}
+
+// Viewing (POST /public/viewings?key=): {"unit_id", "name", "phone" or
+// "email", "wanted_at"?, "note"?}: a "Book a viewing" form on a realty site.
+// Lands in Properties' Requests (and CRM). Capped like orders.
+func (h *Handlers) Viewing(w http.ResponseWriter, r *http.Request) {
+	h.post(w, r, h.PropertiesURL, "/shop/viewings", true)
 }
 
 // Track (GET /public/orders/{id}?key=&token=): the order, for its shopper.
