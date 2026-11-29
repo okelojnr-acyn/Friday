@@ -375,6 +375,21 @@ export function PosPage({
     applyBuffer(buffer.slice(0, -1));
   }
 
+  // "/" jumps to the product search, as on most web apps.
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (t?.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
+      if (!searchRef.current) return;
+      e.preventDefault();
+      searchRef.current.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   useBarcodeScanner((code) => {
     const match = products.find((p) => p.barcode && p.barcode === code);
     if (match) {
@@ -730,6 +745,7 @@ export function PosPage({
   const overrides = overridesNeedingApproval(lines, (id) => byId.get(id)?.price_cents, session?.role, payouts.discountBp);
   const overridesKey = overrides.join("|");
   const [newProduct, setNewProduct] = useState(false);
+  const pay = () => (overrides.length && approval?.key !== overridesKey ? setApproving(true) : setPaying(true));
 
   if (!ready) {
     return (
@@ -888,7 +904,14 @@ export function PosPage({
         )}
         <label className="till-search">
           <Icon name="search" size={18} />
-          <input placeholder="Search or scan a product…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input
+            ref={searchRef}
+            placeholder="Search or scan a product (press /)"
+            aria-keyshortcuts="/"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && (setSearch(""), e.currentTarget.blur())}
+          />
         </label>
         <button type="button" className="till-user" onClick={() => setMenuOpen((o) => !o)} aria-haspopup="menu" aria-label="Till menu">
           <Avatar label={initials(session?.email ?? "")} title={session?.email ?? ""} size={34} />
@@ -1012,12 +1035,13 @@ export function PosPage({
               onMode={(m) => (setMode(m as typeof mode), setBuffer(""))}
               disabled={selected === null}
               allowSign
+              keyboard={{ onEnter: () => lines.length > 0 && pay(), onEscape: () => (menuOpen ? setMenuOpen(false) : setSelected(null)) }}
             />
             <button
               type="button"
               className="till-pay"
               disabled={lines.length === 0}
-              onClick={() => (overrides.length && approval?.key !== overridesKey ? setApproving(true) : setPaying(true))}
+              onClick={pay}
             >
               <span>Payment</span>
               <span>{formatMoney(totals.total)}</span>

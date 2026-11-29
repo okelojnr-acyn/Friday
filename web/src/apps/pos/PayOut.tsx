@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { TillSheet } from "./TillSheet";
 import { api, ApiError } from "../../lib/api";
 import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
 import { CATEGORIES } from "../../lib/minions";
@@ -50,13 +51,13 @@ export function PayOut({ shiftId, most, onClose, onDone }: { shiftId: string; mo
   }
 
   return (
-    <div className="till-sheet-backdrop" onClick={onClose}>
-      <div
-        className="till-panel glass till-sheet"
-        role="dialog"
-        aria-label="Pay out of the till"
-        onClick={(e) => e.stopPropagation()}
+    <TillSheet label="Pay out of the till" onClose={onClose}>
+      <form
         style={{ display: "grid", gap: 10 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy) void save();
+        }}
       >
         <h2 style={{ margin: 0, fontSize: 22 }}>Pay out of the till</h2>
         <input
@@ -89,14 +90,14 @@ export function PayOut({ shiftId, most, onClose, onDone }: { shiftId: string; mo
           </div>
         ) : null}
         <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" className="till-btn primary" disabled={busy} onClick={save}>
+          <button type="submit" className="till-btn primary" disabled={busy}>
             {busy ? "Saving…" : "Pay out"}
           </button>
           <button type="button" className="till-btn" onClick={onClose}>
             Cancel
           </button>
         </div>
-      </div>
-    </div>
+      </form>
+    </TillSheet>
   );
 }
