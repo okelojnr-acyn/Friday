@@ -43,7 +43,10 @@ people and messages still go through the existing apps.
 - **Viewing requests** from the site land in Requests, with a CRM deal
   so the agent's pipeline still works.
 - **Agents:** the same app. A unit can name its landlord (a CRM
-  contact). Landlord statements and commission are left for later.
+  contact). Rent > Statements (2026-11-29): per landlord per month,
+  rent collected, the agent's commission (% per unit), done repairs'
+  costs and what's owed; emailed, and "Mark paid to landlord" books
+  the money out in Accounting.
 
 **Not in v1 (pushed back):**
 - Short stays, because a nightly calendar is a booking engine. Those

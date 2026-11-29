@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rentRows, splitPayment, type Bill, type Lease } from "./properties";
+import { collectedInMonth, rentRows, splitPayment, type Bill, type Lease } from "./properties";
 
 const lease = (id: string, extra: Partial<Lease> = {}): Lease => ({
   id,
@@ -73,5 +73,19 @@ describe("splitPayment", () => {
       { id: "a-1", amount_cents: 400 },
       { id: "a-2", amount_cents: 500 },
     ]);
+  });
+});
+
+describe("collectedInMonth (Statements)", () => {
+  it("adds each lease's payments received in the month, in local time", () => {
+    const paid = (at: string, cents: number) => ({ received_at: new Date(at).toISOString(), amount_cents: cents });
+    const bills = [
+      bill("a", "2026-11-05", 0, { payments: [paid("2026-11-01T00:00:00", 600), paid("2026-11-20T10:00:00", 400)] }),
+      bill("a", "2026-12-05", 0, { payments: [paid("2026-12-01T00:00:00", 1000)] }),
+      bill("b", "2026-11-05", 0, { payments: [paid("2026-10-31T23:59:00", 1000)] }),
+      bill("c", "2026-11-05", 0, { source: "shop", payments: [paid("2026-11-02T10:00:00", 9)] }),
+    ];
+    expect(collectedInMonth(bills, "2026-11")).toEqual([{ lease_id: "a", cents: 1000 }]);
+    expect(collectedInMonth(bills, "2026-10")).toEqual([{ lease_id: "b", cents: 1000 }]);
   });
 });

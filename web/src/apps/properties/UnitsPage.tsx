@@ -154,6 +154,8 @@ interface UnitFields {
   rent: string;
   deposit: string;
   landlord_name: string;
+  landlord_email: string;
+  commission: string;
   description: string;
   tags: string;
   listed: boolean;
@@ -168,6 +170,8 @@ const fieldsOf = (u?: Unit): UnitFields => ({
   rent: u ? centsToAmountInput(u.rent_cents) : "",
   deposit: u ? centsToAmountInput(u.deposit_cents) : "",
   landlord_name: u?.landlord_name ?? "",
+  landlord_email: u?.landlord_email ?? "",
+  commission: u?.commission_bp ? String(u.commission_bp / 100) : "",
   description: u?.description ?? "",
   tags: (u?.tags ?? []).join(", "),
   listed: u?.listed ?? false,
@@ -182,6 +186,9 @@ const bodyOf = (f: UnitFields) => ({
   rent_cents: amountInputToCents(f.rent),
   deposit_cents: amountInputToCents(f.deposit),
   landlord_name: f.landlord_name,
+  landlord_email: f.landlord_email.trim(),
+  // "10" or "7.5" percent, kept as basis points.
+  commission_bp: Math.min(10_000, Math.max(0, Math.round((Number(f.commission) || 0) * 100))),
   description: f.description,
   tags: f.tags.split(",").map((t) => t.trim()).filter(Boolean),
   listed: f.listed,
@@ -232,6 +239,16 @@ function UnitForm({ id, f, set, onSubmit }: { id: string; f: UnitFields; set: (f
       <FieldWrap label="Landlord" hint="If you're the agent: whose unit this is.">
         <Input autoComplete="off" {...field("landlord_name")} />
       </FieldWrap>
+      {f.landlord_name.trim() ? (
+        <div className="props-row">
+          <FieldWrap label="Landlord's email" hint="Where Rent > Statements sends theirs.">
+            <Input type="email" autoComplete="off" spellCheck={false} placeholder="landlord@example.com…" {...field("landlord_email")} />
+          </FieldWrap>
+          <FieldWrap label="Your commission (%)">
+            <Input type="number" inputMode="decimal" min={0} max={100} step="0.1" placeholder="10…" {...field("commission")} />
+          </FieldWrap>
+        </div>
+      ) : null}
       <FieldWrap label="About this unit" hint="Shown on your website.">
         <Textarea rows={3} {...field("description")} />
       </FieldWrap>
