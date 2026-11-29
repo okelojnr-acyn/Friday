@@ -32,9 +32,18 @@ var tradeApps = map[string][]string{
 	"restaurant":  {"crm", "invoicing", "inventory", "accounting", "minions"},
 	"wholesale":   {"crm", "invoicing", "inventory", "accounting", "minions", "fleets"},
 	"services":    {"crm", "invoicing", "projects", "accounting", "minions"},
-	"rentals":     {"crm", "invoicing", "projects", "accounting", "minions"},
-	"ngo":         {"crm", "invoicing", "projects", "accounting", "minions"},
-	"other":       {"crm", "invoicing", "projects", "inventory", "accounting", "minions", "fleets"},
+	// Landlords and letting agents (Friday Host's "rentals"; its realty
+	// website template also names "property" and "real estate").
+	"rentals":     {"crm", "invoicing", "properties", "accounting", "minions"},
+	"property":    {"crm", "invoicing", "properties", "accounting", "minions"},
+	"real estate": {"crm", "invoicing", "properties", "accounting", "minions"},
+	// Boat, jetski and bike hire: machines in Fleets, packages sold as
+	// Inventory service items (the voyage template's "boat hire", "water sports").
+	"hire":         {"crm", "invoicing", "inventory", "fleets", "accounting", "minions"},
+	"boat hire":    {"crm", "invoicing", "inventory", "fleets", "accounting", "minions"},
+	"water sports": {"crm", "invoicing", "inventory", "fleets", "accounting", "minions"},
+	"ngo":          {"crm", "invoicing", "projects", "accounting", "minions"},
+	"other":        {"crm", "invoicing", "projects", "inventory", "accounting", "minions", "fleets"},
 }
 
 // countryDefaults: currency, standard VAT rate (basis points) and time zone.
