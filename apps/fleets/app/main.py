@@ -1,11 +1,12 @@
+import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from friday_common import FieldSpec, Principal, ResourceSpec, create_app, get_current_principal, get_org_session, resource
 from friday_common.access import Scope, require
 from friday_common.events import publish_event
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import (
@@ -17,6 +18,7 @@ from .models import (
     Driver,
     FuelLog,
     Hire,
+    HireRequest,
     MaintenanceLog,
     Parcel,
     ParcelEvent,
@@ -29,6 +31,8 @@ from .schemas import (
     FuelLogOut,
     HireCreate,
     HireOut,
+    HireRequestIn,
+    HireRequestOut,
     HireReturn,
     MaintenanceLogCreate,
     MaintenanceLogOut,
@@ -512,20 +516,24 @@ async def _lock_vehicle(session: AsyncSession, principal: Principal, vehicle_id:
     return vehicle
 
 
+def _overlaps(start: datetime, end: datetime) -> tuple:
+    """Hires that hold a machine for part of start..end: out or booked
+    then. The whole slot rule, shared by Hire out and the website."""
+    return (
+        Hire.status.in_(("out", "booked")),
+        Hire.out_at < end,
+        # One that's out and overdue still has the machine until it's back.
+        or_(Hire.due_back_at > start, and_(Hire.status == "out", start <= datetime.now(UTC))),
+    )
+
+
 async def _check_free(
     session: AsyncSession, vehicle: Vehicle, start: datetime, end: datetime, skip: uuid.UUID | None = None
 ) -> None:
     """Refuses a time the machine is in repair, out or booked."""
     if vehicle.status != "active":
         raise HTTPException(409, f"{vehicle.name} is {'in repair' if vehicle.status == 'maintenance' else 'retired'}")
-    now = datetime.now(UTC)
-    query = select(Hire).where(
-        Hire.vehicle_id == vehicle.id,
-        Hire.status.in_(("out", "booked")),
-        Hire.out_at < end,
-        # One that's out and overdue still has the machine until it's back.
-        or_(Hire.due_back_at > start, and_(Hire.status == "out", start <= now)),
-    )
+    query = select(Hire).where(Hire.vehicle_id == vehicle.id, *_overlaps(start, end))
     if skip is not None:
         query = query.where(Hire.id != skip)
     clash = await session.scalar(query.limit(1))
@@ -598,10 +606,17 @@ async def create_hire(
     if body.due_back_at <= start:
         raise HTTPException(422, "due back must be after it goes out")
     vehicle = await _lock_vehicle(session, principal, body.vehicle_id)
+    request = None
+    if body.request_id is not None:
+        request = await session.get(HireRequest, body.request_id, with_for_update=True)
+        if request is None or request.org_id != _org(principal):
+            raise HTTPException(404, "request not found")
+        if request.status != "new":
+            raise HTTPException(409, f"this request is already {request.status}")
     await _check_free(session, vehicle, start, body.due_back_at)
     hire = Hire(
         org_id=_org(principal),
-        **body.model_dump(exclude={"out_at"}),
+        **body.model_dump(exclude={"out_at", "request_id"}),
         out_at=start,
         status="booked" if booked else "out",
         meter_out=vehicle.odometer,
@@ -610,6 +625,8 @@ async def create_hire(
     )
     session.add(hire)
     await session.flush()
+    if request is not None:
+        request.status, request.hire_id, request.updated_at = "confirmed", hire.id, now
     await publish_event(f"fleets.hire.{hire.status}", principal.org_id, _hire_event(hire), session=session)
     await session.commit()
     await session.refresh(hire)
@@ -688,7 +705,164 @@ async def cancel_hire(
     return hire
 
 
+# --- hire requests from the website ------------------------------------
+
+requests_router = APIRouter(prefix="/hire_requests", tags=["hire-requests"])
+
+
+@requests_router.get("", response_model=list[HireRequestOut])
+async def list_hire_requests(
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("deliveries.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """New requests, soonest first (the board's Requests line)."""
+    rows = await session.execute(
+        select(HireRequest)
+        .where(HireRequest.org_id == _org(principal), HireRequest.status == "new")
+        .order_by(HireRequest.from_at)
+        .limit(200)
+    )
+    return rows.scalars().all()
+
+
+@requests_router.post("/{request_id}/decline", response_model=HireRequestOut)
+async def decline_hire_request(
+    request_id: uuid.UUID,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("deliveries.write")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    request = await session.get(HireRequest, request_id, with_for_update=True)
+    if request is None or request.org_id != _org(principal):
+        raise HTTPException(404, "request not found")
+    if request.status != "new":
+        raise HTTPException(409, f"this request is already {request.status}")
+    request.status, request.updated_at = "declined", datetime.now(UTC)
+    await session.commit()
+    await session.refresh(request)
+    return request
+
+
+# --- the website (shop token only) ------------------------------------
+
+shop = APIRouter(prefix="/shop", tags=["shop"])
+
+KIND_LABELS = {k: k.capitalize() for k in VEHICLE_KINDS} | {"jetski": "Jet ski"}
+# The longest stretch a website may ask about or for.
+MAX_SPAN = timedelta(days=31)
+
+
+def shop_only(principal: Principal = Depends(get_current_principal)) -> Principal:
+    if principal.via != "shop":
+        raise HTTPException(403, "this is the website's hire desk")
+    return principal
+
+
+def _span(start: datetime, end: datetime) -> None:
+    if start.tzinfo is None or end.tzinfo is None:
+        raise HTTPException(422, "give times with their zone, like 2026-12-01T10:00:00+03:00")
+    if end <= start:
+        raise HTTPException(422, "the end must be after the start")
+    if end - start > MAX_SPAN:
+        raise HTTPException(422, "ask for at most 31 days at a time")
+
+
+@shop.get("/rentals")
+async def rentals(principal: Principal = Depends(shop_only), session: AsyncSession = Depends(get_org_session)):
+    """The kinds of machine the business hires out (active, not in repair),
+    with how many. Packages come from Inventory (the kernel adds them)."""
+    rows = await session.execute(
+        select(Vehicle.kind, func.count())
+        .where(Vehicle.org_id == _org(principal), Vehicle.status == "active")
+        .group_by(Vehicle.kind)
+        .order_by(Vehicle.kind)
+    )
+    return [{"kind": k, "label": KIND_LABELS.get(k, k), "count": n} for k, n in rows]
+
+
+async def _free(session: AsyncSession, org: uuid.UUID, kind: str, start: datetime, end: datetime) -> int:
+    busy = select(Hire.vehicle_id).where(Hire.org_id == org, *_overlaps(start, end))
+    return await session.scalar(
+        select(func.count()).where(
+            Vehicle.org_id == org, Vehicle.kind == kind, Vehicle.status == "active", Vehicle.id.not_in(busy)
+        )
+    )
+
+
+@shop.get("/rentals/availability")
+async def availability(
+    kind: str = Query(max_length=16),
+    start: datetime = Query(alias="from"),
+    end: datetime = Query(alias="to"),
+    principal: Principal = Depends(shop_only),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """How many machines of a kind are free for the whole time: not out,
+    booked or in repair then (the same rule as Hire out)."""
+    _span(start, end)
+    return {"free": await _free(session, _org(principal), kind, start, end)}
+
+
+@shop.post("/hire-requests", status_code=201)
+async def request_hire(
+    body: HireRequestIn, principal: Principal = Depends(shop_only), session: AsyncSession = Depends(get_org_session)
+):
+    """Book on the website: a request on the board (and a CRM deal).
+    Nothing is held until staff Confirm it."""
+    _span(body.from_, body.to)
+    if not body.terms_accepted:
+        raise HTTPException(422, "accept the safety terms first")
+    if not (body.phone.strip() or body.email.strip()):
+        raise HTTPException(422, "leave a phone number or an email so they can reach you")
+    now = datetime.now(UTC)
+    if body.from_ < now - timedelta(minutes=5):
+        raise HTTPException(422, "that time has passed")
+    org = _org(principal)
+    total = await session.scalar(
+        select(func.count()).where(Vehicle.org_id == org, Vehicle.kind == body.kind, Vehicle.status == "active")
+    )
+    if not total:
+        raise HTTPException(404, "that isn't for hire here")
+    request = HireRequest(
+        org_id=org,
+        number="H" + secrets.token_hex(4).upper(),
+        kind=body.kind,
+        product_id=body.package_id,
+        from_at=body.from_,
+        to_at=body.to,
+        people=body.people,
+        name=body.name.strip(),
+        phone=body.phone.strip(),
+        email=body.email.strip().lower(),
+        note=body.note.strip(),
+        terms_accepted=True,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(request)
+    await session.flush()
+    await publish_event(
+        "fleets.hire.requested",
+        principal.org_id,
+        {
+            "request_id": str(request.id),
+            "number": request.number,
+            "what": f"{KIND_LABELS.get(body.kind, body.kind)}, {body.from_.isoformat()} to {body.to.isoformat()}",
+            "name": request.name,
+            "phone": request.phone,
+            "email": request.email,
+            "note": request.note,
+        },
+        session=session,
+    )
+    await session.commit()
+    return {"id": str(request.id), "number": request.number}
+
+
 app.include_router(parcels_router)
+app.include_router(requests_router)
+app.include_router(shop)
 app.include_router(vehicles_router)
 app.include_router(drivers_router)
 app.include_router(maintenance_router)

@@ -221,6 +221,8 @@ func main() {
 			shopHandlers.InvoicingURL = app.BaseURL
 		case "properties":
 			shopHandlers.PropertiesURL = app.BaseURL
+		case "fleets":
+			shopHandlers.FleetsURL = app.BaseURL
 		}
 	}
 	mux.Handle("GET /orgs/shop-keys", requireAuth(http.HandlerFunc(shopHandlers.List)))
@@ -236,6 +238,9 @@ func main() {
 	mux.HandleFunc("GET /public/listings", shopHandlers.Listings)
 	mux.HandleFunc("GET /public/listings/{id}/photos/{n}", shopHandlers.ListingPhoto)
 	mux.HandleFunc("POST /public/viewings", shopHandlers.Viewing)
+	mux.HandleFunc("GET /public/rentals", shopHandlers.Rentals)
+	mux.HandleFunc("GET /public/rentals/availability", shopHandlers.Availability)
+	mux.HandleFunc("POST /public/hire-requests", shopHandlers.HireRequest)
 	mux.Handle("GET /orgs/settings", requireAuth(http.HandlerFunc(orgSettings.Get)))
 	mux.Handle("PUT /orgs/settings", requireAuth(http.HandlerFunc(orgSettings.Put)))
 	orgEtims := &org.Etims{Pool: pool, InternalToken: eventsToken, Automation: os.Getenv("ETIMS_AUTOMATION") == "1", PublicURL: kernelPublicURL}

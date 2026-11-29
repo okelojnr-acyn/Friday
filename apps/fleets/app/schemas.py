@@ -181,6 +181,8 @@ class HireCreate(BaseModel):
     terms_accepted: bool = False
     sale_ref: str = Field(default="", max_length=128)
     note: str = Field(default="", max_length=500)
+    # Confirming a website request: it's marked confirmed with this hire.
+    request_id: uuid.UUID | None = None
 
 
 class HireReturn(BaseModel):
@@ -207,6 +209,40 @@ class HireOut(BaseModel):
     meter_out: int
     meter_back: int | None
     note: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class HireRequestIn(BaseModel):
+    """A hire booking asked for on the business's website."""
+
+    kind: str
+    package_id: uuid.UUID | None = None
+    from_: AwareDatetime = Field(alias="from")
+    to: AwareDatetime
+    people: int | None = Field(default=None, ge=1, le=100)
+    name: str = Field(min_length=1, max_length=120)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=200, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    note: str = Field(default="", max_length=1000)
+    terms_accepted: bool = False
+
+
+class HireRequestOut(BaseModel):
+    id: uuid.UUID
+    number: str
+    kind: str
+    product_id: uuid.UUID | None
+    from_at: datetime
+    to_at: datetime
+    people: int | None
+    name: str
+    phone: str
+    email: str
+    note: str
+    status: str
+    hire_id: uuid.UUID | None
     created_at: datetime
 
     model_config = {"from_attributes": True}
