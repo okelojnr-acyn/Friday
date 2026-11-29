@@ -63,13 +63,26 @@ def shop_only(principal: Principal = Depends(get_current_principal)) -> Principa
 
 @router.get("/catalog")
 async def catalog(principal: Principal = Depends(shop_only), session: AsyncSession = Depends(get_org_session)):
+    org = uuid.UUID(principal.org_id)
     rows = await session.execute(
         select(Product)
-        .where(Product.org_id == uuid.UUID(principal.org_id), Product.price_cents > 0, Product.sell_online)
+        .where(Product.org_id == org, Product.price_cents > 0, Product.sell_online)
         .order_by(Product.category, Product.name, Product.variant_name)
     )
-    return [
-        {
+    products = list(rows.scalars())
+    # A variant's card is named after its main product and borrows its photo;
+    # only the name and photo sha leave here, never the main product itself.
+    main_ids = {p.variant_of for p in products if p.variant_of}
+    mains = {}
+    if main_ids:
+        found = await session.execute(
+            select(Product.id, Product.name, Product.image_sha).where(Product.org_id == org, Product.id.in_(main_ids))
+        )
+        mains = {m.id: m for m in found}
+    out = []
+    for p in products:
+        main = mains.get(p.variant_of)
+        item = {
             "id": str(p.id),
             "name": p.name,
             "variant_of": str(p.variant_of) if p.variant_of else None,
@@ -79,10 +92,12 @@ async def catalog(principal: Principal = Depends(shop_only), session: AsyncSessi
             "price_cents": p.price_cents,
             "in_stock": (not p.track_inventory) or p.on_hand_qty > 0,
             # The kernel serves it at /public/catalog/products/{id}/image.
-            "image_sha": p.image_sha or None,
+            "image_sha": p.image_sha or (main.image_sha if main else "") or None,
         }
-        for p in rows.scalars()
-    ]
+        if main:
+            item["group_name"] = main.name
+        out.append(item)
+    return out
 
 
 @router.get("/products/{product_id}/image")
@@ -95,6 +110,11 @@ async def image(
     if product is None or str(product.org_id) != principal.org_id or product.price_cents <= 0 or not product.sell_online:
         raise HTTPException(404, "no photo")
     img = await session.get(ProductImage, product_id)
+    if img is None and product.variant_of:
+        # A variant with no photo of its own shows its main product's.
+        main = await session.get(Product, product.variant_of)
+        if main is not None and main.org_id == product.org_id:
+            img = await session.get(ProductImage, main.id)
     if img is None:
         raise HTTPException(404, "no photo")
     return Response(content=img.data, media_type=img.content_type)
