@@ -23,6 +23,7 @@ import { ClaimDecision } from "../../apps/minions/ClaimActions";
 import { PayrollRunPanel } from "../../apps/minions/PayrollRunPanel";
 import { amountInputToCents, centsToAmountInput, toDateInputValue, toDatetimeInputValue } from "./fieldFormat";
 import { fromLocalDatetimeInput } from "../../lib/localTime";
+import { HireHistoryPanel, meterLabel } from "../../apps/fleets/HireBoard";
 
 interface FormViewProps {
   spec: ResourceSpec;
@@ -92,7 +93,13 @@ export function FormView({ spec, app, schema, record, onClose, onSaved }: FormVi
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const fields = spec.fields.filter((f) => f.formVisible);
+  const isVehicle = app === "fleets" && spec.name === "vehicle";
+  // A vehicle's kind sets its meter: engine hours for jetskis and boats,
+  // and no meter or fuel at all for a bicycle.
+  const fields = spec.fields
+    .filter((f) => f.formVisible)
+    .filter((f) => !(isVehicle && values.kind === "bicycle" && (f.name === "odometer" || f.name === "fuel_type")))
+    .map((f) => (isVehicle && f.name === "odometer" ? { ...f, label: meterLabel(values.kind) ?? f.label } : f));
   const isEdit = Boolean(record);
 
   async function onSubmit(e: FormEvent) {
@@ -153,6 +160,7 @@ export function FormView({ spec, app, schema, record, onClose, onSaved }: FormVi
           currency={String(record!.currency ?? "USD")}
         />
       ) : null}
+      {isEdit && isVehicle ? <HireHistoryPanel vehicle={record!} /> : null}
       {isEdit && app === "inventory" && spec.name === "product" ? <StockByLocationPanel productId={record!.id} /> : null}
       {isEdit && app === "invoicing" && spec.name === "customer" ? <CustomerStatementPanel customerId={record!.id} /> : null}
       {isEdit && app === "inventory" && spec.name === "product" ? (

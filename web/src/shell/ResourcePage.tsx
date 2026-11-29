@@ -17,6 +17,7 @@ import { ImportCsvPanel } from "../ui/resource/ImportCsvPanel";
 import { ProductCards } from "../apps/inventory/ProductCards";
 import { ProductEditor } from "../apps/inventory/ProductEditor";
 import type { Product } from "../lib/inventory";
+import { HireBoard } from "../apps/fleets/HireBoard";
 
 /** `app` is set when the URL isn't the app's name (People shows Minions). */
 export function ResourcePage({ app: appProp }: { app?: string } = {}) {
@@ -51,6 +52,12 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
     setStatus(null);
   }
   const [productCards, setProductCards] = useState(true);
+  // Fleets vehicles open on the hire board; an older Fleets (no hires)
+  // keeps the table.
+  const isVehicles = app === "fleets" && resource === "vehicle";
+  const [hireBoard, setHireBoard] = useState(true);
+  const [hiresAvailable, setHiresAvailable] = useState(true);
+  const showHireBoard = isVehicles && hireBoard && hiresAvailable;
 
   useEffect(() => {
     setSchema(null);
@@ -216,6 +223,16 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
               </Button>
             </>
           ) : null}
+          {isVehicles && hiresAvailable ? (
+            <>
+              <Button size="sm" className="btn-pill" variant={hireBoard ? "primary" : "secondary"} onClick={() => setHireBoard(true)}>
+                Board
+              </Button>
+              <Button size="sm" className="btn-pill" variant={hireBoard ? "secondary" : "primary"} onClick={() => setHireBoard(false)}>
+                Table
+              </Button>
+            </>
+          ) : null}
           {app === "inventory" && resource === "product" ? (
             <Button variant="secondary" size="sm" className="btn-pill" onClick={() => setBulkAdding(true)}>
               <Icon name="barcode" size={14} /> Bulk add
@@ -244,7 +261,7 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
         </div>
       ) : null}
 
-      {statusField && baseRecords && view !== "kanban" ? (
+      {statusField && baseRecords && view !== "kanban" && !showHireBoard ? (
         <div className="status-tabs" role="tablist" aria-label={statusField.label}>
           {[null, ...(statusField.options ?? [])].map((opt) => {
             const n = opt === null ? baseRecords.length : baseRecords.filter((r) => r[statusField.name] === opt).length;
@@ -277,6 +294,8 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
 
       {!visibleRecords ? (
         <div className="spinner">Loading...</div>
+      ) : showHireBoard ? (
+        <HireBoard records={visibleRecords} onOpen={setEditing} onUnavailable={() => setHiresAvailable(false)} />
       ) : isProducts && productCards ? (
         <ProductCards records={visibleRecords} onOpen={setEditing} />
       ) : view === "kanban" ? (
