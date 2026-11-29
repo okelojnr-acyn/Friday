@@ -108,6 +108,10 @@ export function StoreSettingsPage() {
         <h1 className="page-title">Store settings</h1>
         <span className="field-label">How your online store looks</span>
       </div>
+      <p className="field-label" style={{ marginTop: 0 }}>
+        Layout, pages and wording are set on{" "}
+        <a href="https://fridayhost.dev/app/website">your website in Friday Host</a>.
+      </p>
       {oldKernel ? (
         <div className="error-banner">
           Update Friday in Friday Host to save store settings.

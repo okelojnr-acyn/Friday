@@ -763,6 +763,13 @@
   cursor: pointer;
   color: var(--text);
 }
+.till-variant-photo {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 10px;
+  margin-bottom: 6px;
+}
 .till-variant-name {
   font-size: 18px;
   font-weight: 700;

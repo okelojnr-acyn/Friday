@@ -1,11 +1,12 @@
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 
 class VehicleCreate(BaseModel):
     name: str = Field(min_length=1)
+    kind: str = "car"
     plate_number: str = ""
     make: str = ""
     model: str = ""
@@ -19,6 +20,7 @@ class VehicleCreate(BaseModel):
 
 class VehicleUpdate(BaseModel):
     name: str | None = None
+    kind: str | None = None
     plate_number: str | None = None
     make: str | None = None
     model: str | None = None
@@ -34,6 +36,7 @@ class VehicleOut(BaseModel):
     id: uuid.UUID
     org_id: uuid.UUID
     name: str
+    kind: str
     plate_number: str
     make: str
     model: str
@@ -162,3 +165,48 @@ class ParcelScan(BaseModel):
     code: str = Field(min_length=1, max_length=128)
     action: str = Field(pattern="^(in|out|delivered|returned)$")
     note: str = Field(default="", max_length=300)
+
+
+class HireCreate(BaseModel):
+    """Hire out now (no out_at, or one not in the future), or Book ahead."""
+
+    vehicle_id: uuid.UUID
+    customer_name: str = Field(min_length=1, max_length=200)
+    customer_phone: str = Field(default="", max_length=40)
+    crm_contact_id: uuid.UUID | None = None
+    product_id: uuid.UUID | None = None
+    out_at: AwareDatetime | None = None
+    due_back_at: AwareDatetime
+    deposit_cents: int = Field(default=0, ge=0)
+    terms_accepted: bool = False
+    sale_ref: str = Field(default="", max_length=128)
+    note: str = Field(default="", max_length=500)
+
+
+class HireReturn(BaseModel):
+    meter_back: int | None = Field(default=None, ge=0)
+    deposit_returned: bool = False
+    note: str = Field(default="", max_length=500)
+
+
+class HireOut(BaseModel):
+    id: uuid.UUID
+    vehicle_id: uuid.UUID
+    customer_name: str
+    customer_phone: str
+    crm_contact_id: uuid.UUID | None
+    product_id: uuid.UUID | None
+    out_at: datetime
+    due_back_at: datetime
+    returned_at: datetime | None
+    deposit_cents: int
+    deposit_returned: bool
+    terms_accepted: bool
+    status: str
+    sale_ref: str
+    meter_out: int
+    meter_back: int | None
+    note: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}

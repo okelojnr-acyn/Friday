@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/acyn-innovation/friday/kernel/internal/auth"
+	"github.com/acyn-innovation/friday/kernel/internal/org"
 )
 
 // Via marks a shop token (Claims.Via); Inventory answers it on /shop/*.
@@ -381,6 +382,24 @@ func (h *Handlers) photo(w http.ResponseWriter, r *http.Request, base, path stri
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	io.Copy(w, io.LimitReader(resp.Body, 8<<20))
+}
+
+// Storefront (GET /public/storefront?key=...): the shop's look (Store
+// settings), for Friday Host's website templates. Only the look.
+func (h *Handlers) Storefront(w http.ResponseWriter, r *http.Request) {
+	k, ok := h.public(w, r)
+	if !ok {
+		return
+	}
+	var raw []byte
+	if err := h.Pool.QueryRow(r.Context(), `SELECT storefront FROM core.orgs WHERE id::text = $1`, k.orgID).Scan(&raw); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "try again shortly")
+		return
+	}
+	s := org.DefaultStorefront()
+	json.Unmarshal(raw, &s) // fields stored win; missing ones keep the default
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	writeJSON(w, http.StatusOK, s)
 }
 
 // orderPerMinute caps orders placed per key: a fake-order flood stays small.

@@ -1,0 +1,59 @@
+/* Fleets hire board: kanban columns, but cards hold buttons, not drags. */
+.hire-board .hire-card {
+  cursor: default;
+  font-size: 15px;
+}
+.hire-board .hire-card:hover {
+  transform: none;
+}
+.hire-card.hire-overdue {
+  border-color: var(--danger);
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+.hire-overdue .hire-line strong {
+  color: var(--danger);
+}
+.hire-name {
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.hire-line {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.hire-booking {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.hire-actions {
+  display: flex;
+  gap: 8px;
+}
+.hire-actions > button {
+  flex: 1;
+  min-height: 44px;
+  touch-action: manipulation;
+}
+.hire-chips button {
+  height: 40px;
+  touch-action: manipulation;
+}
+.hire-terms {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.hire-terms input {
+  width: 20px;
+  height: 20px;
+}
+.hire-num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
