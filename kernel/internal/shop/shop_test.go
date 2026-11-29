@@ -101,6 +101,34 @@ func TestShopKeysAndPublicCatalog(t *testing.T) {
 		t.Fatalf("another site: %d %q", w.Code, w.Header().Get("Access-Control-Allow-Origin"))
 	}
 
+	// The look: stored fields win, the rest are defaults; a key, no staff token.
+	pool.Exec(ctx, `UPDATE core.orgs SET storefront = '{"store_name":"Duka"}' WHERE id::text = $1`, orgID)
+	look := func(path, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		h.Storefront(w, r)
+		return w
+	}
+	if w := look("/public/storefront", ""); w.Code != 401 {
+		t.Fatalf("storefront without a key: %d", w.Code)
+	}
+	if w := look("/public/storefront?key=fpk_nope", ""); w.Code != 401 {
+		t.Fatalf("storefront with a bad key: %d", w.Code)
+	}
+	if w := look("/public/storefront?key="+key.Key, "https://elsewhere.example"); w.Code != 403 {
+		t.Fatalf("storefront for another site: %d", w.Code)
+	}
+	w = look("/public/storefront?key="+key.Key, "https://duka.example")
+	var sf map[string]any
+	json.NewDecoder(w.Body).Decode(&sf)
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "public, max-age=60" || len(sf) != 10 ||
+		sf["store_name"] != "Duka" || sf["body_font"] != "Inter" || sf["corners"] != "soft" {
+		t.Fatalf("storefront: %d %v", w.Code, sf)
+	}
+
 	pool.Exec(ctx, `UPDATE core.orgs SET suspended_at = now() WHERE id::text = $1`, orgID)
 	if w := get("/public/catalog?key="+key.Key, ""); w.Code != 402 {
 		t.Fatalf("suspended shop: %d", w.Code)
