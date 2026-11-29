@@ -120,3 +120,26 @@ async def test_staff_hide_products_and_an_order_holds_its_stock(client, principa
         r = await client.post(f"/shop_orders/{paid['id']}/status", json={"status": step})
         assert r.status_code == 200 and r.json()["status"] == step
     assert (await client.post(f"/shop_orders/{paid['id']}/status", json={"status": "cancelled"})).status_code == 409
+
+
+async def test_variants_are_named_after_and_borrow_the_main_products_photo(client, principal, as_principal):
+    # The main product is only a container: no price, so it's never listed.
+    sugar = (await client.post("/products", json={"name": "Sugar", "category": "Groceries"})).json()
+    kg1 = (await client.post("/products", json={"name": "Sugar 1 kg", "variant_of": sugar["id"], "variant_name": "1 kg", "price_cents": 16500})).json()
+    kg2 = (await client.post("/products", json={"name": "Sugar 2 kg", "variant_of": sugar["id"], "variant_name": "2 kg", "price_cents": 32000})).json()
+    hidden = (await client.post("/products", json={"name": "Sugar 50 kg", "variant_of": sugar["id"], "variant_name": "50 kg", "price_cents": 700000, "sell_online": False})).json()
+    main_sha = (await client.put(f"/products/{sugar['id']}/image", content=WEBP, headers={"Content-Type": "image/webp"})).json()["image_sha"]
+    own = WEBP + b"own"
+    own_sha = (await client.put(f"/products/{kg2['id']}/image", content=own, headers={"Content-Type": "image/webp"})).json()["image_sha"]
+
+    as_principal(as_shop(principal))
+    items = {p["name"]: p for p in (await client.get("/shop/catalog")).json()}
+    assert set(items) == {"Sugar 1 kg", "Sugar 2 kg"}, "no container, no unsold variant"
+    assert items["Sugar 1 kg"]["group_name"] == "Sugar" and items["Sugar 1 kg"]["image_sha"] == main_sha
+    assert items["Sugar 2 kg"]["image_sha"] == own_sha, "its own photo wins"
+
+    assert (await client.get(f"/shop/products/{kg1['id']}/image")).content == WEBP, "the main product's photo"
+    assert (await client.get(f"/shop/products/{kg2['id']}/image")).content == own
+    # Neither the unsold main product nor an unsold variant shows its photo.
+    assert (await client.get(f"/shop/products/{sugar['id']}/image")).status_code == 404
+    assert (await client.get(f"/shop/products/{hidden['id']}/image")).status_code == 404

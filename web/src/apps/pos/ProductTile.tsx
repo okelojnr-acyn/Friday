@@ -87,23 +87,28 @@ export function VariantPicker({
       <div className="till-panel glass till-sheet" onClick={(e) => e.stopPropagation()}>
         <h2>{product.name}</h2>
         <div className="till-variant-grid">
-          {variants.map((v) => {
-            const low = v.track_inventory && v.on_hand_qty <= LOW_STOCK;
-            return (
-              <button key={v.id} type="button" className="till-variant glass" onClick={() => onPick(v)}>
-                <span className="till-variant-name">{v.variant_name || v.name}</span>
-                <span className="till-tile-price">{formatMoney(v.price_cents)}</span>
-                {v.track_inventory ? (
-                  <span className={`till-tile-stock${low ? " low" : ""}`}>{v.on_hand_qty} left</span>
-                ) : null}
-              </button>
-            );
-          })}
+          {variants.map((v) => (
+            <VariantOption key={v.id} variant={v} main={product} onPick={() => onPick(v)} />
+          ))}
         </div>
         <button type="button" className="till-btn" onClick={onClose}>
           Cancel
         </button>
       </div>
     </div>
+  );
+}
+
+/** One option in the picker, with its photo (or the main product's). */
+function VariantOption({ variant: v, main, onPick }: { variant: Product; main: Product; onPick: () => void }) {
+  const photo = useProductImage(v.image_sha ? v : main);
+  const low = v.track_inventory && v.on_hand_qty <= LOW_STOCK;
+  return (
+    <button type="button" className="till-variant glass" onClick={onPick}>
+      {photo ? <img className="till-variant-photo" src={photo} alt="" loading="lazy" draggable={false} /> : null}
+      <span className="till-variant-name">{v.variant_name || v.name}</span>
+      <span className="till-tile-price">{formatMoney(v.price_cents)}</span>
+      {v.track_inventory ? <span className={`till-tile-stock${low ? " low" : ""}`}>{v.on_hand_qty} left</span> : null}
+    </button>
   );
 }
