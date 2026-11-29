@@ -86,6 +86,7 @@ services:
       APP_ACCOUNTING_URL: http://accounting:8006
       APP_MINIONS_URL: http://minions:8007
       APP_FLEETS_URL: http://fleets:8008
+      APP_PROPERTIES_URL: http://properties:8009
     depends_on:
       postgres:
         condition: service_healthy
@@ -127,6 +128,10 @@ services:
     <<: *app
     image: ghcr.io/okelojnr-acyn/friday-fleets:${FRIDAY_VERSION:?}
     environment: { <<: *app-env, SERVICE_NAME: friday-fleets, DB_SCHEMA: fleets }
+  properties:
+    <<: *app
+    image: ghcr.io/okelojnr-acyn/friday-properties:${FRIDAY_VERSION:?}
+    environment: { <<: *app-env, SERVICE_NAME: friday-properties, DB_SCHEMA: properties }
 
   web:
     image: ghcr.io/okelojnr-acyn/friday-web:${FRIDAY_VERSION:?}

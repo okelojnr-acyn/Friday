@@ -49,3 +49,4 @@ services:
   accounting: { mem_limit: 384m }
   minions: { mem_limit: 384m }
   fleets: { mem_limit: 384m }
+  properties: { mem_limit: 384m }

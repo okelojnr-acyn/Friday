@@ -29,6 +29,7 @@ export const APP_ICONS: Record<string, { icon: IconName; color: string; label?: 
   web3: { icon: "chain", color: "#0f8f9c" },
   minions: { icon: "users", color: "#c2417a", label: "People" },
   fleets: { icon: "truck", color: "#4d6b2f" },
+  properties: { icon: "home", color: "#a3542f" },
   pos: { icon: "till", color: "#e07a35" },
   store: { icon: "storefront", color: "#1f8a70" },
   more: { icon: "plus", color: "#7a7468" },

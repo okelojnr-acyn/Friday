@@ -52,6 +52,7 @@ services:
       APP_ACCOUNTING_URL: http://accounting:8006
       APP_MINIONS_URL: http://minions:8007
       APP_FLEETS_URL: http://fleets:8008
+      APP_PROPERTIES_URL: http://properties:8009
     ports:
       - "8080:8080"
     depends_on:
@@ -246,6 +247,30 @@ services:
       CORS_ORIGINS: '["http://localhost:5173"]'
     ports:
       - "8008:8008"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  properties:
+    image: python:3.12-slim
+    working_dir: /src
+    volumes:
+      - ..:/src
+    command: >
+      sh -c "pip install -q -r apps/properties/requirements.txt -r apps/properties/requirements-dev.txt &&
+             python -m friday_common.migrate apps/properties properties &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8009 --app-dir apps/properties"
+    environment:
+      SERVICE_NAME: friday-properties
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-friday}:${POSTGRES_PASSWORD:-friday}@postgres:5432/${POSTGRES_DB:-friday}
+      DB_SCHEMA: properties
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+      FRIDAY_DEV: "1"
+      KERNEL_INTERNAL_URL: http://kernel:8080/internal
+      KERNEL_EVENTS_TOKEN: ${KERNEL_EVENTS_TOKEN:-dev-only-change-me}
+      CORS_ORIGINS: '["http://localhost:5173"]'
+    ports:
+      - "8009:8009"
     depends_on:
       postgres:
         condition: service_healthy

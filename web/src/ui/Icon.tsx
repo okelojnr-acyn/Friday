@@ -40,6 +40,7 @@ export type IconName =
   | "calculator"
   | "chain"
   | "storefront"
+  | "home"
   | "sparkle"
   | "send"
   | "mic"
@@ -329,6 +330,13 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
         <svg {...common}>
           <path d="M4 9.5V20h16V9.5" />
           <path d="M3 9.5 4.5 4h15L21 9.5a2.5 2.5 0 0 1-4.5 1.4 2.5 2.5 0 0 1-4.5 0 2.5 2.5 0 0 1-4.5 0A2.5 2.5 0 0 1 3 9.5Z" />
+          <path d="M10 20v-5h4v5" />
+        </svg>
+      );
+    case "home":
+      return (
+        <svg {...common}>
+          <path d="M4 10.5 12 4l8 6.5V20H4z" />
           <path d="M10 20v-5h4v5" />
         </svg>
       );

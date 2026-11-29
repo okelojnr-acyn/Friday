@@ -95,7 +95,7 @@ k6run() { # multiple duration label
     "$K6_IMAGE" run --quiet --summary-export="/lt/results/k6-$3.json" /lt/friday.js > "$R/k6-$3.log" 2>&1
 }
 
-OUTBOXES="crm invoicing projects inventory web3 accounting minions fleets"
+OUTBOXES="crm invoicing projects inventory web3 accounting minions fleets properties"
 undelivered() {
   local q="SELECT count(*) FROM core.event_deliveries WHERE delivered_at IS NULL"
   for s in $OUTBOXES; do q="$q UNION ALL SELECT count(*) FROM $s.event_outbox WHERE delivered_at IS NULL"; done
@@ -173,7 +173,7 @@ sql "SELECT round(mean_exec_time::numeric, 1) || ' ms x ' || calls || ': ' || le
      FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = 'tenant')
      ORDER BY total_exec_time DESC LIMIT 15" friday > "$R/slow-queries.txt"
 "${DC[@]}" logs postgres 2>&1 | grep -c "duration:" > "$R/slow-log-count.txt" || true
-for s in kernel crm invoicing projects inventory web3 accounting minions fleets pgbouncer; do
+for s in kernel crm invoicing projects inventory web3 accounting minions fleets properties pgbouncer; do
   printf '%s %s\n' "$s" "$("${DC[@]}" logs "$s" 2>&1 | grep -ciE 'error|traceback|panic')"
 done > "$R/error-lines.txt"
 # What the errors were: each distinct line (timestamps and ids stripped), most frequent first.

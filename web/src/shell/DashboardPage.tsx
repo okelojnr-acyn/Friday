@@ -14,13 +14,14 @@ const OPEN_RULES: Record<string, string[]> = {
   accounting: ["books.read"],
   web3: ["books.read"],
   fleets: ["deliveries.read"],
+  properties: ["properties.read"],
   minions: ["staff.read", "claims.submit"],
 };
 // Where each app opens; the rest open at /<name>.
 const HOME_OF: Record<string, string> = { web3: "/web3/treasury", minions: "/people" };
 export const appHome = (name: string) => HOME_OF[name] ?? `/${name}`;
 // Daily-work apps first, back-office after; unknown apps go last by name.
-const APP_ORDER = ["crm", "invoicing", "inventory", "projects", "minions", "accounting", "fleets", "web3"];
+const APP_ORDER = ["crm", "invoicing", "inventory", "projects", "minions", "accounting", "fleets", "properties", "web3"];
 const rank = (name: string) => (APP_ORDER.indexOf(name) + 1 || APP_ORDER.length + 1);
 
 /** Home (owner, plan 17): only the apps, as large tiles. The overview and

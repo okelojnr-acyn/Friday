@@ -85,6 +85,14 @@ func Load() []App {
 			Category:    "operations",
 			BaseURL:     envOr("APP_FLEETS_URL", "http://localhost:8008"),
 		},
+		{
+			Name:        "properties",
+			Label:       "Properties",
+			Description: "Units, rent and viewing or repair requests, for landlords and letting agents.",
+			Icon:        "home",
+			Category:    "operations",
+			BaseURL:     envOr("APP_PROPERTIES_URL", "http://localhost:8009"),
+		},
 	}
 }
 

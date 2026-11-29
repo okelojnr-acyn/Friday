@@ -102,6 +102,14 @@ var subscriptions = []subscription{
 	{Event: "invoicing.invoice.remind", App: "invoicing", WebhookPath: "/internal/webhooks/invoice-remind"},
 	// Paystack's transfer.success/failed/reversed for a Minions payout, signature checked by Invoicing's Paystack webhook.
 	{Event: "invoicing.paystack.transfer", App: "minions", WebhookPath: "/internal/webhooks/paystack-transfer"},
+	// Properties: letting a unit bills its tenant (deposit once, rent monthly); ending it stops the rent and frees the unit.
+	{Event: "properties.lease.started", App: "invoicing", WebhookPath: "/internal/webhooks/lease-started"},
+	{Event: "properties.lease.ended", App: "invoicing", WebhookPath: "/internal/webhooks/lease-ended"},
+	{Event: "properties.lease.ended", App: "properties", WebhookPath: "/internal/webhooks/lease-ended"},
+	// A viewing request is a deal in the pipeline too.
+	{Event: "properties.viewing.requested", App: "crm", WebhookPath: "/internal/webhooks/viewing-requested"},
+	// Scheduled for a rent template's next bill: Invoicing bills it and schedules the one after.
+	{Event: "invoicing.recurring.due", App: "invoicing", WebhookPath: "/internal/webhooks/recurring-due"},
 }
 
 func newEventID() string {

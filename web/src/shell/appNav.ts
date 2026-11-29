@@ -31,6 +31,7 @@ export interface AppNav {
  * - Accounting: Xero/QuickBooks (reports, books, banking, close & tax);
  * - Projects: Linear/Jira/Zendesk (work, support, time);
  * - Fleets: Fleetio/Samsara (fleet, deliveries, running costs);
+ * - Properties: landlord words, three screens (units, rent, requests);
  * - People: BambooHR/Gusto (team, pay, work), Minions' admin side;
  * - Web3: treasury first, then the market. */
 export const APP_NAV: Record<string, AppNav> = {
@@ -127,6 +128,17 @@ export const APP_NAV: Record<string, AppNav> = {
       ["Running costs", [
         { label: "Fuel logs", to: "/fleets/fuel_log", icon: "receipt" },
         { label: "Maintenance", to: "/fleets/maintenance_log", icon: "calculator" },
+      ]],
+    ],
+  },
+  properties: {
+    app: "properties",
+    label: "Properties",
+    sections: [
+      ["Letting", [
+        { label: "Units", to: "/properties", icon: "home", hint: "Tap a unit to see it, add photos, or let it." },
+        { label: "Rent", to: "/properties/rent", icon: "wallet", hint: "Who has paid and who owes, from the rent bills Invoicing sends." },
+        { label: "Requests", to: "/properties/requests", icon: "calendar", hint: "Viewings and repairs from your website, a call or a tenant.", waiting: { path: "/api/properties/requests", statuses: ["new"] } },
       ]],
     ],
   },

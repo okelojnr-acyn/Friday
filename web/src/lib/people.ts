@@ -120,6 +120,8 @@ export const RULE_LABEL: Record<string, string> = {
   "claims.approve": "Approve expense claims",
   "deliveries.read": "See deliveries",
   "deliveries.write": "Run deliveries",
+  "properties.read": "See units and rent",
+  "properties.write": "Let units, take rent",
   "settings.write": "Business settings",
   "tills.write": "Tills",
   "payment_methods.write": "Payment methods",
