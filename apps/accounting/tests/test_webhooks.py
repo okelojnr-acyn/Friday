@@ -606,3 +606,29 @@ async def test_petty_cash_and_till_payouts_reach_the_books(client, kernel_auth_h
         await post("/internal/webhooks/till-paid-out", {"paid_out_id": out, "amount_cents": 1_500, "description": "Water"})
     by = await lines(f"paidout-{out}")
     assert by[await _account_id(client, "1010")] == (0, 1_500)
+
+
+async def test_a_paid_donation_is_income_under_donations(client, kernel_auth_header, principal):
+    resp = await client.post(
+        "/internal/webhooks/invoice-paid",
+        headers=kernel_auth_header,
+        json={
+            "org_id": principal.org_id,
+            "payload": {
+                "invoice_id": str(uuid.uuid4()),
+                "invoice_number": "WEB-D1A2B3C4D",
+                "channel": "donation",
+                "subtotal_cents": 100000,
+                "tax_cents": 0,
+                "vat_cents": 0,
+                "payments": [{"method": "card", "amount_cents": 100000}],
+                "lines": [],
+            },
+        },
+    )
+    assert resp.status_code == 204
+    entry = (await _journal_entries(client))[0]
+    by_account = {line["account_id"]: line for line in entry["lines"]}
+    assert by_account[await _account_id(client, "4900")]["credit_cents"] == 100000
+    assert by_account[await _account_id(client, "1030")]["debit_cents"] == 100000
+    assert await _account_id(client, "4000") not in by_account

@@ -264,10 +264,15 @@ func TestShopPayUsesTheStoredOrder(t *testing.T) {
 	key := fmt.Sprintf("fpk_pay%d", n)
 	pool.Exec(ctx, `INSERT INTO core.shop_keys (org_id, name, key) VALUES ($1::uuid, 'Web', $2)`, orgID, key)
 
-	status := "placed"
+	status, fulfilment := "placed", "pickup"
 	inventory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/shop/orders/11111111-2222-3333-4444-555555555555/checkout" && r.URL.Query().Get("token") == "tok" {
-			fmt.Fprintf(w, `{"number":"W1","status":%q,"total_cents":70000,"email":"","lines":[{"product_id":"p1","quantity":2,"unit_price_cents":35000}]}`, status)
+			fmt.Fprintf(w, `{"number":"W1","status":%q,"fulfilment":%q,"total_cents":70000,"email":"","lines":[{"product_id":"p1","quantity":2,"unit_price_cents":35000}]}`, status, fulfilment)
+			return
+		}
+		if r.Method == "POST" && r.URL.Path == "/shop/donations" {
+			w.WriteHeader(201)
+			w.Write([]byte(`{"id":"d1","token":"t","number":"D1"}`))
 			return
 		}
 		w.WriteHeader(404)
@@ -296,6 +301,20 @@ func TestShopPayUsesTheStoredOrder(t *testing.T) {
 	if sent["total_cents"] != float64(70000) || sent["currency"] != "KES" || sent["fallback_email"] != fmt.Sprintf("owner%d@duka.test", n) ||
 		sent["order_id"] != "11111111-2222-3333-4444-555555555555" || len(sent["lines"].([]any)) != 1 {
 		t.Fatalf("Invoicing got %v (the page's body must be ignored)", sent)
+	}
+	if sent["donation"] != false {
+		t.Fatalf("an order isn't a donation: %v", sent["donation"])
+	}
+	// A donation is paid the same way; Invoicing is told it's one.
+	fulfilment = "donation"
+	if w := pay("tok"); w.Code != 201 || sent["donation"] != true {
+		t.Fatalf("donation pay: %d %v", w.Code, sent["donation"])
+	}
+	fulfilment = "pickup"
+	dw := httptest.NewRecorder()
+	h.Donate(dw, httptest.NewRequest("POST", "/public/donations?key="+key, strings.NewReader(`{"amount_cents":100000,"name":"Amina"}`)))
+	if dw.Code != 201 || !strings.Contains(dw.Body.String(), `"token":"t"`) {
+		t.Fatalf("donate: %d %s", dw.Code, dw.Body)
 	}
 	if w := pay("wrong"); w.Code != 404 {
 		t.Fatalf("wrong token: %d", w.Code)
@@ -347,6 +366,14 @@ func TestShopperEmails(t *testing.T) {
 		!strings.Contains(f.sent[0].body, "Hello Wanjiru") || !strings.Contains(f.sent[0].body, "KES 700.00") ||
 		!strings.Contains(f.sent[1].body, "on its way") {
 		t.Fatalf("emails: %+v", f.sent)
+	}
+	// A donation: no "we've got your order" while unpaid, a thank-you receipt once paid.
+	gift := strings.Replace(strings.Replace(pay, `"pickup"`, `"donation"`, 1), `"W1"`, `"D1"`, 1)
+	m.Deliver(ctx, "e4", orgID, "inventory.shop_order.updated", []byte(strings.Replace(gift, `"paid"`, `"placed"`, 1)))
+	m.Deliver(ctx, "e5", orgID, "inventory.shop_order.updated", []byte(gift))
+	if len(f.sent) != 3 || !strings.Contains(f.sent[2].subject, "Thank you for your donation") ||
+		!strings.Contains(f.sent[2].body, "KES 700.00") || !strings.Contains(f.sent[2].body, "receipt (D1)") {
+		t.Fatalf("donation emails: %+v", f.sent[2:])
 	}
 }
 

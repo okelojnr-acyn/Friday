@@ -48,6 +48,14 @@ func (m *Mail) Deliver(ctx context.Context, eventID, orgID, typ string, payload 
 	}
 	total := money(o.TotalCents, currency)
 	var subject, line string
+	if o.Fulfilment == "donation" {
+		// Only the thanks: the giver pays at once, nothing is made ready.
+		if o.Status != "paid" {
+			return nil
+		}
+		body := fmt.Sprintf("Hello %s,\n\nThank you for your donation of %s. This email is your receipt (%s).\n\n%s", o.CustomerName, total, o.Number, shop)
+		return m.Mailer.Send(o.Email, "Thank you for your donation · "+shop, body)
+	}
 	switch o.Status {
 	case "placed":
 		subject, line = "We've got your order "+o.Number, "Thanks for your order of "+total+". We'll be in touch once it's paid."

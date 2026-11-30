@@ -143,3 +143,34 @@ async def test_variants_are_named_after_and_borrow_the_main_products_photo(clien
     # Neither the unsold main product nor an unsold variant shows its photo.
     assert (await client.get(f"/shop/products/{sugar['id']}/image")).status_code == 404
     assert (await client.get(f"/shop/products/{hidden['id']}/image")).status_code == 404
+
+
+async def test_a_donation_is_an_order_with_nothing_to_pick(client, principal, as_principal, kernel_auth_header):
+    from friday_common.testing import make_principal
+
+    as_principal(as_shop(principal))
+    assert (await client.post("/shop/donations", json={"amount_cents": 4_999, "name": "Amina"})).status_code == 422, "below 50"
+    assert (await client.post("/shop/donations", json={"amount_cents": 100_000_001, "name": "Amina"})).status_code == 422
+    assert (await client.post("/shop/donations", json={"amount_cents": 5_000, "name": "A", "email": "nope"})).status_code == 422
+    r = await client.post("/shop/donations", json={"amount_cents": 100_000, "name": "Amina", "email": "a@cause.test", "note": "For books"})
+    assert r.status_code == 201, r.text
+    gift = r.json()
+    assert set(gift) == {"id", "token", "number"} and gift["number"].startswith("D")
+    checkout = (await client.get(f"/shop/orders/{gift['id']}/checkout", params={"token": gift["token"]})).json()
+    assert (checkout["fulfilment"], checkout["status"], checkout["total_cents"]) == ("donation", "placed", 100_000)
+    assert checkout["lines"] == [{"product_id": None, "name": "Donation", "variant_name": "", "unit_price_cents": 100_000, "quantity": 1}]
+
+    # Paid like an order (Invoicing's sale names it); no stock moves.
+    sale = {"id": "evt-gift-1", "org_id": principal.org_id, "payload": {
+        "invoice_number": "WEB-" + gift["number"], "shop_order_id": gift["id"], "lines": []}}
+    assert (await client.post("/internal/webhooks/pos-sale", headers=kernel_auth_header, json=sale)).status_code == 204
+    assert (await client.get(f"/shop/orders/{gift['id']}", params={"token": gift["token"]})).json()["status"] == "paid"
+
+    as_principal(principal)
+    listed = next(o for o in (await client.get("/shop_orders")).json() if o["id"] == gift["id"])
+    assert listed["fulfilment"] == "donation" and listed["note"] == "For books"
+    assert (await client.post(f"/shop_orders/{gift['id']}/status", json={"status": "ready"})).status_code == 409
+    assert (await client.post(f"/shop_orders/{gift['id']}/status", json={"status": "completed"})).status_code == 200
+    # Another business doesn't see it.
+    as_principal(make_principal(role="admin"))
+    assert gift["id"] not in [o["id"] for o in (await client.get("/shop_orders")).json()]
