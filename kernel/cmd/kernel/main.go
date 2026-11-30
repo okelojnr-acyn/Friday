@@ -210,9 +210,10 @@ func main() {
 	mux.HandleFunc("GET /invites/{token}", authHandlers.PreviewInvite)
 	mux.HandleFunc("POST /invites/{token}/accept", authHandlers.AcceptInviteLink)
 
-	orgSettings := &org.Settings{Pool: pool}
+	orgSettings := &org.Settings{Pool: pool, PublicURL: kernelPublicURL}
+	orgLogo := &org.Logo{Pool: pool, PublicURL: kernelPublicURL}
 	// Online shop (internal/shop): keys for owners, a public catalogue.
-	shopHandlers := &shop.Handlers{Pool: pool, Issuer: issuer}
+	shopHandlers := &shop.Handlers{Pool: pool, Issuer: issuer, PublicURL: kernelPublicURL}
 	for _, app := range apps {
 		switch app.Name {
 		case "inventory":
@@ -244,6 +245,9 @@ func main() {
 	mux.HandleFunc("POST /public/hire-requests", shopHandlers.HireRequest)
 	mux.Handle("GET /orgs/settings", requireAuth(http.HandlerFunc(orgSettings.Get)))
 	mux.Handle("PUT /orgs/settings", requireAuth(http.HandlerFunc(orgSettings.Put)))
+	mux.Handle("PUT /orgs/storefront/logo", requireAuth(http.HandlerFunc(orgLogo.Put)))
+	mux.Handle("DELETE /orgs/storefront/logo", requireAuth(http.HandlerFunc(orgLogo.Delete)))
+	mux.HandleFunc("GET /public/logos/{org}", orgLogo.Get)
 	orgEtims := &org.Etims{Pool: pool, InternalToken: eventsToken, Automation: os.Getenv("ETIMS_AUTOMATION") == "1", PublicURL: kernelPublicURL}
 	mux.Handle("GET /orgs/etims", requireAuth(http.HandlerFunc(orgEtims.Get)))
 	mux.Handle("PUT /orgs/etims", requireAuth(http.HandlerFunc(orgEtims.Put)))

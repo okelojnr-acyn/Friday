@@ -15,6 +15,8 @@ import (
 // GET /orgs/settings (any member), PUT /orgs/settings (owner or admin).
 type Settings struct {
 	Pool *pgxpool.Pool
+	// PublicURL is the kernel's public address (the uploaded logo's URL).
+	PublicURL string
 }
 
 type settingsView struct {
@@ -206,6 +208,7 @@ func (s *Settings) load(r *http.Request, orgID string) (settingsView, error) {
 	v.SuggestedCurrency = CurrencyForZone(v.TimeZone)
 	v.Storefront = DefaultStorefront()
 	json.Unmarshal(store, &v.Storefront)
+	WithLogo(r.Context(), s.Pool, s.PublicURL, orgID, &v.Storefront)
 	return v, nil
 }
 
@@ -272,6 +275,10 @@ func (s *Settings) Put(w http.ResponseWriter, r *http.Request) {
 	}
 	var storeJSON []byte
 	if req.Storefront != nil {
+		// The uploaded logo's own URL comes back from the page; it's not a link to keep.
+		if strings.HasPrefix(req.Storefront.LogoURL, logoBase(s.PublicURL)) {
+			req.Storefront.LogoURL = ""
+		}
 		if msg := req.Storefront.normalize(); msg != "" {
 			writeSettingsJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 			return

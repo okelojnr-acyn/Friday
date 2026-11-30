@@ -46,6 +46,8 @@ type Handlers struct {
 	// apps' own addresses (registry).
 	InventoryURL, InvoicingURL, PropertiesURL, FleetsURL string
 	HTTP                                                 *http.Client
+	// PublicURL is the kernel's public address (the uploaded logo's URL).
+	PublicURL string
 
 	mu     sync.Mutex
 	window time.Time
@@ -399,6 +401,7 @@ func (h *Handlers) Storefront(w http.ResponseWriter, r *http.Request) {
 	}
 	s := org.DefaultStorefront()
 	json.Unmarshal(raw, &s) // fields stored win; missing ones keep the default
+	org.WithLogo(r.Context(), h.Pool, h.PublicURL, k.orgID, &s)
 	w.Header().Set("Cache-Control", "public, max-age=60")
 	writeJSON(w, http.StatusOK, s)
 }
