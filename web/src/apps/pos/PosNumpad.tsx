@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
+import { SCAN_KEY_GAP_MS } from "../../lib/useBarcodeScanner";
 
 /** The till's keypad. `modes` (Qty / % / Price) sit in the fourth column,
  * as on a counter register; without modes it's a plain amount keypad
@@ -10,15 +11,62 @@ export interface NumpadMode {
 
 /** Typing on a physical keyboard drives the keypad: digits (top row or
  * number pad), "." or ",", Backspace; Enter and Escape when given. Keys
- * typed into a text field are left alone. */
+ * typed into a text field, or inside a dialog the keypad isn't part of,
+ * are left alone. */
 export interface NumpadKeyboard {
   onEnter?: () => void;
   onEscape?: () => void;
 }
 
+export interface KeypadKeys extends NumpadKeyboard {
+  onKey: (key: string) => void;
+  onBackspace: () => void;
+  /** Digits and Backspace off; Enter and Escape still work. */
+  disabled?: boolean;
+  /** Hold each key for a scanner's key gap and drop bursts, so a barcode
+   * scan never lands in the keypad (only where a scanner is listening). */
+  ignoreScans?: boolean;
+}
+
 function typingInField(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
   return t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName);
+}
+
+/** The keyboard half of a keypad, for any screen with its own pad. */
+export function useKeypadKeys(keys: KeypadKeys | null, root?: RefObject<HTMLElement>) {
+  const latest = useRef(keys);
+  latest.current = keys;
+  const listening = !!keys;
+  useEffect(() => {
+    if (!listening) return;
+    let lastAt = -Infinity;
+    let held: number | undefined;
+    function onKeyDown(e: KeyboardEvent) {
+      const k = latest.current;
+      if (!k || e.ctrlKey || e.metaKey || e.altKey || typingInField(e.target)) return;
+      const t = e.target instanceof HTMLElement ? e.target : null;
+      const dialog = t?.closest("[role=dialog]");
+      if (dialog && !(root?.current && dialog.contains(root.current))) return;
+      const now = performance.now();
+      const burst = now - lastAt < SCAN_KEY_GAP_MS;
+      lastAt = now;
+      if (burst) window.clearTimeout(held);
+      let run: (() => void) | undefined;
+      if (/^[0-9]$/.test(e.key) && !k.disabled) run = () => k.onKey(e.key);
+      else if ((e.key === "." || e.key === "," || e.key === "Decimal") && !k.disabled) run = () => k.onKey(".");
+      else if (e.key === "Backspace" && !k.disabled) run = k.onBackspace;
+      // Enter on a focused button presses that button, not the keypad.
+      else if (e.key === "Enter" && k.onEnter && !t?.closest("button, a")) run = k.onEnter;
+      else if (e.key === "Escape" && k.onEscape) run = k.onEscape;
+      if (!run) return;
+      e.preventDefault();
+      if (!k.ignoreScans) return run();
+      if (!burst) held = window.setTimeout(run, SCAN_KEY_GAP_MS);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => (window.removeEventListener("keydown", onKeyDown), window.clearTimeout(held));
+  }, [listening, root]);
 }
 
 export function PosNumpad({
@@ -40,26 +88,9 @@ export function PosNumpad({
   allowSign?: boolean;
   keyboard?: NumpadKeyboard | boolean;
 }) {
-  const latest = useRef({ onKey, onBackspace, keyboard, disabled });
-  latest.current = { onKey, onBackspace, keyboard, disabled };
-  const listening = !!keyboard;
-  useEffect(() => {
-    if (!listening) return;
-    function onKeyDown(e: KeyboardEvent) {
-      const { onKey, onBackspace, keyboard, disabled } = latest.current;
-      if (disabled || e.ctrlKey || e.metaKey || e.altKey || typingInField(e.target)) return;
-      const kb = typeof keyboard === "object" ? keyboard : {};
-      if (/^[0-9]$/.test(e.key)) onKey(e.key);
-      else if (e.key === "." || e.key === "," || e.key === "Decimal") onKey(".");
-      else if (e.key === "Backspace") onBackspace();
-      else if (e.key === "Enter" && kb.onEnter) kb.onEnter();
-      else if (e.key === "Escape" && kb.onEscape) kb.onEscape();
-      else return;
-      e.preventDefault();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [listening]);
+  const root = useRef<HTMLDivElement>(null);
+  const kb = typeof keyboard === "object" ? keyboard : {};
+  useKeypadKeys(keyboard ? { onKey, onBackspace, disabled, ...kb, ignoreScans: true } : null, root);
   const rows = [
     ["1", "2", "3"],
     ["4", "5", "6"],
@@ -71,7 +102,7 @@ export function PosNumpad({
     </button>
   );
   return (
-    <div className={`till-numpad${modes ? " with-modes" : ""}`}>
+    <div ref={root} className={`till-numpad${modes ? " with-modes" : ""}`}>
       {rows.map((row, i) => (
         <div className="till-numpad-row" key={i}>
           {row.map(key)}

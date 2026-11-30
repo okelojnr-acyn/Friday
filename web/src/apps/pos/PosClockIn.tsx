@@ -12,6 +12,7 @@ import { FieldWrap, Input } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
 import { listPosCashiers, posDeviceToken, type PosCashier } from "../../lib/posPin";
 import { PosTill } from "./PosTill";
+import { useKeypadKeys } from "./PosNumpad";
 
 /** The auth gate *and* the biometric cashier clock-in gate, deliberately
  * one component -- a shared register device means "is there a valid
@@ -232,6 +233,7 @@ function ClockInScreen({ onClockedIn, refused }: { onClockedIn: () => void; refu
               variant="primary"
               onClick={onScan}
               disabled={submitting || !browserSupportsWebAuthn()}
+              autoFocus
             >
               <Icon name="key" size={14} /> {submitting ? "Verifying..." : "Scan to clock in"}
             </Button>
@@ -304,11 +306,17 @@ function ClockInScreen({ onClockedIn, refused }: { onClockedIn: () => void; refu
 
 /** Pick your name, then type your 6-digit PIN. Works only on a till a
  * manager trusted; the session reaches selling and shifts only. */
-function PinSignIn({ onClockedIn, onBack }: { onClockedIn: () => void; onBack: () => void }) {
+export function PinSignIn({ onClockedIn, onBack }: { onClockedIn: () => void; onBack: () => void }) {
   const { loginWithPin } = useAuth();
   const [people, setPeople] = useState<PosCashier[] | null>(null);
   const [who, setWho] = useState<PosCashier | null>(null);
-  const [pin, setPin] = useState("");
+  const [pin, setPinState] = useState("");
+  // The latest PIN even between renders, so fast typing never drops a digit.
+  const pinRef = useRef("");
+  const setPin = (p: string | ((cur: string) => string)) => {
+    pinRef.current = typeof p === "function" ? p(pinRef.current) : p;
+    setPinState(pinRef.current);
+  };
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -342,11 +350,24 @@ function PinSignIn({ onClockedIn, onBack }: { onClockedIn: () => void; onBack: (
   }
 
   function press(k: string) {
-    if (busy || pin.length >= 6) return;
-    const next = pin + k;
+    const cur = pinRef.current;
+    if (busy || cur.length >= 6) return;
+    const next = cur + k;
     setPin(next);
     if (next.length === 6) submit(next);
   }
+
+  // Digits type the PIN, Backspace deletes, Escape clears; the sixth digit signs in.
+  useKeypadKeys(
+    who
+      ? {
+          onKey: (k) => k !== "." && press(k),
+          onBackspace: () => setPin((p) => p.slice(0, -1)),
+          onEscape: () => setPin(""),
+          disabled: busy,
+        }
+      : null,
+  );
 
   const back = (
     <p className="field-label" style={{ marginTop: 4 }}>
@@ -367,8 +388,8 @@ function PinSignIn({ onClockedIn, onBack }: { onClockedIn: () => void; onBack: (
           </p>
         ) : null}
         <div className="till-pin-people">
-          {people?.map((p) => (
-            <button key={p.user_id} type="button" className="till-pin-person glass" onClick={() => setWho(p)}>
+          {people?.map((p, i) => (
+            <button key={p.user_id} type="button" className="till-pin-person glass" onClick={() => setWho(p)} autoFocus={i === 0}>
               <span className="till-pin-avatar">{p.name.slice(0, 1).toUpperCase()}</span>
               {p.name}
               {p.locked_until ? <span className="till-pin-locked">Locked</span> : null}

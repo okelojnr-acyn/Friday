@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-const SCAN_KEY_GAP_MS = 60;
+export const SCAN_KEY_GAP_MS = 60;
 const SCAN_MIN_LENGTH = 6;
 
 /** A barcode scanner is a keyboard-wedge device: it "types" a code

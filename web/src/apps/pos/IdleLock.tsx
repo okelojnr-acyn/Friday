@@ -7,7 +7,8 @@ import { resumeTill } from "../../lib/posPin";
  * with their own PIN; anyone else clocks this cashier out and signs in
  * as themselves, so one cashier never sells on another's session. Keys
  * are caught here first, so a barcode scanner can't ring up an item on
- * the locked till. */
+ * the locked till; typing digits starts the PIN at once, Backspace
+ * deletes, Escape clears, and the sixth digit unlocks. */
 export const IDLE_MS = 5 * 60_000;
 
 export function IdleLock({ email, onResume, onClockOut }: { email: string; onResume: () => void; onClockOut: () => void }) {
@@ -58,9 +59,13 @@ export function IdleLock({ email, onResume, onClockOut }: { email: string; onRes
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       e.stopImmediatePropagation();
+      // Tab, and Enter or Space on the lock's own buttons, still move and press.
+      const onButton = e.target instanceof HTMLElement && !!e.target.closest(".till-lock button");
+      if (e.key === "Tab" || (onButton && (e.key === "Enter" || e.key === " "))) return;
       e.preventDefault();
       if (/^[0-9]$/.test(e.key)) press(e.key);
       else if (e.key === "Backspace") press("back");
+      else if (e.key === "Escape" && !busyRef.current) put("");
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
