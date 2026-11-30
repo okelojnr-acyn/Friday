@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { TillSheet } from "./TillSheet";
 import { api, ApiError } from "../../lib/api";
 import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
 
@@ -31,56 +32,54 @@ export function Handover({ shiftId, onClose, onDone }: { shiftId: string; onClos
   }
 
   return (
-    <div className="till-sheet-backdrop" onClick={result ? undefined : onClose}>
-      <div className="till-panel glass till-sheet" role="dialog" aria-label="Hand over the till" onClick={(e) => e.stopPropagation()} style={{ display: "grid", gap: 10 }}>
-        <h2 style={{ margin: 0, fontSize: 22 }}>Hand over the till</h2>
-        {result ? (
-          <>
-            <p style={{ margin: 0, fontSize: 17 }} role="status">
-              {result.short_cents === 0
-                ? "The drawer is right."
-                : result.short_cents < 0
-                  ? `${formatMoney(-result.short_cents)} short.`
-                  : `${formatMoney(result.short_cents)} over.`}
-            </p>
-            <p className="till-text" style={{ margin: 0 }}>
-              Counted {formatMoney(result.counted_cents)}, expected {formatMoney(result.expected_cents)}. It's on the shift report under your name.
-            </p>
-            <button type="button" className="till-btn primary" onClick={onDone} autoFocus>
-              Next cashier
-            </button>
-          </>
-        ) : (
-          <>
-            <p className="till-text" style={{ margin: 0 }}>
-              Count the cash in the drawer before the next cashier takes over.
-            </p>
-            <input
-              className="till-input"
-              aria-label={`Cash in the drawer (${currency})`}
-              placeholder={`Cash in the drawer (${currency})`}
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && void save()}
-              autoFocus
-            />
-            {error ? (
-              <div className="till-error" role="alert" style={{ margin: 0 }}>
-                {error}
-              </div>
-            ) : null}
-            <div style={{ display: "flex", gap: 8 }}>
-              <button type="button" className="till-btn" onClick={onClose}>
-                Cancel
-              </button>
-              <button type="button" className="till-btn primary" onClick={() => void save()} disabled={busy}>
-                {busy ? "Saving…" : "Save count"}
-              </button>
+    <TillSheet label="Hand over the till" onClose={result ? undefined : onClose} style={{ display: "grid", gap: 10 }}>
+      <h2 style={{ margin: 0, fontSize: 22 }}>Hand over the till</h2>
+      {result ? (
+        <>
+          <p style={{ margin: 0, fontSize: 17 }} role="status">
+            {result.short_cents === 0
+              ? "The drawer is right."
+              : result.short_cents < 0
+                ? `${formatMoney(-result.short_cents)} short.`
+                : `${formatMoney(result.short_cents)} over.`}
+          </p>
+          <p className="till-text" style={{ margin: 0 }}>
+            Counted {formatMoney(result.counted_cents)}, expected {formatMoney(result.expected_cents)}. It's on the shift report under your name.
+          </p>
+          <button type="button" className="till-btn primary" onClick={onDone} autoFocus>
+            Next cashier
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="till-text" style={{ margin: 0 }}>
+            Count the cash in the drawer before the next cashier takes over.
+          </p>
+          <input
+            className="till-input"
+            aria-label={`Cash in the drawer (${currency})`}
+            placeholder={`Cash in the drawer (${currency})`}
+            inputMode="decimal"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && void save()}
+            autoFocus
+          />
+          {error ? (
+            <div className="till-error" role="alert" style={{ margin: 0 }}>
+              {error}
             </div>
-          </>
-        )}
-      </div>
-    </div>
+          ) : null}
+          <div style={{ display: "flex", gap: 8 }}>
+            <button type="button" className="till-btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className="till-btn primary" onClick={() => void save()} disabled={busy}>
+              {busy ? "Saving…" : "Save count"}
+            </button>
+          </div>
+        </>
+      )}
+    </TillSheet>
   );
 }

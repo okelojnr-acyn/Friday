@@ -43,7 +43,7 @@ export function Hint({ label, text }: { label: string; text: string }) {
         aria-label={`What is ${label}?`}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+        onKeyDown={(e) => e.key === "Escape" && open && (e.stopPropagation(), setOpen(false))}
       >
         ?
       </button>
