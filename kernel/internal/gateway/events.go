@@ -108,6 +108,8 @@ var subscriptions = []subscription{
 	{Event: "properties.lease.ended", App: "properties", WebhookPath: "/internal/webhooks/lease-ended"},
 	// A viewing request is a deal in the pipeline too.
 	{Event: "properties.viewing.requested", App: "crm", WebhookPath: "/internal/webhooks/viewing-requested"},
+	// A hire asked for on the website (Fleets) is a deal too.
+	{Event: "fleets.hire.requested", App: "crm", WebhookPath: "/internal/webhooks/hire-requested"},
 	// Scheduled for a rent template's next bill: Invoicing bills it and schedules the one after.
 	{Event: "invoicing.recurring.due", App: "invoicing", WebhookPath: "/internal/webhooks/recurring-due"},
 }

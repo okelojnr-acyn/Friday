@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,10 +42,10 @@ const perMinute = 600
 type Handlers struct {
 	Pool   *pgxpool.Pool
 	Issuer *auth.Issuer
-	// InventoryURL, InvoicingURL and PropertiesURL are the apps' own
-	// addresses (registry).
-	InventoryURL, InvoicingURL, PropertiesURL string
-	HTTP                                      *http.Client
+	// InventoryURL, InvoicingURL, PropertiesURL and FleetsURL are the
+	// apps' own addresses (registry).
+	InventoryURL, InvoicingURL, PropertiesURL, FleetsURL string
+	HTTP                                                 *http.Client
 
 	mu     sync.Mutex
 	window time.Time
@@ -559,4 +560,129 @@ func (h *Handlers) Pay(w http.ResponseWriter, r *http.Request) {
 	}
 	defer pay.Body.Close()
 	h.relay(w, k, pay)
+}
+
+// Package is a hire package on a hire site: an Inventory service item sold
+// online, with how long it lasts when its name says ("30 min", "1 hour").
+type Package struct {
+	ID              string  `json:"id"`
+	Name            string  `json:"name"`
+	PriceCents      int64   `json:"price_cents"`
+	ImageSHA        *string `json:"image_sha"`
+	DurationMinutes *int    `json:"duration_minutes"`
+}
+
+var durationRe = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?|h)\b`)
+
+// durationMinutes reads "30 min", "1 hour", "1.5 hrs" or "1 hour 30 min"
+// from a package's name; nil when it names no time.
+func durationMinutes(name string) *int {
+	total := 0.0
+	for _, m := range durationRe.FindAllStringSubmatch(name, -1) {
+		n, _ := strconv.ParseFloat(m[1], 64)
+		if strings.HasPrefix(strings.ToLower(m[2]), "h") {
+			n *= 60
+		}
+		total += n
+	}
+	if total <= 0 {
+		return nil
+	}
+	mins := int(total + 0.5)
+	return &mins
+}
+
+// getJSON reads an app's /shop/* answer into v.
+func (h *Handlers) getJSON(ctx context.Context, k keyInfo, base, path string, v any) error {
+	resp, err := h.app(ctx, k, base, path)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errors.New(resp.Status)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(v)
+}
+
+// Rentals (GET /public/rentals?key=): what a hire site offers. The kinds of
+// machine the business hires out (Fleets, active and not in repair) with
+// how many, and its packages (Inventory service items sold online).
+func (h *Handlers) Rentals(w http.ResponseWriter, r *http.Request) {
+	k, ok := h.public(w, r)
+	if !ok {
+		return
+	}
+	if h.FleetsURL == "" {
+		writeError(w, http.StatusNotFound, "hire isn't on this Friday yet")
+		return
+	}
+	kinds := []json.RawMessage{}
+	if err := h.getJSON(r.Context(), k, h.FleetsURL, "/shop/rentals", &kinds); err != nil {
+		writeError(w, http.StatusBadGateway, "the hire desk isn't reachable")
+		return
+	}
+	packages := []Package{}
+	if h.InventoryURL != "" {
+		var items []struct {
+			Package
+			Kind        string `json:"kind"`
+			VariantName string `json:"variant_name"`
+		}
+		// No catalogue (Inventory down) still shows the machines.
+		if h.getJSON(r.Context(), k, h.InventoryURL, "/shop/catalog", &items) == nil {
+			for _, it := range items {
+				if it.Kind != "service" {
+					continue
+				}
+				p := it.Package
+				if it.VariantName != "" {
+					p.Name += " " + it.VariantName
+				}
+				p.DurationMinutes = durationMinutes(p.Name)
+				packages = append(packages, p)
+			}
+		}
+	}
+	if kinds == nil {
+		kinds = []json.RawMessage{}
+	}
+	w.Header().Set("Cache-Control", "public, max-age=30")
+	writeJSON(w, http.StatusOK, map[string]any{"currency": k.currency, "kinds": kinds, "packages": packages})
+}
+
+// Availability (GET /public/rentals/availability?key=&kind=&from=&to=):
+// {"free": n}, how many machines of the kind are free for the whole time
+// (Hire's overlap rule: not out, booked or in repair). Capped like orders.
+func (h *Handlers) Availability(w http.ResponseWriter, r *http.Request) {
+	k, ok := h.public(w, r)
+	if !ok {
+		return
+	}
+	if !h.allowN(k.id+":order", orderPerMinute) {
+		writeError(w, http.StatusTooManyRequests, "too many questions from this shop; try again in a minute")
+		return
+	}
+	if h.FleetsURL == "" {
+		writeError(w, http.StatusNotFound, "hire isn't on this Friday yet")
+		return
+	}
+	q := r.URL.Query()
+	pass := url.Values{"kind": {q.Get("kind")}, "from": {q.Get("from")}, "to": {q.Get("to")}}
+	resp, err := h.app(r.Context(), k, h.FleetsURL, "/shop/rentals/availability?"+pass.Encode())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "the hire desk isn't reachable")
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Cache-Control", "no-store")
+	h.relay(w, k, resp)
+}
+
+// HireRequest (POST /public/hire-requests?key=): {"kind", "package_id"?,
+// "from", "to", "people"?, "name", "phone" or "email", "note"?,
+// "terms_accepted": true} -> {"id", "number"}. A request on Fleets' board
+// (and a CRM deal); staff confirm it. Capped like orders.
+func (h *Handlers) HireRequest(w http.ResponseWriter, r *http.Request) {
+	h.post(w, r, h.FleetsURL, "/shop/hire-requests", true)
 }

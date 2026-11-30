@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "../../lib/api";
 import { formatMoney } from "../../lib/orgSettings";
-import { fromLocalDatetimeInput } from "../../lib/localTime";
+import { fromLocalDatetimeInput, toLocalDatetimeInput } from "../../lib/localTime";
 import type { RecordRow } from "../../lib/types";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -33,7 +33,23 @@ export function meterLabel(kind: unknown): string | null {
   return kind === "jetski" || kind === "boat" ? "Engine hours" : "Odometer";
 }
 
+/** A booking asked for on the website: a kind of machine for a time. */
+export interface HireRequest {
+  id: string;
+  number: string;
+  kind: string;
+  product_id: string | null;
+  from_at: string;
+  to_at: string;
+  people: number | null;
+  name: string;
+  phone: string;
+  email: string;
+  note: string;
+}
+
 const HIRES = "/api/fleets/hires";
+const REQUESTS = "/api/fleets/hire_requests";
 
 /** "15:30" today, "Sat 15:30" another day. */
 function when(iso: string): string {
@@ -56,7 +72,8 @@ export function HireBoard({
 }) {
   const [hires, setHires] = useState<Hire[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState<{ vehicle: RecordRow; book: boolean } | null>(null);
+  const [requests, setRequests] = useState<HireRequest[]>([]);
+  const [form, setForm] = useState<{ vehicle: RecordRow; book: boolean; request?: HireRequest } | null>(null);
   const [returning, setReturning] = useState<{ vehicle: RecordRow; hire: Hire } | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -68,6 +85,11 @@ export function HireBoard({
         if (err instanceof ApiError && (err.status === 404 || err.status === 405)) onUnavailable();
         else setError(err instanceof ApiError ? err.message : "Could not load hires");
       });
+    // A Fleets from before website requests has none to show.
+    api
+      .get<HireRequest[]>(REQUESTS)
+      .then(setRequests)
+      .catch(() => setRequests([]));
   }
   useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Overdue turns red on its own.
@@ -98,12 +120,43 @@ export function HireBoard({
     ["In repair", vehicles.filter((v) => v.status === "maintenance")],
   ];
 
+  // Confirm opens Book on a machine of that kind, free one first; the overlap check decides.
+  function confirmRequest(req: HireRequest) {
+    const ofKind = vehicles.filter((v) => v.kind === req.kind && v.status === "active");
+    const vehicle = ofKind.find((v) => !outBy.has(String(v.id))) ?? ofKind[0];
+    if (!vehicle) return setError(`No ${req.kind} is available to book; add one or take one out of repair.`);
+    setForm({ vehicle, book: true, request: req });
+  }
+
   return (
     <>
       {error ? (
         <div className="error-banner" role="alert" style={{ marginBottom: 12 }}>
           {error}
         </div>
+      ) : null}
+      {requests.length > 0 ? (
+        <Card style={{ marginBottom: 12 }}>
+          <h2 className="kanban-column-title-row">
+            Requests from the website <span className="kanban-column-count">{requests.length}</span>
+          </h2>
+          {requests.map((q) => (
+            <div key={q.id} className="hire-line hire-booking">
+              <span>
+                {q.name} · {q.kind} · {when(q.from_at)}–{when(q.to_at)}
+                {q.people ? ` · ${q.people} people` : ""}
+                {q.phone || q.email ? ` · ${q.phone || q.email}` : ""}
+                {q.note ? ` · ${q.note}` : ""}
+              </span>
+              <Button size="sm" variant="primary" onClick={() => confirmRequest(q)}>
+                Confirm
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => act(`${REQUESTS}/${q.id}/decline`, `Decline ${q.name}'s request?`)}>
+                Decline
+              </Button>
+            </div>
+          ))}
+        </Card>
       ) : null}
       <div className="kanban-board hire-board">
         {columns.map(([title, list]) => (
@@ -162,7 +215,16 @@ export function HireBoard({
           </section>
         ))}
       </div>
-      {form ? <HireForm vehicle={form.vehicle} book={form.book} onClose={() => setForm(null)} onDone={load} /> : null}
+      {form ? (
+        <HireForm
+          vehicle={form.vehicle}
+          book={form.book}
+          request={form.request}
+          choices={form.request ? vehicles.filter((v) => v.kind === form.request?.kind && v.status === "active") : []}
+          onClose={() => setForm(null)}
+          onDone={load}
+        />
+      ) : null}
       {returning ? (
         <ReturnForm vehicle={returning.vehicle} hire={returning.hire} onClose={() => setReturning(null)} onDone={load} />
       ) : null}
@@ -183,15 +245,32 @@ interface Service {
   price_cents: number;
 }
 
-function HireForm({ vehicle, book, onClose, onDone }: { vehicle: RecordRow; book: boolean; onClose: () => void; onDone: () => void }) {
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [productId, setProductId] = useState("");
-  const [minutes, setMinutes] = useState<number | null>(60);
-  const [outAt, setOutAt] = useState("");
-  const [customDue, setCustomDue] = useState("");
+function HireForm({
+  vehicle: first,
+  book,
+  request,
+  choices,
+  onClose,
+  onDone,
+}: {
+  vehicle: RecordRow;
+  book: boolean;
+  /** Confirming a website request: its details filled in, a machine of its kind to pick. */
+  request?: HireRequest;
+  choices: RecordRow[];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [vehicleId, setVehicleId] = useState(String(first.id));
+  const vehicle = choices.find((v) => String(v.id) === vehicleId) ?? first;
+  const [name, setName] = useState(request?.name ?? "");
+  const [phone, setPhone] = useState(request?.phone ?? "");
+  const [productId, setProductId] = useState(request?.product_id ?? "");
+  const [minutes, setMinutes] = useState<number | null>(request ? null : 60);
+  const [outAt, setOutAt] = useState(request ? toLocalDatetimeInput(request.from_at) : "");
+  const [customDue, setCustomDue] = useState(request ? toLocalDatetimeInput(request.to_at) : "");
   const [deposit, setDeposit] = useState("");
-  const [terms, setTerms] = useState(false);
+  const [terms, setTerms] = useState(Boolean(request)); // accepted on the website
   const [services, setServices] = useState<Service[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -223,6 +302,7 @@ function HireForm({ vehicle, book, onClose, onDone }: { vehicle: RecordRow; book
         due_back_at: due,
         deposit_cents: amountInputToCents(deposit),
         terms_accepted: true,
+        ...(request ? { request_id: request.id } : {}),
       });
       onDone();
       onClose();
@@ -236,6 +316,17 @@ function HireForm({ vehicle, book, onClose, onDone }: { vehicle: RecordRow; book
   return (
     <Modal title={`${book ? "Book" : "Hire out"} ${String(vehicle.name)}`} onClose={onClose}>
       <form onSubmit={submit} className="form-grid">
+        {choices.length > 1 ? (
+          <FieldWrap label="Machine">
+            <Select name="vehicle_id" value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
+              {choices.map((v) => (
+                <option key={String(v.id)} value={String(v.id)}>
+                  {String(v.name)}
+                </option>
+              ))}
+            </Select>
+          </FieldWrap>
+        ) : null}
         <FieldWrap label="Customer" required>
           <Input name="customer_name" autoComplete="off" required value={name} onChange={(e) => setName(e.target.value)} />
         </FieldWrap>

@@ -291,17 +291,29 @@ hooks = APIRouter(prefix="/internal/webhooks", tags=["webhooks"])
 async def viewing_requested(body: dict, session: AsyncSession = Depends(get_session)):
     """properties.viewing.requested (apps/properties): someone asked to see
     a unit, so it's a new deal in the pipeline too. Once per event."""
+    p = body.get("payload", {})
+    await _website_deal(session, body, f"Viewing: {p.get('unit_title', '')}", "Viewing request")
+
+
+@hooks.post("/hire-requested", dependencies=[Depends(require_kernel_token)], status_code=204)
+async def hire_requested(body: dict, session: AsyncSession = Depends(get_session)):
+    """fleets.hire.requested: a hire booked on the website is a deal too."""
+    p = body.get("payload", {})
+    await _website_deal(session, body, f"Hire request {p.get('number', '')}: {p.get('what', '')}", "Hire request")
+
+
+async def _website_deal(session: AsyncSession, body: dict, first_line: str, fallback_name: str) -> None:
     org_id = body["org_id"]
     await set_org_context(session, org_id)
     if not await first_delivery(session, body):
         return
     p = body.get("payload", {})
     now = datetime.now(UTC)
-    note = "\n".join(x for x in (f"Viewing: {p.get('unit_title', '')}", p.get("phone", ""), p.get("note", "")) if x)
+    note = "\n".join(x for x in (first_line, p.get("phone", ""), p.get("note", "")) if x)
     session.add(
         Opportunity(
             org_id=uuid.UUID(org_id),
-            contact_name=p.get("name") or "Viewing request",
+            contact_name=p.get("name") or fallback_name,
             contact_email=p.get("email", ""),
             notes=note,
             created_at=now,
