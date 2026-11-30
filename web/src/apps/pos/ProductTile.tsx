@@ -1,4 +1,5 @@
 import type { Product } from "../../lib/inventory";
+import { TillSheet } from "./TillSheet";
 import { unitLabel, useUnits } from "../../lib/units";
 import { formatMoney } from "../../lib/orgSettings";
 import { categoryTint, useProductImage } from "../../lib/productImages";
@@ -83,19 +84,17 @@ export function VariantPicker({
   onClose: () => void;
 }) {
   return (
-    <div className="till-sheet-backdrop" onClick={onClose}>
-      <div className="till-panel glass till-sheet" onClick={(e) => e.stopPropagation()}>
-        <h2>{product.name}</h2>
-        <div className="till-variant-grid">
-          {variants.map((v) => (
-            <VariantOption key={v.id} variant={v} main={product} onPick={() => onPick(v)} />
-          ))}
-        </div>
-        <button type="button" className="till-btn" onClick={onClose}>
-          Cancel
-        </button>
+    <TillSheet label={product.name} onClose={onClose}>
+      <h2>{product.name}</h2>
+      <div className="till-variant-grid">
+        {variants.map((v) => (
+          <VariantOption key={v.id} variant={v} main={product} onPick={() => onPick(v)} />
+        ))}
       </div>
-    </div>
+      <button type="button" className="till-btn" onClick={onClose}>
+        Cancel
+      </button>
+    </TillSheet>
   );
 }
 

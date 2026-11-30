@@ -66,7 +66,8 @@ export function PickList({ options, value, onChange, placeholder, required, free
           if (free) onChange(e.target.value);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") setOpen(false);
+          // An open list eats Escape, so a modal around it stays open.
+          if (e.key === "Escape") open && (e.stopPropagation(), setOpen(false));
           else if (e.key === "ArrowDown") (e.preventDefault(), setOpen(true), setActive((a) => Math.min(a + 1, shown.length - 1)));
           else if (e.key === "ArrowUp") (e.preventDefault(), setActive((a) => Math.max(a - 1, 0)));
           else if (e.key === "Enter" && open && shown[active]) (e.preventDefault(), pick(shown[active]));

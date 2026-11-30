@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { TillSheet } from "./TillSheet";
 import { ApiError } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import {
@@ -49,26 +50,24 @@ export function PosPinSettings({ onClose }: { onClose: () => void }) {
   const manager = !viaPin && (session?.role === "owner" || session?.role === "admin");
 
   return (
-    <div className="till-sheet-backdrop" onClick={onClose}>
-      <div className="till-panel glass till-sheet till-pin-sheet" onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h2 style={{ margin: 0, fontSize: 22 }}>Cashier PIN</h2>
-          <button type="button" className="till-chip glass" style={{ cursor: "pointer" }} onClick={onClose}>
-            Done
-          </button>
-        </div>
-        {viaPin ? (
-          <p className="till-text">
-            You signed in with your PIN. To change PINs or trust this till, clock in with your fingerprint.
-          </p>
-        ) : (
-          <>
-            <MyPin />
-            {manager ? <ManagerPanel /> : null}
-          </>
-        )}
+    <TillSheet label="Cashier PIN" onClose={onClose} className="till-pin-sheet">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <h2 style={{ margin: 0, fontSize: 22 }}>Cashier PIN</h2>
+        <button type="button" className="till-chip glass" style={{ cursor: "pointer" }} onClick={onClose}>
+          Done
+        </button>
       </div>
-    </div>
+      {viaPin ? (
+        <p className="till-text">
+          You signed in with your PIN. To change PINs or trust this till, clock in with your fingerprint.
+        </p>
+      ) : (
+        <>
+          <MyPin />
+          {manager ? <ManagerPanel /> : null}
+        </>
+      )}
+    </TillSheet>
   );
 }
 

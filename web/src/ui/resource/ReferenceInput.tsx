@@ -88,7 +88,7 @@ export function ReferenceInput({ field, value, onChange }: ReferenceInputProps) 
           setQuery(e.target.value);
           setOpen(true);
         }}
-        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+        onKeyDown={(e) => e.key === "Escape" && open && (e.stopPropagation(), setOpen(false))}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         required={field.required}
       />
