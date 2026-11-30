@@ -433,3 +433,92 @@ func TestPublicListingsPhotosAndViewings(t *testing.T) {
 		t.Fatalf("no app: %d", w.Code)
 	}
 }
+
+func TestDurationMinutes(t *testing.T) {
+	for name, want := range map[string]int{"30 min ride": 30, "1 hour": 60, "Jetski 1.5 hrs": 90, "1 hour 30 mins": 90, "2h tour": 120} {
+		if got := durationMinutes(name); got == nil || *got != want {
+			t.Fatalf("%q: %v, want %d", name, got, want)
+		}
+	}
+	for _, name := range []string{"Sunset tour", "Hire 2 people", "Helmet"} {
+		if got := durationMinutes(name); got != nil {
+			t.Fatalf("%q: %d, want none", name, *got)
+		}
+	}
+}
+
+func TestPublicRentalsAvailabilityAndHireRequests(t *testing.T) {
+	dsn := os.Getenv("KERNEL_TEST_DATABASE_URL")
+	if dsn == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KERNEL_TEST_DATABASE_URL must be set in CI")
+		}
+		t.Skip("KERNEL_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	var orgID string
+	pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug, currency) VALUES ('Beach', $1, 'KES') RETURNING id::text`,
+		fmt.Sprintf("beach-%d", time.Now().UnixNano())).Scan(&orgID)
+	key := "fpk_" + strings.Repeat("c", 30) + fmt.Sprint(time.Now().UnixNano()%1e9)
+	pool.Exec(ctx, `INSERT INTO core.shop_keys (org_id, name, key) VALUES ($1::uuid, 'Web', $2)`, orgID, key)
+
+	issuer := auth.NewIssuer(strings.Repeat("s", 32), time.Hour)
+	var asked string
+	fleets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/shop/rentals":
+			w.Write([]byte(`[{"kind":"jetski","label":"Jet ski","count":3}]`))
+		case r.URL.Path == "/shop/rentals/availability":
+			asked = r.URL.RawQuery
+			w.Write([]byte(`{"free":2}`))
+		case r.Method == "POST" && r.URL.Path == "/shop/hire-requests":
+			w.WriteHeader(201)
+			w.Write([]byte(`{"id":"r1","number":"H0A0B0C0D"}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer fleets.Close()
+	inventory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[{"id":"p1","name":"Jetski","variant_name":"30 min","kind":"service","price_cents":300000,"image_sha":null},
+			{"id":"p2","name":"Sunscreen","kind":"product","price_cents":50000,"image_sha":"ab"}]`))
+	}))
+	defer inventory.Close()
+	h := &Handlers{Pool: pool, Issuer: issuer, FleetsURL: fleets.URL, InventoryURL: inventory.URL}
+
+	call := func(hf http.HandlerFunc, method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		hf(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w
+	}
+	w := call(h.Rentals, "GET", "/public/rentals?key="+key, "")
+	want := `{"currency":"KES","kinds":[{"kind":"jetski","label":"Jet ski","count":3}],"packages":[{"id":"p1","name":"Jetski 30 min","price_cents":300000,"image_sha":null,"duration_minutes":30}]}`
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
+		t.Fatalf("rentals: %d %s", w.Code, w.Body)
+	}
+	w = call(h.Availability, "GET", "/public/rentals/availability?key="+key+"&kind=jetski&from=2030-01-01T10:00:00%2B03:00&to=2030-01-01T11:00:00%2B03:00", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"free":2`) || strings.Contains(asked, "key=") || !strings.Contains(asked, "kind=jetski") {
+		t.Fatalf("availability: %d %s (asked %s)", w.Code, w.Body, asked)
+	}
+	w = call(h.HireRequest, "POST", "/public/hire-requests?key="+key, `{"kind":"jetski","from":"2030-01-01T10:00:00+03:00","to":"2030-01-01T11:00:00+03:00","name":"Amina","phone":"0711","terms_accepted":true}`)
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"number":"H0A0B0C0D"`) {
+		t.Fatalf("hire request: %d %s", w.Code, w.Body)
+	}
+	// Inventory gone: the machines still show; no Fleets: say so.
+	h.InventoryURL = ""
+	if w := call(h.Rentals, "GET", "/public/rentals?key="+key, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"packages":[]`) {
+		t.Fatalf("no inventory: %d %s", w.Code, w.Body)
+	}
+	h.FleetsURL = ""
+	if w := call(h.Rentals, "GET", "/public/rentals?key="+key, ""); w.Code != 404 {
+		t.Fatalf("no fleets: %d", w.Code)
+	}
+}
