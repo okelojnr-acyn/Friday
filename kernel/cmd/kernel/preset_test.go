@@ -36,6 +36,29 @@ func TestSpendingForSize(t *testing.T) {
 	}
 }
 
+// Landlords start with Properties, hire kiosks with Fleets and Inventory
+// (packages), under Friday Host's trade names.
+func TestRentalAndHireTrades(t *testing.T) {
+	has := func(trade, app string) bool {
+		for _, a := range tradeApps[trade] {
+			if a == app {
+				return true
+			}
+		}
+		return false
+	}
+	for _, trade := range []string{"rentals", "property", "real estate"} {
+		if !has(trade, "properties") {
+			t.Fatalf("%s lacks properties", trade)
+		}
+	}
+	for _, trade := range []string{"hire", "boat hire", "water sports"} {
+		if !has(trade, "fleets") || !has(trade, "inventory") {
+			t.Fatalf("%s lacks fleets or inventory", trade)
+		}
+	}
+}
+
 // A new business from onboarding: a wholesaler in Uganda with 3 stores.
 func TestPresetShapesANewBusiness(t *testing.T) {
 	dsn := os.Getenv("KERNEL_TEST_DATABASE_URL")
