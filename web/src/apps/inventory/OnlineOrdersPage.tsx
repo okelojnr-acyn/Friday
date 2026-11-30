@@ -10,7 +10,8 @@ type OnlineOrder = {
   id: string;
   number: string;
   status: "placed" | "paid" | "ready" | "completed" | "cancelled";
-  fulfilment: "pickup" | "delivery";
+  /** "donation": a gift from the website's Donate form; nothing to pick or pack. */
+  fulfilment: "pickup" | "delivery" | "donation";
   total_cents: number;
   created_at: string;
   customer_name: string;
@@ -41,7 +42,8 @@ export function OnlineOrdersPage() {
   // Open orders first; handed-over and cancelled ones one click away (?show=done).
   const [params, setParams] = useSearchParams();
   const showDone = params.get("show") === "done";
-  const isDone = (o: OnlineOrder) => o.status === "completed" || o.status === "cancelled";
+  const isDone = (o: OnlineOrder) =>
+    o.status === "completed" || o.status === "cancelled" || (o.fulfilment === "donation" && o.status === "paid");
   const open = orders?.filter((o) => !isDone(o)) ?? [];
   const done = orders?.filter(isDone) ?? [];
   const shown = showDone ? done : open;
@@ -144,7 +146,7 @@ export function OnlineOrdersPage() {
               <Badge tone={o.status === "paid" ? "success" : o.status === "cancelled" ? "neutral" : "accent"}>{STATUS[o.status]}</Badge>
             </div>
             <p className="field-label" style={{ margin: "4px 0" }}>
-              {[o.phone, o.email].filter(Boolean).join(" · ")} · {o.fulfilment === "delivery" ? `Deliver to ${o.address}` : "Pickup"} ·{" "}
+              {[o.phone, o.email].filter(Boolean).join(" · ")} · {o.fulfilment === "donation" ? "Donation" : o.fulfilment === "delivery" ? `Deliver to ${o.address}` : "Pickup"} ·{" "}
               {fullDate(o.created_at)}
             </p>
             <ul style={{ margin: "8px 0", paddingLeft: 18 }}>
@@ -158,22 +160,31 @@ export function OnlineOrdersPage() {
             {o.note ? <p style={{ margin: "4px 0" }}>Note: {o.note}</p> : null}
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
               <strong style={{ marginRight: "auto" }}>{formatMoney(o.total_cents)}</strong>
-              {o.status === "paid" ? (
+              {o.fulfilment === "donation" ? (
+                o.status === "placed" ? (
+                  <>
+                    <span className="field-label">Not paid yet</span>
+                    <Button size="sm" variant="secondary" disabled={busy === o.id} onClick={() => move(o, "cancelled")}>
+                      Cancel
+                    </Button>
+                  </>
+                ) : null
+              ) : o.status === "paid" ? (
                 <Button size="sm" disabled={busy === o.id} onClick={() => move(o, "ready")}>
                   Mark ready
                 </Button>
               ) : null}
-              {o.status === "paid" || o.status === "ready" ? (
+              {o.fulfilment !== "donation" && (o.status === "paid" || o.status === "ready") ? (
                 <Button size="sm" variant={o.status === "ready" ? "primary" : "secondary"} disabled={busy === o.id} onClick={() => move(o, "completed")}>
                   {o.fulfilment === "delivery" ? "Delivered" : "Collected"}
                 </Button>
               ) : null}
-              {o.status === "paid" || o.status === "ready" ? (
+              {o.fulfilment !== "donation" && (o.status === "paid" || o.status === "ready") ? (
                 <Button size="sm" variant="secondary" disabled={busy === o.id} onClick={() => refund(o)}>
                   Cancel and refund
                 </Button>
               ) : null}
-              {o.status === "placed" ? (
+              {o.fulfilment !== "donation" && o.status === "placed" ? (
                 <>
                   <select
                     aria-label="How they paid"

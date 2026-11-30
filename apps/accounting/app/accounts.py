@@ -47,6 +47,8 @@ DEFAULT_ACCOUNTS = (
     ("2340", "Housing Levy payable", "liability"),
     ("3000", "Owner's Equity", "equity"),
     ("4000", "Sales Revenue", "income"),
+    # Gifts from the website's Donate form (Invoicing channel "donation").
+    ("4900", "Donations", "income"),
     ("5000", "Cost of Goods Sold", "expense"),
     # Stock written off or found missing at a count (plan 20.2 #1).
     ("5100", "Stock losses", "expense"),

@@ -555,3 +555,41 @@ async def test_a_signed_transfer_event_goes_to_minions(client, paystack, princip
     assert sent == []
     assert (await client.post("/external/webhooks/paystack", content=raw, headers=headers)).status_code == 200
     assert sent == [("invoicing.paystack.transfer", principal.org_id, {"reference": reference, "event": "transfer.success"})]
+
+
+async def test_a_donation_is_paid_without_vat_on_channel_donation(client, principal, as_principal, paystack, monkeypatch):
+    """A gift from the website: one Donation line, no VAT even for a
+    VAT-registered business, and the paid event says channel "donation" so
+    Accounting books it under Donations."""
+    from friday_common import Principal
+
+    async def vat(org_id):
+        return {"vat_registered": True, "default_code": "B", "rates": [{"code": "B", "rate_bp": 1600}]}
+
+    events = []
+
+    async def capture(event_type, org_id, payload, **kw):
+        events.append((event_type, payload))
+
+    monkeypatch.setattr("app.main.get_etims_config", vat)
+    monkeypatch.setattr("app.events.publish_event", capture)
+    body = {
+        "order_id": "33333333-4444-5555-6666-777777777777",
+        "number": "D1A2B3C4D",
+        "total_cents": 100000,
+        "currency": "KES",
+        "fallback_email": "owner@cause.test",
+        "donation": True,
+        "lines": [{"product_id": None, "name": "Donation", "variant_name": "", "quantity": 1, "unit_price_cents": 100000}],
+    }
+    as_principal(Principal(user_id="shop:k1", org_id=principal.org_id, role="shop", email="", via="shop"))
+    r = await client.post("/shop/checkout", json=body)
+    assert r.status_code == 201, r.text
+    reference = paystack["started"][-1][2]["reference"]
+    paystack["verified"][reference] = {"status": "success", "amount": 100000, "currency": "KES", "channel": "card"}
+    raw, headers = _signed({"event": "charge.success", "data": {"reference": reference}})
+    assert (await client.post("/external/webhooks/paystack", content=raw, headers=headers)).status_code == 200
+    paid = [p for t, p in events if t == "invoicing.invoice.paid"]
+    assert paid and paid[0]["channel"] == "donation" and paid[0]["vat_cents"] == 0
+    sale = [p for t, p in events if t == "invoicing.pos_sale.recorded"]
+    assert sale and sale[0]["shop_order_id"] == body["order_id"] and sale[0]["lines"] == []

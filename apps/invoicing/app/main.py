@@ -1137,7 +1137,7 @@ async def shop_checkout(
         str(body.get("email") or ""),
         # Paystack insists on an email: the owner's when the shopper gave none.
         str(body.get("fallback_email") or ""),
-        f"Order {body.get('number') or ''}".strip(),
+        f"{'Donation' if body.get('donation') else 'Order'} {body.get('number') or ''}".strip(),
     )
     await session.commit()
     return {"redirect_url": redirect_url, "invoice_number": invoice.number}
@@ -1160,7 +1160,8 @@ async def _shop_invoice(session: AsyncSession, principal: Principal, body: dict,
     now = datetime.now(UTC)
     invoice = Invoice(
         org_id=org,
-        channel="shop",
+        # A donation's channel tells Accounting to book it as Donations, not sales.
+        channel="donation" if body.get("donation") else "shop",
         prices_include_tax=True,  # shelf prices, as the shop shows them
         number=f"WEB-{str(body.get('number') or '')[:12] or uuid.uuid4().hex[:8].upper()}",
         status="pending",
@@ -1185,6 +1186,8 @@ def _shop_lines(body: dict) -> tuple[list[dict], int]:
             "quantity": int(li["quantity"]),
             "unit_price_cents": int(li["unit_price_cents"]),
             "product_id": li.get("product_id"),
+            # A gift isn't a sale: no VAT in it.
+            **({"vat_cents": 0} if body.get("donation") else {}),
         }
         for li in body.get("lines") or []
     ]

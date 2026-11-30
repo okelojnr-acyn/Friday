@@ -472,6 +472,13 @@ func (h *Handlers) Viewing(w http.ResponseWriter, r *http.Request) {
 	h.post(w, r, h.PropertiesURL, "/shop/viewings", true)
 }
 
+// Donate (POST /public/donations?key=): {"amount_cents", "name", "email"?,
+// "phone"?, "note"?} -> {"id", "token", "number"}: an order with no lines,
+// paid with POST /public/orders/{id}/pay like any other. Capped like orders.
+func (h *Handlers) Donate(w http.ResponseWriter, r *http.Request) {
+	h.post(w, r, h.InventoryURL, "/shop/donations", true)
+}
+
 // Track (GET /public/orders/{id}?key=&token=): the order, for its shopper.
 func (h *Handlers) Track(w http.ResponseWriter, r *http.Request) {
 	k, ok := h.public(w, r)
@@ -524,6 +531,7 @@ func (h *Handlers) Pay(w http.ResponseWriter, r *http.Request) {
 	var order struct {
 		Number     string            `json:"number"`
 		Status     string            `json:"status"`
+		Fulfilment string            `json:"fulfilment"`
 		TotalCents int64             `json:"total_cents"`
 		Email      string            `json:"email"`
 		Lines      []json.RawMessage `json:"lines"`
@@ -542,6 +550,7 @@ func (h *Handlers) Pay(w http.ResponseWriter, r *http.Request) {
 	body, _ := json.Marshal(map[string]any{
 		"order_id": id, "number": order.Number, "total_cents": order.TotalCents, "lines": order.Lines,
 		"email": order.Email, "currency": k.currency, "fallback_email": owner,
+		"donation": order.Fulfilment == "donation",
 	})
 	pay, err := h.app(r.Context(), k, h.InvoicingURL, "/shop/checkout", body)
 	if err != nil {

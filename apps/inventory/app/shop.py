@@ -267,6 +267,51 @@ async def place_order(body: OrderIn, principal: Principal = Depends(shop_only), 
     return {**view, "token": token}
 
 
+# shortcut: one floor and cap in cents for every currency (50 and 1,000,000
+# KES); make them per currency if a business outside Kenya takes donations.
+DONATION_MIN, DONATION_MAX = 5_000, 100_000_000
+
+
+class DonationIn(BaseModel):
+    amount_cents: int
+    name: str = Field(min_length=1, max_length=100)
+    email: str = Field(default="", max_length=120)
+    phone: str = Field(default="", max_length=20)
+    note: str = Field(default="", max_length=500)
+
+
+@router.post("/donations", status_code=201)
+async def give(body: DonationIn, principal: Principal = Depends(shop_only), session: AsyncSession = Depends(get_org_session)):
+    """A donation from the website: an order with no lines (no stock) and
+    fulfilment "donation", paid with /public/orders/{id}/pay like any order."""
+    if not DONATION_MIN <= body.amount_cents <= DONATION_MAX:
+        raise HTTPException(422, f"give between {DONATION_MIN // 100:,} and {DONATION_MAX // 100:,}")
+    phone, email = body.phone.strip(), body.email.strip()
+    if (phone and not PHONE.match(phone)) or (email and not EMAIL.match(email)):
+        raise HTTPException(422, "the phone number or email doesn't look right")
+    token = secrets.token_urlsafe(24)
+    now = datetime.now(UTC)
+    order = ShopOrder(
+        org_id=uuid.UUID(principal.org_id),
+        number="D" + secrets.token_hex(4).upper(),
+        customer_name=body.name.strip(),
+        phone=phone,
+        email=email,
+        fulfilment="donation",
+        note=body.note.strip(),
+        total_cents=body.amount_cents,
+        token_hash=_token_hash(token),
+        created_at=now,
+        updated_at=now,
+        lines=[],
+    )
+    session.add(order)
+    await session.flush()
+    await announce(session, order)
+    await session.commit()
+    return {"id": str(order.id), "token": token, "number": order.number}
+
+
 @router.get("/orders/{order_id}")
 async def track_order(
     order_id: uuid.UUID, token: str, principal: Principal = Depends(shop_only), session: AsyncSession = Depends(get_org_session)
@@ -286,16 +331,15 @@ async def order_for_checkout(
     order = await session.get(ShopOrder, order_id)
     if order is None or str(order.org_id) != principal.org_id or not secrets.compare_digest(order.token_hash, _token_hash(token)):
         raise HTTPException(404, "order not found")
-    return {
-        **_view(order),
-        "email": order.email,
-        "phone": order.phone,
-        "lines": [
-            {"product_id": str(li.product_id) if li.product_id else None, "name": li.name, "variant_name": li.variant_name,
-             "unit_price_cents": li.unit_price_cents, "quantity": li.quantity}
-            for li in order.lines
-        ],
-    }
+    lines = [
+        {"product_id": str(li.product_id) if li.product_id else None, "name": li.name, "variant_name": li.variant_name,
+         "unit_price_cents": li.unit_price_cents, "quantity": li.quantity}
+        for li in order.lines
+    ]
+    if order.fulfilment == "donation":
+        # One line for the invoice (the receipt); no product, so no stock moves.
+        lines = [{"product_id": None, "name": "Donation", "variant_name": "", "unit_price_cents": order.total_cents, "quantity": 1}]
+    return {**_view(order), "email": order.email, "phone": order.phone, "lines": lines}
 
 
 # Staff side: the online orders queue (Friday > Inventory > Online orders).
@@ -344,7 +388,8 @@ async def move_shop_order(
     order = await session.get(ShopOrder, order_id, with_for_update=True)
     if order is None or str(order.org_id) != principal.org_id:
         raise HTTPException(404, "order not found")
-    if body.status not in NEXT.get(order.status, set()):
+    # A donation has nothing to get ready: paid, then done.
+    if body.status not in NEXT.get(order.status, set()) or (order.fulfilment == "donation" and body.status == "ready"):
         raise HTTPException(409, f"a {order.status} order can't become {body.status}")
     order.status = body.status
     order.updated_at = datetime.now(UTC)

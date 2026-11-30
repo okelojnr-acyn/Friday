@@ -100,7 +100,8 @@ async def invoice_paid(body: dict, session: AsyncSession = Depends(get_session))
     net_cents = amount_cents - vat_cents
 
     await ensure_default_accounts(session, org_id, commit=False)
-    revenue = await get_account_by_code(session, org_id, "4000")
+    donation = payload.get("channel") == "donation"
+    revenue = await get_account_by_code(session, org_id, "4900" if donation else "4000")
     tax_payable = await get_account_by_code(session, org_id, "2200")
     # Where the money went: one debit (or credit, for a refund) per
     # payment method, when the payments add up to the amount.
@@ -150,7 +151,8 @@ async def invoice_paid(body: dict, session: AsyncSession = Depends(get_session))
                 account_id=revenue.id,
                 debit_cents=0 if cash_is_debit else abs(net_cents),
                 credit_cents=abs(net_cents) if cash_is_debit else 0,
-                description="Sales revenue (excl. VAT)" if cash_is_debit else "Sales revenue reversal",
+                description=("Donation" if donation else "Sales revenue (excl. VAT)") if cash_is_debit
+                else ("Donation reversal" if donation else "Sales revenue reversal"),
             )
         )
     if vat_cents:

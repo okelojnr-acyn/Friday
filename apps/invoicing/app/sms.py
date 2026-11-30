@@ -183,6 +183,10 @@ async def shop_order_sms(body: dict, session: AsyncSession = Depends(get_session
         return {"sms": NOT_CONNECTED}
     if o["status"] == "ready" and o.get("fulfilment") == "delivery":
         line = "order {n} is on its way to you."
+    if o.get("fulfilment") == "donation":
+        if o["status"] != "paid":
+            return {"sms": "skipped"}
+        line = "thank you for your donation of {t} ({n})."
     shop, currency = await business(org_id)
     text = compose(shop, line.format(n=o["number"], t=money(int(o.get("total_cents") or 0), currency)))
     await set_org_context(session, org_id)
