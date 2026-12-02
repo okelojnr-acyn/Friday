@@ -121,6 +121,7 @@ func TestPeopleRolesLocationsAndTokens(t *testing.T) {
 		{asOwner, boss, `{"reports_to":"` + cashier + `"}`, 400}, // a loop: cashier -> lead -> boss
 		{asOwner, cashier, `{"reports_to":"` + cashier + `"}`, 400},
 		{asAdmin, cashier, `{"role":"owner"}`, 403},
+		{asAdmin, cashier, `{"role":"admin"}`, 403}, // admins are the owners' to make
 		{asAdmin, owner, `{"perms":["hr"]}`, 403},
 		{asOwner, owner, `{"role":"admin"}`, 400}, // the only owner
 		{asBoss, cashier, `{"perms":["hr"]}`, 403},
