@@ -82,6 +82,14 @@ retail systems do (Square, Shopify POS, Odoo) and the order of work.
      - stock per option at the till's store (after step 4).
 6. **Docs.** Update `Friday-Cloud-Labs/docs/FRIDAY-ORG-MODEL.md`, which still says "no route checks a role", and write the results into `LESSONS.md`.
 
+## 3b. What was built (2026-12-03)
+
+- Step 1 (#212): search, pages, `by-code`, `changes`. **No pg_trgm**: an app login may not create extensions, and a failed migration rolls the whole Friday update back. Searching within one org is fast enough through the org index.
+- **Step 2 dropped after measuring.** Photos are already shrunk to 512 px in the browser (on the box they average 22 KB, the largest 48 KB) and are cached on each device by version. Thumbnails would save ~15 KB per photo for a new column, a second upload and new routes.
+- Step 3 (#213): the till keeps an IndexedDB copy, syncs `changes` every minute, has a barcode table, draws 120 tiles at a time, uses `content-visibility`, and has a Photos / List switch. Tiles show no "from" when every option costs the same.
+- Step 4 (#214): **a sum over the ledger, not a `stock_levels` table.** A trigger-kept table's backfill can't see rows through FORCE RLS as the app login, and a sum can't drift. A covering index makes it an index-only scan. Store-limited people see their store's stock; `?location=` is checked against scope; `?carried=1` lists what moved through the store.
+- Step 5 (#215, #213): store managers' Inventory lists their store's goods (an "All products" switch), the table is the default above 100 products, and cards are smaller.
+
 ## 4. Load on the database (why this order)
 
 - Step 1 replaces "everything, every time" with indexed queries of 50 rows.
