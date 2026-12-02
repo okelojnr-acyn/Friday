@@ -192,7 +192,7 @@ async def test_pesapal_webhook_rejects_malformed_merchant_reference(client):
     assert resp.status_code == 400
 
 
-async def test_pesapal_hears_back_at_this_fridays_own_address(client, monkeypatch):
+async def test_pesapal_hears_back_at_this_fridays_own_address(client, principal, monkeypatch):
     """On any domain: the kernel tells the app where it is; Pesapal's IPN
     goes to <kernel>/external/webhooks/pesapal and the customer returns to
     the paid page."""
@@ -215,7 +215,8 @@ async def test_pesapal_hears_back_at_this_fridays_own_address(client, monkeypatc
     resp = await client.post("/pos/sales/pay-with-pesapal", json=await _pesapal_sale_body(), headers=headers)
     assert resp.status_code == 201, resp.text
     assert seen["ipn_url"] == "https://shop.example/kernel/external/webhooks/pesapal"
-    assert seen["callback_url"] == "https://shop.example/paid"
+    # Back to this Friday's /paid page, which asks Pesapal about this sale.
+    assert seen["callback_url"] == f"https://shop.example/paid?o={principal.org_id}&i={resp.json()['invoice_id']}"
 
 
 class _StatusPesapal:
