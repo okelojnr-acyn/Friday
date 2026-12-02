@@ -1112,3 +1112,11 @@
   padding: 0;
   background: none;
 }
+
+/* In the list, the option count and the in-order count sit in the row, not on the name. */
+.till-grid.is-list .till-tile-options,
+.till-grid.is-list .till-tile-count {
+  position: static;
+  flex: none;
+  order: 2;
+}

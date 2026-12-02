@@ -55,7 +55,11 @@ export function ProductTile({
         <span className="till-tile-blank">{product.name}</span>
       )}
       {count ? <span className="till-tile-count">{count}</span> : null}
-      {variants.length ? <span className="till-tile-options">{variants.length} options</span> : null}
+      {variants.length ? (
+        <span className="till-tile-options">
+          {variants.length} {variants.length === 1 ? "option" : "options"}
+        </span>
+      ) : null}
       <span className="till-tile-strip">
         {photo ? <span className="till-tile-name">{product.name}</span> : null}
         <span className="till-tile-meta">
