@@ -143,8 +143,12 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
   // that was pressed says it's working (owner: "buttons dim but nothing
   // says what's happening; errors must show where they belong").
   type Where = "access" | "telegram";
-  const [error, setError] = useState<{ where: Where; text: string } | null>(null);
-  const [notice, setNotice] = useState<{ where: Where; text: string } | null>(null);
+  const [error, setError] = useState<{ where: Where; text: string } | null>(
+    null,
+  );
+  const [notice, setNotice] = useState<{ where: Where; text: string } | null>(
+    null,
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [key, setKey] = useState<string | null>(null);
@@ -157,7 +161,12 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
         setData(d);
         setDraft(d.access);
       })
-      .catch((err) => setError({ where: "access", text: message(err, "Could not load Guss access") }));
+      .catch((err) =>
+        setError({
+          where: "access",
+          text: message(err, "Could not load Guss access"),
+        }),
+      );
   }
   useEffect(load, []);
 
@@ -167,7 +176,10 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
     if (waitingFrom === null) return;
     if (linkCount > waitingFrom) {
       setWaitingFrom(null);
-      setNotice({ where: "telegram", text: "Linked: Guss knows your Telegram now" });
+      setNotice({
+        where: "telegram",
+        text: "Linked: Guss knows your Telegram now",
+      });
       return;
     }
     const started = Date.now();
@@ -175,7 +187,10 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
       if (Date.now() - started > 120_000) {
         window.clearInterval(t);
         setWaitingFrom(null);
-        setError({ where: "telegram", text: "Not linked yet. Press Start in Guss, or send /link and enter the code below." });
+        setError({
+          where: "telegram",
+          text: "Not linked yet. Press Start in Guss, or send /link and enter the code below.",
+        });
         return;
       }
       load();
@@ -229,36 +244,43 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
 
   return (
     <Card style={{ marginBottom: 12 }}>
-      <div style={{ fontWeight: 500, marginBottom: 4 }}>Guss in your apps</div>
-      <p className="field-label" style={{ marginBottom: 12 }}>
-        What Guss may do in each app when someone talks to it. People act with
-        their own Friday role: owners and admins approve voids, members record
-        entries.
-      </p>
-      {messages("access")}
+      {/* What Guss may do is the owner's setting; everyone else only links their Telegram. */}
+      {canManage ? (
+        <>
+          <div style={{ fontWeight: 500, marginBottom: 4 }}>
+            Guss in your apps
+          </div>
+          <p className="field-label" style={{ marginBottom: 12 }}>
+            What Guss may do in each app when someone talks to it. People act
+            with their own Friday role: owners and admins approve voids, members
+            record entries.
+          </p>
+          {messages("access")}
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        {data.apps.map((app) => (
-          <FieldWrap key={app} label={app}>
-            <Select
-              value={draft[app] ?? "none"}
-              disabled={!canManage || busy !== null}
-              onChange={(e) =>
-                setDraft((d) => ({
-                  ...d,
-                  [app]: e.target.value as GussAccessLevel,
-                }))
-              }
-            >
-              {LEVELS.map((l) => (
-                <option key={l.value} value={l.value}>
-                  {l.label}
-                </option>
-              ))}
-            </Select>
-          </FieldWrap>
-        ))}
-      </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {data.apps.map((app) => (
+              <FieldWrap key={app} label={app}>
+                <Select
+                  value={draft[app] ?? "none"}
+                  disabled={!canManage || busy !== null}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      [app]: e.target.value as GussAccessLevel,
+                    }))
+                  }
+                >
+                  {LEVELS.map((l) => (
+                    <option key={l.value} value={l.value}>
+                      {l.label}
+                    </option>
+                  ))}
+                </Select>
+              </FieldWrap>
+            ))}
+          </div>
+        </>
+      ) : null}
       {canManage ? (
         <div
           style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}
@@ -321,7 +343,11 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
         </div>
         {messages("telegram")}
         {waitingFrom !== null ? (
-          <p className="field-label" role="status" style={{ margin: "0 0 10px" }}>
+          <p
+            className="field-label"
+            role="status"
+            style={{ margin: "0 0 10px" }}
+          >
             Waiting for you to press Start in Guss on Telegram…
           </p>
         ) : null}
@@ -356,13 +382,15 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
               {busy === "open" ? "Opening Telegram…" : "Link my Telegram"}
             </Button>
             <p className="field-label" style={{ margin: "6px 0 0" }}>
-              Opens @{data.bot_username} in Telegram; press Start there and you're linked.
+              Opens @{data.bot_username} in Telegram; press Start there and
+              you're linked.
             </p>
           </div>
         ) : null}
         <p className="field-label" style={{ marginBottom: 8 }}>
-          {data.bot_username ? "Or send" : "Send"} /link to your Guss bot and enter the 6-digit code here within 30
-          minutes. Pasting the whole message works too.
+          {data.bot_username ? "Or send" : "Send"} /link to your Guss bot and
+          enter the 6-digit code here within 30 minutes. Pasting the whole
+          message works too.
         </p>
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
           <FieldWrap label="Code">
@@ -373,7 +401,9 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
               value={code}
               // Digits only, the last 6: "Your code: 123 456" pastes fine.
               // (maxLength used to cut a pasted code before the spaces went.)
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(-6))}
+              onChange={(e) =>
+                setCode(e.target.value.replace(/\D/g, "").slice(-6))
+              }
               style={{ width: 120, letterSpacing: "0.15em" }}
             />
           </FieldWrap>
