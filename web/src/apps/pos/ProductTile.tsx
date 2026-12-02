@@ -32,6 +32,8 @@ export function ProductTile({
   const tint = categoryTint(category, categories);
   const priced = variants.length ? variants : [product];
   const from = Math.min(...priced.map((v) => v.price_cents));
+  // "from" only when the options really differ in price.
+  const varies = priced.some((v) => v.price_cents !== from);
   const stock = variants.length
     ? variants.filter((v) => v.track_inventory).reduce((s, v) => s + v.on_hand_qty, 0)
     : product.on_hand_qty;
@@ -58,7 +60,7 @@ export function ProductTile({
         {photo ? <span className="till-tile-name">{product.name}</span> : null}
         <span className="till-tile-meta">
           <span className="till-tile-price">
-            {variants.length ? <span className="till-tile-from">from </span> : null}
+            {variants.length && varies ? <span className="till-tile-from">from </span> : null}
             {formatMoney(from)}
             {per && per !== "pc" ? <span className="till-tile-from"> /{per}</span> : null}
           </span>

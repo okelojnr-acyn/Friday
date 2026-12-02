@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import init, { PosCart, PosOfflineQueue } from "./engine/friday_pos_engine";
 import { api, ApiError } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { fetchProductCatalog, shortWarning, type Product } from "../../lib/inventory";
+import { shortWarning, type Product } from "../../lib/inventory";
+import { lookupCode, savedCatalog, syncCatalog } from "../../lib/posCatalog";
 import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
 import type { PosRegister, PosShift } from "../../lib/posApi";
 import { listIntegrations } from "../../lib/integrations";
@@ -63,6 +64,8 @@ interface Sale {
 type ShelfProduct = Product;
 
 const QUEUE_STORAGE_KEY = "friday.pos.offline_queue";
+// Tiles drawn before "Show more" (thousands made every keystroke slow).
+const SHELF_PAGE = 120;
 
 /** The selling screen (owner's reference, 2026-11-15): the order with its
  * keypad on the left, the shelf on the right, payment full-screen. All
@@ -236,10 +239,42 @@ export function PosPage({
       setPendingCount(queueRef.current.len());
       setReady(true);
     });
-    fetchProductCatalog()
-      .then((p) => setProducts(p as ShelfProduct[]))
-      .catch((err) => setShelfError(err instanceof ApiError ? err.message : "Couldn't load the products; check the connection"));
   }, []);
+
+  // The catalogue: the till's saved copy at once (also offline), then only
+  // what changed, again every minute (stock sold at other tills).
+  const sinceRef = useRef<string | null>(null);
+  const productsRef = useRef<ShelfProduct[]>([]);
+  productsRef.current = products;
+  useEffect(() => {
+    const org = session?.orgId;
+    if (!org) return;
+    let live = true;
+    const sync = (cur: ShelfProduct[]) =>
+      syncCatalog(org, cur, sinceRef.current)
+        .then((s) => {
+          if (!live) return;
+          sinceRef.current = s.since;
+          setProducts(s.products as ShelfProduct[]);
+          setShelfError("");
+        })
+        .catch((err) => {
+          if (live && !cur.length) setShelfError(err instanceof ApiError ? err.message : "Couldn't load the products; check the connection");
+        });
+    void savedCatalog(org).then((saved) => {
+      if (!live) return;
+      if (saved) {
+        sinceRef.current = saved.since;
+        setProducts(saved.products as ShelfProduct[]);
+      }
+      void sync((saved?.products ?? []) as ShelfProduct[]);
+    });
+    const timer = window.setInterval(() => void sync(productsRef.current), 60_000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [session?.orgId]);
 
   // The cart follows the org's tax rule; when the settings arrive the
   // order is carried over into a cart with the right rate.
@@ -390,13 +425,21 @@ export function PosPage({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // A scan is one lookup in this table; a code the copy doesn't know (a
+  // product added a moment ago) is asked of the server once.
+  const byBarcode = useMemo(() => new Map(products.filter((p) => p.barcode).map((p) => [p.barcode, p])), [products]);
   useBarcodeScanner((code) => {
-    const match = products.find((p) => p.barcode && p.barcode === code);
+    const match = byBarcode.get(code);
     if (match) {
       if (!addProduct(match)) flash(`Scanned: ${match.name}`);
-    } else {
-      flash(`No product with barcode ${code}`);
+      return;
     }
+    void lookupCode(code).then((found) => {
+      if (!found) return flash(`No product with barcode ${code}`);
+      const p = found as ShelfProduct;
+      setProducts((cur) => (cur.some((c) => c.id === p.id) ? cur : [...cur, p]));
+      if (!addProduct(p)) flash(`Scanned: ${p.name}`);
+    });
   });
 
   async function syncPending() {
@@ -739,6 +782,26 @@ export function PosPage({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [products, search, category, variantsOf]);
+  // Draw a screenful at a time: thousands of tiles made every keystroke slow.
+  const [shelfLimit, setShelfLimit] = useState(SHELF_PAGE);
+  // Photos for a small shelf, a compact list for a big one; kept on this till.
+  const [shelfList, setShelfList] = useState(() => {
+    try {
+      return localStorage.getItem("friday.pos.shelf") === "list";
+    } catch {
+      return false;
+    }
+  });
+  const toggleShelfList = () =>
+    setShelfList((on) => {
+      try {
+        localStorage.setItem("friday.pos.shelf", on ? "photos" : "list");
+      } catch {
+        // private mode: lasts this visit
+      }
+      return !on;
+    });
+  useEffect(() => setShelfLimit(SHELF_PAGE), [search, category]);
   const [choosing, setChoosing] = useState<ShelfProduct | null>(null);
   // Owners and admins can add a product (photo, variants) from the till.
   const canManageProducts = session?.role === "owner" || session?.role === "admin";
@@ -913,6 +976,15 @@ export function PosPage({
             onKeyDown={(e) => e.key === "Escape" && (setSearch(""), e.currentTarget.blur())}
           />
         </label>
+        <button
+          type="button"
+          className="till-chip"
+          aria-pressed={shelfList}
+          onClick={() => toggleShelfList()}
+          title="Show products as photos or as a compact list"
+        >
+          {shelfList ? "List" : "Photos"}
+        </button>
         <button type="button" className="till-user" onClick={() => setMenuOpen((o) => !o)} aria-haspopup="menu" aria-label="Till menu">
           <Avatar label={initials(session?.email ?? "")} title={session?.email ?? ""} size={34} />
           <span style={{ fontSize: 22, lineHeight: 1 }}>☰</span>
@@ -1065,8 +1137,8 @@ export function PosPage({
                 </button>
               ))}
             </div>
-            <div className="till-grid">
-              {shelf.map((p) => {
+            <div className={`till-grid${shelfList ? " is-list" : ""}`}>
+              {shelf.slice(0, shelfLimit).map((p) => {
                 const variants = variantsOf.get(p.id) ?? [];
                 return (
                   <ProductTile
@@ -1116,6 +1188,16 @@ export function PosPage({
                 <div className="till-empty" style={{ gridColumn: "1 / -1" }}>
                   No products yet. Add them in Inventory, or import a list (Settings → Import).
                 </div>
+              ) : null}
+              {shelf.length > shelfLimit ? (
+                <button
+                  type="button"
+                  className="till-btn"
+                  style={{ gridColumn: "1 / -1" }}
+                  onClick={() => setShelfLimit((n) => n + SHELF_PAGE)}
+                >
+                  Show more ({shelf.length - shelfLimit} more)
+                </button>
               ) : null}
             </div>
           </section>
