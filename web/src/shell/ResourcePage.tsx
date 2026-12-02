@@ -4,6 +4,7 @@ import { fetchSchema } from "../lib/schema";
 import { appPath } from "./appNav";
 import { AppHint, useActiveNav } from "./AppFrame";
 import { listRecords, updateRecord } from "../lib/resourceApi";
+import { useAuth } from "../lib/auth";
 import type { RecordRow, ResourceSpec, ViewKind } from "../lib/types";
 import { ApiError } from "../lib/api";
 import { Button } from "../ui/Button";
@@ -51,7 +52,28 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
     setSearchParams(next, { replace: true });
     setStatus(null);
   }
-  const [productCards, setProductCards] = useState(true);
+  // Cards for a small catalogue, the table once it's big; the choice is kept on this device.
+  const [cardsChoice, setCardsChoice] = useState<boolean | null>(() => {
+    try {
+      const v = localStorage.getItem("friday.products.cards");
+      return v === null ? null : v === "1";
+    } catch {
+      return null;
+    }
+  });
+  const setProductCards = (on: boolean) => {
+    setCardsChoice(on);
+    try {
+      localStorage.setItem("friday.products.cards", on ? "1" : "0");
+    } catch {
+      // private mode: the choice lasts this visit
+    }
+  };
+  // A store manager sees what their store carries; "All products" for receiving something new.
+  const { session } = useAuth();
+  const storeOnly = session?.role === "branch_manager";
+  const [allProducts, setAllProducts] = useState(false);
+  const productCards = cardsChoice ?? (records?.length ?? 0) <= 100;
   // Fleets vehicles open on the hire board; an older Fleets (no hires)
   // keeps the table.
   const isVehicles = app === "fleets" && resource === "vehicle";
@@ -90,10 +112,11 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
   useEffect(() => {
     if (!spec) return;
     setView(spec.views.includes("kanban") ? "kanban" : "list");
-    listRecords(app, resource)
+    const carried = app === "inventory" && resource === "product" && storeOnly && !allProducts;
+    listRecords(app, resource, carried ? "carried=1" : "")
       .then(setRecords)
       .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load records"));
-  }, [spec, app, resource]);
+  }, [spec, app, resource, storeOnly, allProducts]);
 
   // A smart button links here as "?fieldName=recordId" (see SmartButtons.tsx)
   // -- e.g. a Project's "3 Tasks" button lands on /projects/task?project_id=...
@@ -221,6 +244,11 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
               <Button size="sm" className="btn-pill" variant={productCards ? "secondary" : "primary"} onClick={() => setProductCards(false)}>
                 Table
               </Button>
+              {storeOnly ? (
+                <Button size="sm" className="btn-pill" variant={allProducts ? "primary" : "secondary"} onClick={() => setAllProducts((v) => !v)}>
+                  {allProducts ? "All products" : "This store"}
+                </Button>
+              ) : null}
             </>
           ) : null}
           {isVehicles && hiresAvailable ? (
