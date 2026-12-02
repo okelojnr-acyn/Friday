@@ -1068,3 +1068,47 @@
 .till-lock-pad button:focus-visible {
   outline: 2px solid var(--accent);
 }
+
+/* Compact list: a big shelf reads as rows of name, price and stock. */
+.till-grid.is-list {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-auto-rows: auto;
+  gap: 6px;
+}
+.till-grid.is-list .till-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 12px;
+  contain-intrinsic-size: auto 52px;
+}
+.till-grid.is-list .till-tile-photo {
+  display: none;
+}
+.till-grid.is-list .till-tile-blank,
+.till-grid.is-list .till-tile-name {
+  position: static;
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.till-grid.is-list .till-tile-strip {
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: none;
+}

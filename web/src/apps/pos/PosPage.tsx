@@ -784,6 +784,23 @@ export function PosPage({
   }, [products, search, category, variantsOf]);
   // Draw a screenful at a time: thousands of tiles made every keystroke slow.
   const [shelfLimit, setShelfLimit] = useState(SHELF_PAGE);
+  // Photos for a small shelf, a compact list for a big one; kept on this till.
+  const [shelfList, setShelfList] = useState(() => {
+    try {
+      return localStorage.getItem("friday.pos.shelf") === "list";
+    } catch {
+      return false;
+    }
+  });
+  const toggleShelfList = () =>
+    setShelfList((on) => {
+      try {
+        localStorage.setItem("friday.pos.shelf", on ? "photos" : "list");
+      } catch {
+        // private mode: lasts this visit
+      }
+      return !on;
+    });
   useEffect(() => setShelfLimit(SHELF_PAGE), [search, category]);
   const [choosing, setChoosing] = useState<ShelfProduct | null>(null);
   // Owners and admins can add a product (photo, variants) from the till.
@@ -959,6 +976,15 @@ export function PosPage({
             onKeyDown={(e) => e.key === "Escape" && (setSearch(""), e.currentTarget.blur())}
           />
         </label>
+        <button
+          type="button"
+          className="till-chip"
+          aria-pressed={shelfList}
+          onClick={() => toggleShelfList()}
+          title="Show products as photos or as a compact list"
+        >
+          {shelfList ? "List" : "Photos"}
+        </button>
         <button type="button" className="till-user" onClick={() => setMenuOpen((o) => !o)} aria-haspopup="menu" aria-label="Till menu">
           <Avatar label={initials(session?.email ?? "")} title={session?.email ?? ""} size={34} />
           <span style={{ fontSize: 22, lineHeight: 1 }}>☰</span>
@@ -1111,7 +1137,7 @@ export function PosPage({
                 </button>
               ))}
             </div>
-            <div className="till-grid">
+            <div className={`till-grid${shelfList ? " is-list" : ""}`}>
               {shelf.slice(0, shelfLimit).map((p) => {
                 const variants = variantsOf.get(p.id) ?? [];
                 return (
