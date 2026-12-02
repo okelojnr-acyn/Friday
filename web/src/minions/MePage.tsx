@@ -1,4 +1,6 @@
 import { PhoneNotifications } from "./PhoneNotifications";
+import { GussAccessCard } from "../shell/GussAccessCard";
+import { gussStatus } from "../lib/guss";
 import { turnOffPush } from "../lib/phonePush";
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
@@ -27,6 +29,17 @@ export function MePage() {
       .then(setLocations)
       .catch(() => {});
   }, []);
+  const [gussOn, setGussOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    gussStatus()
+      .then((g) => live && setGussOn(g.connected))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
   if (!session) return null;
   const where =
     !me || me.locations.includes("*")
@@ -68,6 +81,12 @@ export function MePage() {
       ) : null}
 
       <PhoneNotifications />
+      {/* Everyone links their own Telegram here (Guss), not in Apps & Integrations. */}
+      {gussOn ? (
+        <section className="card card-padded">
+          <GussAccessCard canManage={false} />
+        </section>
+      ) : null}
       <section
         className="card card-padded"
         style={{ display: "grid", gap: 10 }}

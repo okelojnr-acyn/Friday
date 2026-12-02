@@ -203,11 +203,11 @@ func (h *Handlers) Access(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// SetAccess (PUT /guss/access, admins): {"access": {"inventory": "write", ...}}.
+// SetAccess (PUT /guss/access, the owner): {"access": {"inventory": "write", ...}}.
 func (h *Handlers) SetAccess(w http.ResponseWriter, r *http.Request) {
 	c, _ := auth.FromContext(r.Context())
-	if !isAdmin(c) {
-		writeError(w, http.StatusForbidden, "only owners and admins can change Guss's access")
+	if c.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only the owner changes what Guss may do")
 		return
 	}
 	var body struct {
@@ -237,12 +237,12 @@ func (h *Handlers) SetAccess(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"access": body.Access})
 }
 
-// NewServiceKey (POST /guss/service-key, admins): a new key for Guss,
+// NewServiceKey (POST /guss/service-key, the owner): a new key for Guss,
 // shown once; the old one stops working.
 func (h *Handlers) NewServiceKey(w http.ResponseWriter, r *http.Request) {
 	c, _ := auth.FromContext(r.Context())
-	if !isAdmin(c) {
-		writeError(w, http.StatusForbidden, "only owners and admins can create Guss's key")
+	if c.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only the owner creates Guss's key")
 		return
 	}
 	secret, err := randomHex(24)

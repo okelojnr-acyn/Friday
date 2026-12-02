@@ -271,8 +271,11 @@ func requireAdmin(w http.ResponseWriter, r *http.Request) (*auth.Claims, bool) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return nil, false
 	}
-	if !(claims.Role == "owner" || claims.Role == "admin") {
-		http.Error(w, "requires admin or owner", http.StatusForbidden)
+	// Keys and provider accounts are the owner's (owner rule 2026-12-03):
+	// admins and staff connect their own accounts, they don't see or
+	// change the business's.
+	if claims.Role != "owner" {
+		http.Error(w, "only the owner manages integrations and their keys", http.StatusForbidden)
 		return nil, false
 	}
 	return claims, true

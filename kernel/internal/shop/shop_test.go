@@ -142,13 +142,20 @@ func TestShopKeysAndPublicCatalog(t *testing.T) {
 	}
 	h.counts = nil
 
-	r := httptest.NewRequest("DELETE", "/orgs/shop-keys/"+key.ID, nil)
-	r.SetPathValue("id", key.ID)
-	r = r.WithContext(auth.WithClaims(r.Context(), &auth.Claims{OrgID: orgID, Role: "admin"}))
-	rw := httptest.NewRecorder()
-	h.Revoke(rw, r)
-	if rw.Code != 204 {
-		t.Fatalf("revoke: %d", rw.Code)
+	// Keys are the owner's: an admin can't revoke one (owner rule 2026-12-03).
+	revoke := func(role string) int {
+		r := httptest.NewRequest("DELETE", "/orgs/shop-keys/"+key.ID, nil)
+		r.SetPathValue("id", key.ID)
+		r = r.WithContext(auth.WithClaims(r.Context(), &auth.Claims{OrgID: orgID, Role: role}))
+		rw := httptest.NewRecorder()
+		h.Revoke(rw, r)
+		return rw.Code
+	}
+	if code := revoke("admin"); code != 403 {
+		t.Fatalf("an admin revoked a key: %d", code)
+	}
+	if code := revoke("owner"); code != 204 {
+		t.Fatalf("revoke: %d", code)
 	}
 	if w := get("/public/catalog?key="+key.Key, ""); w.Code != 401 {
 		t.Fatalf("revoked key still works: %d", w.Code)
