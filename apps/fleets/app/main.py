@@ -171,7 +171,7 @@ async def list_vehicles(
     session: AsyncSession = Depends(get_org_session),
 ):
     rows = await session.execute(select(Vehicle).where(Vehicle.org_id == _org(principal)).order_by(Vehicle.name))
-    return [v for v in rows.scalars().all() if _sees(scope, principal, v)]
+    return [v for v in rows.scalars().all() if _sees_vehicle(scope, principal, v)]
 
 
 @vehicles_router.post("", response_model=VehicleOut, status_code=201)
@@ -215,7 +215,7 @@ def _driver_email(fields: dict) -> None:
         fields["driver_email"] = m.group(1).lower() if m else ""
 
 
-def _sees(scope: Scope, principal: Principal, v: Vehicle) -> bool:
+def _sees_vehicle(scope: Scope, principal: Principal, v: Vehicle) -> bool:
     """Owners and admins: the whole fleet. A branch manager or team leader:
     their stores' machines and those with no store yet. A driver or hire
     attendant: the one assigned to them, the machines at their place, and
@@ -233,7 +233,7 @@ async def _get_owned_vehicle(
     session: AsyncSession, principal: Principal, vehicle_id: uuid.UUID, scope: Scope | None = None
 ) -> Vehicle:
     vehicle = await session.get(Vehicle, vehicle_id)
-    if vehicle is None or str(vehicle.org_id) != principal.org_id or (scope and not _sees(scope, principal, vehicle)):
+    if vehicle is None or str(vehicle.org_id) != principal.org_id or (scope and not _sees_vehicle(scope, principal, vehicle)):
         raise HTTPException(404, "vehicle not found")
     return vehicle
 
@@ -243,7 +243,7 @@ async def _visible_ids(session: AsyncSession, principal: Principal, scope: Scope
     if scope.kind == "all" or "*" in scope.locs:
         return None
     rows = (await session.execute(select(Vehicle).where(Vehicle.org_id == _org(principal)))).scalars().all()
-    return [v.id for v in rows if _sees(scope, principal, v)]
+    return [v.id for v in rows if _sees_vehicle(scope, principal, v)]
 
 
 @vehicles_router.get("/{vehicle_id}", response_model=VehicleOut)
@@ -566,7 +566,7 @@ async def _lock_vehicle(
     vehicle = await session.scalar(
         select(Vehicle).where(Vehicle.id == vehicle_id, Vehicle.org_id == _org(principal)).with_for_update()
     )
-    if vehicle is None or (scope and not _sees(scope, principal, vehicle)):
+    if vehicle is None or (scope and not _sees_vehicle(scope, principal, vehicle)):
         raise HTTPException(404, "vehicle not found")
     return vehicle
 
