@@ -255,7 +255,10 @@ async def settle_pesapal_sale(session: AsyncSession, org_id: str, invoice: Invoi
     scoped to `org_id`; this commits when it changes anything."""
     if invoice.status != "pending":
         return  # already resolved -- IPN delivery can repeat
-    if invoice.pesapal_tracking_id and invoice.pesapal_tracking_id != tracking_id:
+    # Only the order Friday itself opened for this sale: anyone can call the
+    # IPN, and Pesapal's COMPLETED for some other (cheap, real) order must
+    # never settle this invoice. Not stored yet means not settleable yet.
+    if not invoice.pesapal_tracking_id or invoice.pesapal_tracking_id != tracking_id:
         log.warning("pesapal %s is not the order sale %s waits on", tracking_id, invoice.number)
         return
 
@@ -298,6 +301,53 @@ async def settle_pesapal_sale(session: AsyncSession, org_id: str, invoice: Invoi
         # "PENDING", "REVERSED", or anything unrecognized: left "pending" --
         # Pesapal may call the IPN again as the status changes.
         await session.commit()
+
+
+_last_return_check: dict[str, float] = {}
+
+
+@external_router.get("/return-status")
+async def return_status(o: str, i: str, session: AsyncSession = Depends(get_session)):
+    """What the /paid page shows after a checkout: "paid", "failed" or
+    "pending", worked out by asking the provider itself (the same settle
+    paths the webhooks use), never from anything in the return URL. Answers
+    nothing else about the invoice. Public: the payer isn't a Friday user;
+    the ids are unguessable and only say paid or not."""
+    try:
+        org_id, invoice_id = str(uuid.UUID(o)), str(uuid.UUID(i))
+    except ValueError:
+        raise HTTPException(404, "not found")
+    await set_org_context(session, org_id)
+    inv = await session.get(Invoice, uuid.UUID(invoice_id))
+    if inv is None or str(inv.org_id) != org_id:
+        raise HTTPException(404, "not found")
+    if inv.status not in ("paid", "void"):
+        # One provider call per invoice every few seconds, however often the page asks.
+        now = datetime.now(UTC).timestamp()
+        if now - _last_return_check.get(invoice_id, 0) >= 4:
+            _last_return_check[invoice_id] = now
+            try:
+                if inv.pay_request_ref:
+                    await settle_pay_request(session, org_id, invoice_id, inv.pay_request_ref)
+                elif inv.paystack_reference:
+                    await settle_paystack(session, org_id, invoice_id, inv.paystack_reference)
+                    config = await get_integration_config(org_id, "paystack")
+                    if inv.status not in ("paid", "void") and config.get("secret_key"):
+                        state = (await PaystackProvider(config).verify(inv.paystack_reference))["status"]
+                        if state in ("failed", "abandoned", "reversed"):
+                            return {"status": "failed"}
+                elif inv.pesapal_tracking_id:
+                    config = await get_integration_config(org_id, "pesapal")
+                    if config.get("consumer_key"):
+                        await settle_pesapal_sale(session, org_id, inv, inv.pesapal_tracking_id, config)
+            except Exception as exc:  # the provider is down: say pending, the webhook still settles it
+                log.warning("return status %s: %s", invoice_id, exc)
+            inv = await session.get(Invoice, uuid.UUID(invoice_id), populate_existing=True)
+    if inv.status == "paid":
+        return {"status": "paid"}
+    if inv.status == "void":
+        return {"status": "failed"}
+    return {"status": "pending"}
 
 
 # A Minions payout's transfer reference (minions main._transfer_reference).

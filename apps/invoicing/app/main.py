@@ -1018,7 +1018,7 @@ async def pay_with_pesapal(
         "merchant_reference": f"{principal.org_id}:{invoice.id}",
         # Pesapal tells Friday at ipn_url; the customer comes back to the paid page.
         "ipn_url": ipn_url,
-        "callback_url": paid_page() or ipn_url,
+        "callback_url": paid_page(principal.org_id, str(invoice.id)) or ipn_url,
         "description": f"POS sale {invoice.number}",
         "email": principal.email,
     }

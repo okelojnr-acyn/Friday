@@ -299,3 +299,34 @@ async def test_the_ipn_address_is_registered_once_per_business(client, monkeypat
     for _ in range(2):
         assert (await client.post("/pos/sales/pay-with-pesapal", json=await _pesapal_sale_body())).status_code == 201
     assert seen == [None, "IPN_1"]
+
+
+async def test_pesapal_ipn_cannot_settle_a_sale_with_another_orders_tracking_id(client, principal, monkeypatch):
+    """Anyone can call the IPN. A real, completed tracking id from some other
+    order must not pay a sale whose own tracking id isn't stored (yet)."""
+
+    async def fake_config(org_id, provider):
+        return {"consumer_key": "ck", "consumer_secret": "cs"}
+
+    class NoIdPesapal:
+        def __init__(self, config):
+            pass
+
+        async def create_payment_intent(self, amount_cents, currency, metadata):
+            return {"id": "", "redirect_url": "https://pay.pesapal.com/checkout/x"}
+
+        async def get_transaction_status(self, order_tracking_id):
+            return "COMPLETED"  # true for the attacker's own cheap order
+
+    monkeypatch.setattr("app.main.get_integration_config", fake_config)
+    monkeypatch.setattr("friday_common.public.get_settings", lambda: _settings_with_public_url())
+    monkeypatch.setattr("app.main.PesapalProvider", NoIdPesapal)
+    monkeypatch.setattr("app.webhooks.get_integration_config", fake_config)
+    monkeypatch.setattr("app.webhooks.PesapalProvider", NoIdPesapal)
+    invoice_id = (await client.post("/pos/sales/pay-with-pesapal", json=await _pesapal_sale_body(1000))).json()["invoice_id"]
+
+    await client.get(
+        "/external/webhooks/pesapal",
+        params={"OrderTrackingId": "ot_someone_else", "OrderMerchantReference": f"{principal.org_id}:{invoice_id}"},
+    )
+    assert (await client.get(f"/pos/sales/{invoice_id}/status")).json()["status"] == "pending"

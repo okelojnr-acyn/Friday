@@ -47,6 +47,7 @@ def paystack(monkeypatch):
     monkeypatch.setattr("app.paystack_pay.get_integration_config", _config)
     monkeypatch.setattr("app.paystack_pay.PaystackProvider", FakePaystack)
     monkeypatch.setattr("app.webhooks.get_integration_config", _config)
+    monkeypatch.setattr("app.webhooks.PaystackProvider", FakePaystack)
     # Each test polls back to back; the pause between checks is tested below.
     monkeypatch.setattr("app.main._verify_gap", lambda age: 0)
     monkeypatch.setattr("app.paystack_pay.LINK_CHECK_GAPS", (0, 0))
@@ -593,3 +594,43 @@ async def test_a_donation_is_paid_without_vat_on_channel_donation(client, princi
     assert paid and paid[0]["channel"] == "donation" and paid[0]["vat_cents"] == 0
     sale = [p for t, p in events if t == "invoicing.pos_sale.recorded"]
     assert sale and sale[0]["shop_order_id"] == body["order_id"] and sale[0]["lines"] == []
+
+
+async def test_return_page_shows_what_paystack_says(client, principal, paystack, monkeypatch):
+    """The /paid page never claims a payment: cancelled or failed shows as
+    failed, an M-Pesa prompt still waiting as pending, and only Paystack's
+    own success settles the invoice."""
+    inv = (
+        await client.post(
+            "/invoices",
+            json={"currency": "KES", "lines": [{"description": "Order", "quantity": 1, "unit_price_cents": 5000}]},
+        )
+    ).json()
+    assert (await client.post(f"/invoices/{inv['id']}/paystack-link")).status_code == 201
+    ref = paystack["started"][-1][2]["reference"]
+    checks: dict = {}
+    monkeypatch.setattr("app.webhooks._last_return_check", checks)
+
+    async def status():
+        checks.clear()  # skip the few-seconds pause between provider checks
+        r = await client.get("/external/webhooks/return-status", params={"o": principal.org_id, "i": inv["id"]})
+        assert r.status_code == 200, r.text
+        return r.json()["status"]
+
+    assert await status() == "failed"  # abandoned: the shopper went back without paying
+    paystack["verified"][ref] = {"status": "ongoing", "amount": 0, "currency": "", "channel": ""}
+    assert await status() == "pending"  # M-Pesa prompt not answered yet
+    paystack["verified"][ref] = {"status": "failed", "amount": 0, "currency": "", "channel": ""}
+    assert await status() == "failed"  # card declined
+    assert (await client.get(f"/invoices/{inv['id']}")).json()["status"] != "paid"
+    paystack["verified"][ref] = {"status": "success", "amount": 5000, "currency": "KES", "channel": "card"}
+    assert await status() == "paid"
+    assert (await client.get(f"/invoices/{inv['id']}")).json()["status"] == "paid"
+
+
+async def test_return_status_answers_nothing_for_unknown_ids(client, principal, paystack):
+    import uuid as _uuid
+
+    for o, i in [("x", "y"), (principal.org_id, str(_uuid.uuid4())), (str(_uuid.uuid4()), str(_uuid.uuid4()))]:
+        r = await client.get("/external/webhooks/return-status", params={"o": o, "i": i})
+        assert r.status_code == 404

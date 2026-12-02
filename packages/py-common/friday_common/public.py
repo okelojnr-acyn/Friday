@@ -61,11 +61,14 @@ def webhook_url(provider: str) -> str:
     return f"{base}/external/webhooks/{provider}" if base else ""
 
 
-def paid_page() -> str:
-    """Where a customer lands after paying a link or checkout: a plain
-    "payment received" page on this Friday, not the provider account's default."""
+def paid_page(org_id: str = "", invoice_id: str = "") -> str:
+    """Where a customer lands after a checkout, paid or not: this Friday's
+    /paid page, which asks the provider (through invoicing's return-status)
+    what really happened, never the provider account's default page."""
     base = web_url()
-    return f"{base}/paid" if base else ""
+    if not base:
+        return ""
+    return f"{base}/paid?o={org_id}&i={invoice_id}" if org_id and invoice_id else f"{base}/paid"
 
 
 def forward_targets(config: dict) -> list[str]:
