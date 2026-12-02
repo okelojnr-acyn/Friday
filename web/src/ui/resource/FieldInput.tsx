@@ -2,6 +2,7 @@ import { PickInput } from "./PickInput";
 import type { FieldSpec } from "../../lib/types";
 import { Checkbox, Input, Select, Textarea } from "../Field";
 import { PersonInput, ReferenceInput } from "./ReferenceInput";
+import { LocationInput } from "./LocationInput";
 
 interface FieldInputProps {
   field: FieldSpec;
@@ -97,6 +98,8 @@ export function FieldInput({ field, value, onChange }: FieldInputProps) {
       return <PersonInput field={field} value={value} onChange={onChange} />;
     case "pick":
       return <PickInput field={field} value={value} onChange={onChange} />;
+    case "location":
+      return <LocationInput value={value} onChange={onChange} />;
     case "text":
     default:
       return (

@@ -25,6 +25,8 @@ FieldType = Literal[
     # vehicle's driver). `reference`: comma-separated sources, each
     # "app.resource" or "people:<job>" (people with that job).
     "pick",
+    # One of the business's stores (kernel locations), stored by its id.
+    "location",
 ]
 
 

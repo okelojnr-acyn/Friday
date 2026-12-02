@@ -16,6 +16,7 @@ export type FieldType =
   | "email"
   | "person"
   | "pick"
+  | "location"
   | "phone";
 
 export interface FieldSpec {
