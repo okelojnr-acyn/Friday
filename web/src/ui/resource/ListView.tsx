@@ -134,7 +134,7 @@ export function ListView({ spec, records, onRowClick, filtered, emptyAction }: L
   }
 
   return (
-    <div className="card" style={{ overflowX: "auto" }}>
+    <div className="card table-scroll">
       <table className="table">
         <thead>
           <tr>
