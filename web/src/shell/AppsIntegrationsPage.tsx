@@ -59,7 +59,9 @@ function ItemIcon({ item }: { item: Item }) {
  * old Apps table and Settings > Integrations. */
 export function AppsIntegrationsPage() {
   const { session } = useAuth();
-  const canManage = session?.role === "owner" || session?.role === "admin";
+  // Integrations and their keys are the owner's (owner rule 2026-12-03);
+  // admins and staff connect their own accounts on their Minions page.
+  const canManage = session?.role === "owner";
   const [params, setParams] = useSearchParams();
   const [apps, setApps] = useState<AppCatalogEntry[] | null>(null);
   const [connected, setConnected] = useState<Set<string>>(new Set());
