@@ -40,6 +40,12 @@ def paystack(monkeypatch):
             state["refunds"].append((reference, amount_cents))
             return {"status": True}
 
+        def verify_webhook_signature(self, payload, signature):
+            # The real check: only the API calls are faked.
+            from friday_common.integrations import PaystackProvider as Real
+
+            return Real({"secret_key": SECRET}).verify_webhook_signature(payload, signature)
+
         async def verify(self, reference):
             state.setdefault("verify_calls", []).append(reference)
             return state["verified"].get(reference, {"status": "abandoned", "amount": 0, "currency": "", "channel": ""})
