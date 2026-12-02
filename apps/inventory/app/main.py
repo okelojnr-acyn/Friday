@@ -4,7 +4,7 @@ import uuid
 from decimal import Decimal
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from friday_common.importer import ImportBatch, ImportField, ImportTarget, import_router
 from friday_common import (
     first_delivery,
@@ -21,7 +21,7 @@ from friday_common import (
     set_org_context,
 )
 from friday_common.access import Scope, approvers_for, require, require_place, spending_policy
-from sqlalchemy import func, select, text
+from sqlalchemy import case, func, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .etims import router as etims_router
@@ -231,16 +231,102 @@ async def purchase_unit_for(
     return (unit.id if unit else None), (unit.abbreviation or unit.name if unit else ""), f
 
 
+def _like(term: str) -> str:
+    """`term` as a literal inside LIKE (its % and _ don't match anything)."""
+    return term.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+
+
 @products_router.get("", response_model=list[ProductOut])
 async def list_products(
+    q: str = "",
+    category: str = "",
+    limit: int = Query(0, ge=0, le=200),
+    after: uuid.UUID | None = None,
     principal: Principal = Depends(get_current_principal),
     _scope: Scope = Depends(require("stock.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
-    rows = await session.execute(
-        select(Product).where(Product.org_id == _org(principal)).order_by(Product.name)
-    )
-    return rows.scalars().all()
+    """Products in name order (docs/PRODUCTS-AT-SCALE-PLAN.md, step 1).
+    No `limit`: every product (older clients). `limit`: one page, after the
+    product `after`. `q`: the best `limit` (50) matches on name, variant, SKU
+    or an exact barcode, names that start with it first."""
+    org = _org(principal)
+    stmt = select(Product).where(Product.org_id == org)
+    if category:
+        stmt = stmt.where(Product.category == category)
+    term = q.strip()
+    if term:
+        t = _like(term.lower())
+        hay = func.lower(Product.name + " " + Product.variant_name + " " + Product.sku)
+        stmt = stmt.where(or_(hay.like(f"%{t}%", escape="\\"), Product.barcode == term))
+        starts = case((func.lower(Product.name).like(f"{t}%", escape="\\"), 0), else_=1)
+        stmt = stmt.order_by(starts, func.lower(Product.name), Product.id).limit(limit or 50)
+        return (await session.execute(stmt)).scalars().all()
+    stmt = stmt.order_by(func.lower(Product.name), Product.id)
+    if after:
+        last = await session.get(Product, after)
+        if last is not None and last.org_id == org:
+            stmt = stmt.where(tuple_(func.lower(Product.name), Product.id) > tuple_(func.lower(last.name), last.id))
+    if limit:
+        stmt = stmt.limit(limit)
+    return (await session.execute(stmt)).scalars().all()
+
+
+@products_router.get("/by-code/{code}", response_model=ProductOut)
+async def product_by_code(
+    code: str,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("stock.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """A scanned barcode (or a typed SKU): the till asks only when its own
+    copy of the catalogue doesn't know the code."""
+    c = code.strip()
+    if not c:
+        raise HTTPException(404, "no product with that code")
+    row = (
+        await session.execute(
+            select(Product)
+            .where(Product.org_id == _org(principal), or_(Product.barcode == c, Product.sku == c))
+            .order_by(Product.barcode != c)  # a barcode match beats a SKU match
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, f"no product with barcode or SKU {c}")
+    return row
+
+
+@products_router.get("/changes")
+async def product_changes(
+    since: datetime | None = None,
+    after: uuid.UUID | None = None,
+    limit: int = Query(500, ge=1, le=1000),
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("stock.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Products changed since (`since`, `after`), oldest change first: the
+    till's local catalogue syncs with this instead of reloading everything.
+    `total` lets the till notice products that were removed (an undone
+    import) and reload in full; the till asks again from a little before its
+    last `next`, so a change committed late isn't missed."""
+    org = _org(principal)
+    stmt = select(Product).where(Product.org_id == org)
+    if since is not None:
+        if after is not None:
+            stmt = stmt.where(tuple_(Product.updated_at, Product.id) > tuple_(since, after))
+        else:
+            stmt = stmt.where(Product.updated_at >= since)
+    rows = (await session.execute(stmt.order_by(Product.updated_at, Product.id).limit(limit))).scalars().all()
+    total = (await session.execute(select(func.count()).select_from(Product).where(Product.org_id == org))).scalar_one()
+    last = rows[-1] if rows else None
+    return {
+        "products": [ProductOut.model_validate(p).model_dump(mode="json") for p in rows],
+        "next": {"since": last.updated_at.isoformat(), "after": str(last.id)} if last else None,
+        "more": len(rows) == limit,
+        "total": total,
+    }
 
 
 def _product_fields(body: ProductCreate) -> dict:
