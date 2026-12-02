@@ -125,6 +125,10 @@ func (m *Members) SetRole(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "only an owner makes someone an owner", http.StatusForbidden)
 		return
 	}
+	if req.Role == "admin" && claims.Role != "owner" {
+		http.Error(w, "only an owner makes someone an admin", http.StatusForbidden)
+		return
+	}
 
 	ctx := r.Context()
 	var currentRole string
@@ -135,6 +139,12 @@ func (m *Members) SetRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Owners and admins are the owners' to change: an admin manages the
+	// people below them, never an owner or another admin.
+	if (currentRole == "owner" || currentRole == "admin") && claims.Role != "owner" {
+		http.Error(w, "only an owner changes an owner's or an admin's role", http.StatusForbidden)
+		return
+	}
 	if currentRole == "owner" && req.Role != "owner" {
 		count, err := m.ownerCount(r, claims.OrgID)
 		if err != nil {
@@ -177,6 +187,10 @@ func (m *Members) Remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if (currentRole == "owner" || currentRole == "admin") && claims.Role != "owner" {
+		http.Error(w, "only an owner removes an owner or an admin", http.StatusForbidden)
+		return
+	}
 	if currentRole == "owner" {
 		count, err := m.ownerCount(r, claims.OrgID)
 		if err != nil {

@@ -75,8 +75,8 @@ type KeyView struct {
 
 func owner(w http.ResponseWriter, r *http.Request) (*auth.Claims, bool) {
 	c, ok := auth.FromContext(r.Context())
-	if !ok || c.Via != "" || (c.Role != "owner" && c.Role != "admin") {
-		writeError(w, http.StatusForbidden, "only owners and admins manage shop keys")
+	if !ok || c.Via != "" || c.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only the owner manages shop keys")
 		return nil, false
 	}
 	return c, true
