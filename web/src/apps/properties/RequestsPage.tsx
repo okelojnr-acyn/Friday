@@ -5,7 +5,8 @@ import { P, type RentRequest, type Unit } from "../../lib/properties";
 import { Button } from "../../ui/Button";
 import { FieldWrap, Input, Select, Textarea } from "../../ui/Field";
 import { Modal } from "../../ui/Modal";
-import { fullDate } from "../../ui/resource/fieldFormat";
+import { useOrgSettings } from "../../lib/orgSettings";
+import { amountInputToCents, centsToAmountInput, fullDate } from "../../ui/resource/fieldFormat";
 import "./properties.css";
 
 const TABS: [RentRequest["status"], string][] = [
@@ -96,6 +97,7 @@ export function RequestsPage() {
               {r.wanted_at ? ` · wants ${fullDate(r.wanted_at)}` : ""}
             </p>
             {r.note ? <p className="props-note">{r.note}</p> : null}
+            {r.kind === "repair" && r.cost_cents !== undefined ? <RepairCost request={r} /> : null}
             <div className="props-inline">
               {r.phone ? (
                 <a className="btn btn-secondary btn-sm" href={`tel:${r.phone}`}>
@@ -196,5 +198,42 @@ function AddRequest({ units, onClose, onDone }: { units: Unit[]; onClose: () => 
         {error ? <p role="alert" className="props-error">{error}</p> : null}
       </form>
     </Modal>
+  );
+}
+
+/** What a repair cost; once it's done, it comes off the landlord's statement. */
+function RepairCost({ request }: { request: RentRequest }) {
+  const { currency } = useOrgSettings();
+  const [value, setValue] = useState(request.cost_cents ? centsToAmountInput(request.cost_cents) : "");
+  const [saved, setSaved] = useState(request.cost_cents ?? 0);
+  const [note, setNote] = useState("");
+  async function save() {
+    const cents = amountInputToCents(value);
+    if (cents === saved) return;
+    try {
+      await api.patch(`${P}/requests/${request.id}`, { cost_cents: cents });
+      setSaved(cents);
+      setNote("Saved.");
+    } catch (err) {
+      setNote(msg(err));
+    }
+  }
+  return (
+    <div className="props-inline">
+      <FieldWrap label={`Repair cost (${currency})`}>
+        <Input
+          name="cost"
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder="0…"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={() => void save()}
+        />
+      </FieldWrap>
+      <span role="status" aria-live="polite" className="field-label">
+        {note}
+      </span>
+    </div>
   );
 }

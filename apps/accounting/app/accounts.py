@@ -52,6 +52,8 @@ DEFAULT_ACCOUNTS = (
     ("5000", "Cost of Goods Sold", "expense"),
     # Stock written off or found missing at a count (plan 20.2 #1).
     ("5100", "Stock losses", "expense"),
+    # An agent's rent paid over to landlords (Properties statements).
+    ("5200", "Paid to landlords", "expense"),
     ("6000", "Salary Expense", "expense"),
     # The employer's own NSSF and Housing Levy share, on top of salaries.
     ("6010", "Employer payroll contributions", "expense"),

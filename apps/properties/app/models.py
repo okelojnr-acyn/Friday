@@ -48,6 +48,9 @@ class Unit(Base):
     tags: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     landlord_name: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    landlord_email: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The agent's cut of the rent collected, in basis points (1000 = 10%).
+    commission_bp: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -99,5 +102,21 @@ class Request(Base):
     wanted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(8), nullable=False, default="new")
+    # What a repair cost; a done repair comes off its landlord's statement.
+    cost_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LandlordPayout(Base):
+    """A month's rent paid over to a landlord ("Mark paid to landlord")."""
+
+    __tablename__ = "landlord_payouts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    landlord_name: Mapped[str] = mapped_column(Text, nullable=False)
+    month: Mapped[date] = mapped_column(Date, nullable=False)
+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    method: Mapped[str] = mapped_column(Text, nullable=False, default="bank_transfer")
+    paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

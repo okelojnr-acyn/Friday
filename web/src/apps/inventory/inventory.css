@@ -75,10 +75,10 @@
   border: 1px solid var(--border);
   border-bottom: 4px solid var(--tile-bar);
   box-shadow: 0 1px 2px rgba(20, 16, 8, 0.05), var(--glass-edge);
-  transition: transform 120ms ease, box-shadow 120ms ease;
+  transition: box-shadow 120ms ease;
 }
+/* Shadow only (no lift): a moving card flickers under the pointer while the grid scrolls. */
 .inv-card:hover {
-  transform: translateY(-2px);
   box-shadow: 0 10px 24px -12px rgba(20, 16, 8, 0.3), var(--glass-edge);
 }
 .inv-card-photo {

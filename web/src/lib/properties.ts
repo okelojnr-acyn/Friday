@@ -43,6 +43,9 @@ export interface Unit {
   tags: string[];
   description: string;
   landlord_name: string;
+  /** Older Properties don't send these. */
+  landlord_email?: string;
+  commission_bp?: number;
   photos: Photo[];
   lease: Lease | null;
 }
@@ -61,6 +64,8 @@ export interface RentRequest {
   wanted_at: string | null;
   note: string;
   status: "new" | "booked" | "done";
+  /** A repair's cost (older Properties don't send it). */
+  cost_cents?: number;
   created_at: string;
 }
 /** The parts of Invoicing's invoice the Rent screen reads. */
@@ -121,6 +126,37 @@ export function rentRows(leases: Lease[], units: Unit[], bills: Bill[], now = ne
   }
   // Who owes most lately first, then everyone else by unit.
   return rows.sort((a, b) => b.days_late - a.days_late || b.owed_cents - a.owed_cents || a.lease.tenant_name.localeCompare(b.lease.tenant_name));
+}
+
+/** A landlord's month (Properties' POST /statements). */
+export interface Statement {
+  landlord_name: string;
+  email: string;
+  month: string;
+  units: { unit_id: string; title: string; collected_cents: number; commission_bp: number; commission_cents: number }[];
+  repairs: { title: string; note: string; cost_cents: number }[];
+  collected_cents: number;
+  commission_cents: number;
+  repairs_cents: number;
+  owed_cents: number;
+  paid: { amount_cents: number; method: string; paid_at: string } | null;
+}
+
+/** Rent collected per lease in a month ("2026-11", the viewer's calendar):
+ * the payments on its bills, which is what Statements sends Properties. */
+export function collectedInMonth(bills: Bill[], month: string): { lease_id: string; cents: number }[] {
+  const [y, m] = month.split("-").map(Number);
+  const start = new Date(y, m - 1, 1).getTime();
+  const end = new Date(y, m, 1).getTime();
+  const by = new Map<string, number>();
+  for (const b of bills) {
+    if (b.source !== "properties" || !b.source_ref) continue;
+    for (const p of b.payments) {
+      const t = new Date(p.received_at).getTime();
+      if (t >= start && t < end) by.set(b.source_ref, (by.get(b.source_ref) ?? 0) + p.amount_cents);
+    }
+  }
+  return [...by].map(([lease_id, cents]) => ({ lease_id, cents }));
 }
 
 /** Splits a payment over the unpaid bills, oldest first. */

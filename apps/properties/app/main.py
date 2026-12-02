@@ -20,6 +20,9 @@ marked "Show on website", their photos, and viewing requests from the site.
 import hashlib
 import uuid
 from datetime import UTC, date, datetime
+from html import escape as html_escape
+
+import httpx
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request as HttpRequest, Response
 from friday_common import (
@@ -27,6 +30,7 @@ from friday_common import (
     create_app,
     first_delivery,
     get_current_principal,
+    get_integration_config,
     get_org_session,
     get_session,
     publish_event,
@@ -35,11 +39,13 @@ from friday_common import (
 )
 from friday_common.access import Scope, require
 from friday_common.clock import business_tz, local_date, local_midnight
+from friday_common.integrations import IntegrationConfigUnavailable, ResendProvider
+from friday_common.settings import get_settings
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import REQUEST_KINDS, REQUEST_STATUSES, UNIT_KINDS, Lease, Property, Request, Unit, UnitPhoto
+from .models import REQUEST_KINDS, REQUEST_STATUSES, UNIT_KINDS, LandlordPayout, Lease, Property, Request, Unit, UnitPhoto
 
 app = create_app("friday-properties")
 
@@ -76,6 +82,8 @@ class UnitIn(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=20)
     description: str = Field(default="", max_length=4000)
     landlord_name: str = Field(default="", max_length=120)
+    landlord_email: str = Field(default="", max_length=200, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    commission_bp: int = Field(default=0, ge=0, le=10_000)
 
 
 class UnitPatch(BaseModel):
@@ -90,6 +98,8 @@ class UnitPatch(BaseModel):
     tags: list[str] | None = Field(default=None, max_length=20)
     description: str | None = Field(default=None, max_length=4000)
     landlord_name: str | None = Field(default=None, max_length=120)
+    landlord_email: str | None = Field(default=None, max_length=200, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    commission_bp: int | None = Field(default=None, ge=0, le=10_000)
 
 
 class LetIn(BaseModel):
@@ -122,7 +132,8 @@ class RequestIn(BaseModel):
 
 
 class RequestPatch(BaseModel):
-    status: str
+    status: str | None = None
+    cost_cents: int | None = Field(default=None, ge=0)
 
 
 class ViewingIn(BaseModel):
@@ -170,6 +181,8 @@ def _unit_out(unit: Unit, prop: Property, photos: list, lease: Lease | None) -> 
         "tags": unit.tags,
         "description": unit.description,
         "landlord_name": unit.landlord_name,
+        "landlord_email": unit.landlord_email,
+        "commission_bp": unit.commission_bp,
         "photos": photos,
         "lease": _lease_out(lease) if lease else None,
     }
@@ -524,6 +537,7 @@ def _request_out(r: Request) -> dict:
         "wanted_at": r.wanted_at,
         "note": r.note,
         "status": r.status,
+        "cost_cents": r.cost_cents,
         "created_at": r.created_at,
     }
 
@@ -597,14 +611,232 @@ async def move_request(
     _scope: Scope = Depends(require(WRITE)),
     session: AsyncSession = Depends(get_org_session),
 ):
-    if body.status not in REQUEST_STATUSES:
+    if body.status is not None and body.status not in REQUEST_STATUSES:
         raise HTTPException(422, f"status must be one of {REQUEST_STATUSES}")
     req = await session.get(Request, request_id)
     if req is None or req.org_id != _org(principal):
         raise HTTPException(404, "request not found")
-    req.status, req.updated_at = body.status, datetime.now(UTC)
+    if body.status is not None:
+        req.status = body.status
+    if body.cost_cents is not None:
+        if req.kind != "repair":
+            raise HTTPException(422, "only a repair has a cost")
+        req.cost_cents = body.cost_cents
+    req.updated_at = datetime.now(UTC)
     await session.commit()
     return _request_out(req)
+
+
+# --- landlord statements (agents) ---------------------------------------
+#
+# Rent collected is Invoicing's (payments on the lease bills), so the Rent
+# screen sends what each lease paid in the month; commission, repairs and
+# payouts are this app's. One function does the sums for the screen, the
+# email and the payout, so the three always agree.
+
+PAYOUT_METHODS = ("bank_transfer", "mpesa", "cash")
+
+
+class Collected(BaseModel):
+    lease_id: uuid.UUID
+    cents: int = Field(ge=0)
+
+
+class StatementsIn(BaseModel):
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    collected: list[Collected] = Field(default_factory=list, max_length=5000)
+
+
+class SendIn(StatementsIn):
+    landlord_name: str = Field(min_length=1, max_length=120)
+    email: str = Field(max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class PayoutIn(StatementsIn):
+    landlord_name: str = Field(min_length=1, max_length=120)
+    method: str = "bank_transfer"
+
+
+def _month(text_: str) -> tuple[date, date]:
+    first = date(int(text_[:4]), int(text_[5:7]), 1)
+    nxt = date(first.year + first.month // 12, first.month % 12 + 1, 1)
+    return first, nxt
+
+
+async def _statements(session: AsyncSession, org: uuid.UUID, body: StatementsIn) -> list[dict]:
+    """Per landlord for the month: each unit's rent collected and the
+    commission on it, done repairs' costs, and what's owed to them."""
+    first, nxt = _month(body.month)
+    tz = await business_tz(str(org))
+    start, end = local_midnight(first, tz), local_midnight(nxt, tz)
+    paid: dict[uuid.UUID, int] = {}
+    for c in body.collected:
+        paid[c.lease_id] = paid.get(c.lease_id, 0) + c.cents
+    rows = (
+        await session.execute(
+            select(Unit, Property)
+            .join(Property, Property.id == Unit.property_id)
+            .where(Unit.org_id == org, Unit.landlord_name != "")
+            .order_by(Unit.landlord_name, Property.name, Unit.label)
+        )
+    ).all()
+    leases = (await session.execute(select(Lease).where(Lease.org_id == org, Lease.id.in_(paid)))).scalars() if paid else []
+    by_unit: dict[uuid.UUID, int] = {}
+    for lease in leases:
+        by_unit[lease.unit_id] = by_unit.get(lease.unit_id, 0) + paid[lease.id]
+    repairs = (
+        await session.execute(
+            select(Request).where(
+                Request.org_id == org, Request.kind == "repair", Request.status == "done", Request.cost_cents > 0,
+                Request.updated_at >= start, Request.updated_at < end,
+            )
+        )
+    ).scalars()
+    repairs_by_unit: dict[uuid.UUID, list[Request]] = {}
+    for r in repairs:
+        repairs_by_unit.setdefault(r.unit_id, []).append(r)
+    payouts = {
+        p.landlord_name: p
+        for p in (
+            await session.execute(select(LandlordPayout).where(LandlordPayout.org_id == org, LandlordPayout.month == first))
+        ).scalars()
+    }
+    out: dict[str, dict] = {}
+    for unit, prop in rows:
+        s = out.setdefault(
+            unit.landlord_name,
+            {"landlord_name": unit.landlord_name, "email": "", "month": body.month, "units": [], "repairs": [],
+             "collected_cents": 0, "commission_cents": 0, "repairs_cents": 0},
+        )
+        s["email"] = s["email"] or unit.landlord_email
+        collected = by_unit.get(unit.id, 0)
+        commission = (collected * unit.commission_bp + 5_000) // 10_000  # rounded to the nearest cent
+        s["units"].append({"unit_id": str(unit.id), "title": _title(unit, prop), "collected_cents": collected,
+                           "commission_bp": unit.commission_bp, "commission_cents": commission})
+        s["collected_cents"] += collected
+        s["commission_cents"] += commission
+        for r in repairs_by_unit.get(unit.id, []):
+            s["repairs"].append({"title": _title(unit, prop), "note": r.note, "cost_cents": r.cost_cents})
+            s["repairs_cents"] += r.cost_cents
+    for s in out.values():
+        s["owed_cents"] = s["collected_cents"] - s["commission_cents"] - s["repairs_cents"]
+        p = payouts.get(s["landlord_name"])
+        s["paid"] = {"amount_cents": p.amount_cents, "method": p.method, "paid_at": p.paid_at} if p else None
+    return list(out.values())
+
+
+async def _business(org_id: str) -> tuple[str, str]:
+    """The business's name and currency (the kernel's, as Invoicing asks)."""
+    settings = get_settings()
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(
+                f"{settings.kernel_internal_url}/orgs/{org_id}/time-zone",
+                headers={"Authorization": f"Bearer {settings.kernel_events_token}"},
+            )
+            resp.raise_for_status()
+            body = resp.json()
+        return str(body.get("name") or ""), str(body.get("currency") or "")
+    except (httpx.HTTPError, ValueError):
+        return "", ""
+
+
+async def _statement(session: AsyncSession, principal: Principal, body: SendIn | PayoutIn) -> dict:
+    for s in await _statements(session, _org(principal), body):
+        if s["landlord_name"] == body.landlord_name.strip():
+            return s
+    raise HTTPException(404, "no units name that landlord")
+
+
+@router.post("/statements")
+async def statements(
+    body: StatementsIn,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(READ)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Rent > Statements: one per landlord for the month."""
+    return await _statements(session, _org(principal), body)
+
+
+def _statement_html(s: dict, business: str, money) -> str:
+    esc = html_escape
+    rows = "".join(
+        f"<tr><td>{esc(u['title'])}</td><td align='right'>{money(u['collected_cents'])}</td>"
+        f"<td align='right'>{money(u['commission_cents'])}</td></tr>"
+        for u in s["units"]
+    )
+    repairs = "".join(
+        f"<tr><td>{esc(r['title'])}: {esc(r['note'] or 'repair')}</td><td align='right'>{money(r['cost_cents'])}</td></tr>"
+        for r in s["repairs"]
+    )
+    return (
+        f"<p>Dear {esc(s['landlord_name'])},</p><p>Your statement for {s['month']} from {esc(business)}.</p>"
+        "<table cellpadding='6' style='border-collapse:collapse'><tr><th align='left'>Unit</th>"
+        f"<th align='right'>Rent collected</th><th align='right'>Commission</th></tr>{rows}</table>"
+        + (f"<p>Repairs</p><table cellpadding='6'>{repairs}</table>" if repairs else "")
+        + f"<p>Rent collected: {money(s['collected_cents'])}<br>Commission: {money(s['commission_cents'])}<br>"
+        f"Repairs: {money(s['repairs_cents'])}<br><strong>Owed to you: {money(s['owed_cents'])}</strong></p>"
+        + (f"<p>Paid to you: {money(s['paid']['amount_cents'])}.</p>" if s["paid"] else "")
+    )
+
+
+@router.post("/statements/send")
+async def send_statement(
+    body: SendIn,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Emails the landlord their statement, the way Invoicing sends
+    invoices (the business's Resend)."""
+    s = await _statement(session, principal, body)
+    try:
+        config = await get_integration_config(principal.org_id, "resend")
+    except IntegrationConfigUnavailable:
+        config = {}
+    if not config.get("api_key"):
+        raise HTTPException(409, "connect email (Resend) in Integrations to send statements")
+    business, currency = await _business(principal.org_id)
+    html = _statement_html(s, business, lambda c: f"{currency} {c / 100:,.2f}")
+    try:
+        await ResendProvider(config).send(body.email.strip(), f"Statement for {body.month} · {business}", html)
+    except Exception as exc:  # noqa: BLE001 -- the provider's own message helps the owner fix it
+        raise HTTPException(502, f"the email didn't go: {exc}") from exc
+    return {"sent_to": body.email.strip()}
+
+
+@router.post("/payouts", status_code=201)
+async def pay_landlord(
+    body: PayoutIn,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """"Mark paid to landlord": records the month's payout (what's owed)
+    once; Accounting books the money out."""
+    if body.method not in PAYOUT_METHODS:
+        raise HTTPException(422, f"method must be one of {PAYOUT_METHODS}")
+    s = await _statement(session, principal, body)
+    if s["paid"]:
+        raise HTTPException(409, "already marked paid for this month")
+    if s["owed_cents"] <= 0:
+        raise HTTPException(422, "nothing is owed to this landlord for the month")
+    payout = LandlordPayout(
+        org_id=_org(principal), landlord_name=s["landlord_name"], month=_month(body.month)[0],
+        amount_cents=s["owed_cents"], method=body.method, paid_at=datetime.now(UTC),
+    )
+    session.add(payout)
+    await session.flush()
+    await publish_event(
+        "properties.landlord.paid",
+        principal.org_id,
+        {"payout_id": str(payout.id), "landlord_name": payout.landlord_name, "month": body.month,
+         "amount_cents": payout.amount_cents, "method": payout.method},
+        session=session,
+    )
+    await session.commit()
+    return {**s, "paid": {"amount_cents": payout.amount_cents, "method": payout.method, "paid_at": payout.paid_at}}
 
 
 # --- the website (shop token only) ------------------------------------
