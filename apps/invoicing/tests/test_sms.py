@@ -186,7 +186,7 @@ async def test_shop_orders_text_the_shopper_once_per_state(client, principal, ke
     hook = "/internal/webhooks/shop-order-sms"
     r = await client.post(hook, json=shop_event(principal, "placed"), headers=kernel_auth_header)
     assert r.status_code == 200 and r.json() == {"sms": "sent"}
-    assert texts == [("+254712345678", "Duka: thanks for order 1001 of KES 1,200.00. We'll text you once it's paid.")]
+    assert texts == [("+254712345678", "Duka: order 1001 of KES 1,200.00 received, not paid yet. We'll text you once your payment is confirmed.")]
 
     again = await client.post(hook, json=shop_event(principal, "placed"), headers=kernel_auth_header)
     assert again.json() == {"sms": "duplicate"} and len(texts) == 1, "a repeat isn't texted again"

@@ -162,7 +162,7 @@ def _ready(config: dict, phone: str) -> str:
 
 
 SHOP_LINES = {
-    "placed": "thanks for order {n} of {t}. We'll text you once it's paid.",
+    "placed": "order {n} of {t} received, not paid yet. We'll text you once your payment is confirmed.",
     "paid": "order {n} is paid ({t}). We're getting it ready.",
     "ready": "order {n} is ready to collect.",
     "cancelled": "order {n} is cancelled. If you paid, the money is coming back to you.",

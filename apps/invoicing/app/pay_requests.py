@@ -77,7 +77,7 @@ async def start(session: AsyncSession, org_id: str, inv: Invoice) -> str:
     due_days = max(0, (inv.due_at - datetime.now(UTC)).days) if inv.due_at else 7
     ipn_url = webhook_url("pesapal")
     metadata = {"org_id": org_id, "invoice_id": str(inv.id), "merchant_reference": reference,
-                "callback_url": paid_page(), "ipn_url": ipn_url}
+                "callback_url": paid_page(org_id, str(inv.id)), "ipn_url": ipn_url}
     stored_ipn = await pesapal_ipn_id(session, org_id, client.consumer_key, ipn_url) if name == "pesapal" else ""
     if stored_ipn:
         metadata["ipn_id"] = stored_ipn

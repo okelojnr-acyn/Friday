@@ -98,7 +98,9 @@ def kenyan_phone(raw: str) -> str:
     return "+254" + m.group(1)
 
 
-async def _initialize(org_id: str, reference: str, amount_cents: int, currency: str, email: str, description: str) -> str:
+async def _initialize(
+    org_id: str, reference: str, amount_cents: int, currency: str, email: str, description: str, invoice_id: str = ""
+) -> str:
     config = await paystack_config(org_id)
     email = receipt_email(config, "", email) if not email else email
     try:
@@ -107,7 +109,7 @@ async def _initialize(org_id: str, reference: str, amount_cents: int, currency: 
             currency,
             # Back to this Friday's paid page, not the Paystack account's default
             # (an account shared with another system would send them there).
-            {"reference": reference, "email": email, "org_id": org_id, "description": description, "callback_url": paid_page()},
+            {"reference": reference, "email": email, "org_id": org_id, "description": description, "callback_url": paid_page(org_id, invoice_id)},
         )
     except (httpx.HTTPError, RuntimeError, ValueError) as exc:
         raise HTTPException(502, f"Could not start Paystack checkout: {exc}") from exc
@@ -123,7 +125,7 @@ async def start_checkout(
     config = await paystack_config(org_id)
     email = receipt_email(config, customer_email, fallback_email)
     reference = new_reference(org_id, invoice.id)
-    url = await _initialize(org_id, reference, amount_cents, invoice.currency, email, description)
+    url = await _initialize(org_id, reference, amount_cents, invoice.currency, email, description, str(invoice.id))
     invoice.paystack_reference = reference
     return url
 
