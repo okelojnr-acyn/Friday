@@ -240,6 +240,12 @@ func (p *People) UpdatePerson(w http.ResponseWriter, r *http.Request) {
 		peopleError(w, http.StatusForbidden, "only an owner changes another owner")
 		return
 	}
+	// Admins are the owners' to manage (role audit 2026-12-03): an admin
+	// manages the people below them, not another admin.
+	if c.Role == "admin" && current == "admin" && target != c.Subject {
+		peopleError(w, http.StatusForbidden, "only an owner changes another admin")
+		return
+	}
 
 	if req.Role != nil {
 		role := *req.Role
@@ -249,6 +255,10 @@ func (p *People) UpdatePerson(w http.ResponseWriter, r *http.Request) {
 		}
 		if role == "owner" && c.Role != "owner" {
 			peopleError(w, http.StatusForbidden, "only an owner makes someone an owner")
+			return
+		}
+		if role == "admin" && c.Role != "owner" && current != "admin" {
+			peopleError(w, http.StatusForbidden, "only an owner makes someone an admin")
 			return
 		}
 		if current == "owner" && role != "owner" {
