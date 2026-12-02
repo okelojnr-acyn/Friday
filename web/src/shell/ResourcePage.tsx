@@ -5,6 +5,7 @@ import { appPath } from "./appNav";
 import { AppHint, useActiveNav } from "./AppFrame";
 import { listRecords, updateRecord } from "../lib/resourceApi";
 import { useAuth } from "../lib/auth";
+import { useBarcodeScanner } from "../lib/useBarcodeScanner";
 import type { RecordRow, ResourceSpec, ViewKind } from "../lib/types";
 import { ApiError } from "../lib/api";
 import { Button } from "../ui/Button";
@@ -74,6 +75,14 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
   const storeOnly = session?.role === "branch_manager";
   const [allProducts, setAllProducts] = useState(false);
   const productCards = cardsChoice ?? (records?.length ?? 0) <= 100;
+  // Scanning a product's barcode in Inventory opens it (keyboard-wedge scanner, no setup).
+  useBarcodeScanner(
+    (code) => {
+      const hit = (records ?? []).find((r) => r["barcode"] === code || r["sku"] === code);
+      if (hit) setEditing(hit);
+    },
+    app === "inventory" && resource === "product" && editing === null && !bulkAdding,
+  );
   // Fleets vehicles open on the hire board; an older Fleets (no hires)
   // keeps the table.
   const isVehicles = app === "fleets" && resource === "vehicle";

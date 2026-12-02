@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useBarcodeScanner } from "../../lib/useBarcodeScanner";
 import { api, ApiError } from "../../lib/api";
 import { fetchProductCatalog, type Product } from "../../lib/inventory";
 import { localDay } from "../../lib/localTime";
@@ -61,6 +62,23 @@ export function StockTakePage() {
   const diffs = useMemo(() => countDiffs(products ?? [], counted), [products, counted]);
   const typed = Object.values(counted).filter((v) => v.trim() !== "").length;
   const net = diffs.reduce((t, d) => t + d.value, 0);
+  // A scanner counts: each scan adds one to that product (keyboard-wedge, no setup).
+  const [scanned, setScanned] = useState<string | null>(null);
+  useBarcodeScanner(
+    (code) => {
+      const p = (products ?? []).find((x) => x.barcode === code || x.sku === code);
+      if (!p) {
+        setScanned(`No product with barcode ${code}`);
+        return;
+      }
+      setCounted((c) => {
+        const n = (Number.parseFloat(c[p.id] ?? "") || 0) + 1;
+        setScanned(`${p.name}: ${n} counted`);
+        return { ...c, [p.id]: String(n) };
+      });
+    },
+    !reviewing,
+  );
   const shown = (products ?? []).filter((p) => !query || `${p.name} ${p.sku} ${p.barcode}`.toLowerCase().includes(query.toLowerCase()));
 
   async function post() {
@@ -99,6 +117,11 @@ export function StockTakePage() {
           <AppHint />
         </div>
       </div>
+      {scanned ? (
+        <p role="status" aria-live="polite" className="field-label" style={{ margin: "0 0 10px" }}>
+          {scanned}
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" style={{ color: "var(--danger)" }}>
           {error}
