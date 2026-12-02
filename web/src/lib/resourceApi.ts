@@ -13,8 +13,8 @@ const UPDATE_PATH_OVERRIDES: Record<string, (base: string, id: string) => string
   "inventory.purchase_order": (base, id) => `${base}/${id}/status`,
 };
 
-export function listRecords(app: string, resourceName: string): Promise<RecordRow[]> {
-  return api.cached<RecordRow[]>(resourceBasePath(app, resourceName), SHORT);
+export function listRecords(app: string, resourceName: string, query = ""): Promise<RecordRow[]> {
+  return api.cached<RecordRow[]>(resourceBasePath(app, resourceName) + (query ? `?${query}` : ""), SHORT);
 }
 
 export async function createRecord(
