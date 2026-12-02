@@ -58,7 +58,8 @@ func (m *Mail) Deliver(ctx context.Context, eventID, orgID, typ string, payload 
 	}
 	switch o.Status {
 	case "placed":
-		subject, line = "We've got your order "+o.Number, "Thanks for your order of "+total+". We'll be in touch once it's paid."
+		// Sent before any payment: it must never read like a confirmation.
+		subject, line = "Order "+o.Number+" received, not paid yet", "Thanks for your order of "+total+". It isn't paid yet: you'll get another email once your payment is confirmed."
 	case "paid":
 		subject, line = "Order "+o.Number+" is paid", "We've received "+total+" and are getting your order ready."
 	case "ready":
