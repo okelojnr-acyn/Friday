@@ -231,6 +231,45 @@ async def purchase_unit_for(
     return (unit.id if unit else None), (unit.abbreviation or unit.name if unit else ""), f
 
 
+def _here(scope: Scope, location: uuid.UUID | None) -> list[uuid.UUID] | None:
+    """Whose stock a product list shows: the location asked for (if the
+    person may see it), a store-limited person's own locations, or None for
+    the whole business (owners and admins)."""
+    if location is not None:
+        require_place(scope, location, "that location")
+        return [location]
+    if scope.kind == "all" or "*" in scope.locs:
+        return None
+    return [uuid.UUID(x) for x in scope.locs if x != "*"]
+
+
+async def _stock_at(session: AsyncSession, org: uuid.UUID, locs: list[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
+    """Each product's stock at those locations, from the ledger."""
+    if not locs:
+        return {}
+    rows = await session.execute(
+        text(
+            "SELECT m.product_id, SUM(m.qty_delta) FROM stock_moves m JOIN warehouses w ON w.id = m.warehouse_id "
+            "WHERE m.org_id = :org AND w.location_id = ANY(:locs) GROUP BY m.product_id"
+        ),
+        {"org": org, "locs": locs},
+    )
+    return {pid: qty for pid, qty in rows.all()}
+
+
+async def _as_seen(session: AsyncSession, org: uuid.UUID, here: list[uuid.UUID] | None, rows) -> list[ProductOut]:
+    """Products for the response; with `here`, on_hand_qty is the stock at
+    those locations (a store manager or a till sees their store, not the
+    business total). Built as ProductOut: the ORM rows are never changed."""
+    out = [ProductOut.model_validate(p) for p in rows]
+    if here is not None:
+        at = await _stock_at(session, org, here)
+        for o in out:
+            if o.track_inventory:
+                o.on_hand_qty = at.get(o.id, Decimal(0))
+    return out
+
+
 def _like(term: str) -> str:
     """`term` as a literal inside LIKE (its % and _ don't match anything)."""
     return term.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
@@ -242,8 +281,10 @@ async def list_products(
     category: str = "",
     limit: int = Query(0, ge=0, le=200),
     after: uuid.UUID | None = None,
+    location: uuid.UUID | None = None,
+    carried: bool = False,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("stock.read")),
+    scope: Scope = Depends(require("stock.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """Products in name order (docs/PRODUCTS-AT-SCALE-PLAN.md, step 1).
@@ -251,9 +292,18 @@ async def list_products(
     product `after`. `q`: the best `limit` (50) matches on name, variant, SKU
     or an exact barcode, names that start with it first."""
     org = _org(principal)
+    here = _here(scope, location)
     stmt = select(Product).where(Product.org_id == org)
     if category:
         stmt = stmt.where(Product.category == category)
+    if carried and here:
+        # What this store carries: anything moved through its warehouses, and services.
+        moved = (
+            select(StockMove.product_id)
+            .join(Warehouse, Warehouse.id == StockMove.warehouse_id)
+            .where(StockMove.org_id == org, Warehouse.location_id.in_(here))
+        )
+        stmt = stmt.where(or_(Product.track_inventory.is_(False), Product.id.in_(moved)))
     term = q.strip()
     if term:
         t = _like(term.lower())
@@ -261,7 +311,7 @@ async def list_products(
         stmt = stmt.where(or_(hay.like(f"%{t}%", escape="\\"), Product.barcode == term))
         starts = case((func.lower(Product.name).like(f"{t}%", escape="\\"), 0), else_=1)
         stmt = stmt.order_by(starts, func.lower(Product.name), Product.id).limit(limit or 50)
-        return (await session.execute(stmt)).scalars().all()
+        return await _as_seen(session, org, here, (await session.execute(stmt)).scalars().all())
     stmt = stmt.order_by(func.lower(Product.name), Product.id)
     if after:
         last = await session.get(Product, after)
@@ -269,14 +319,14 @@ async def list_products(
             stmt = stmt.where(tuple_(func.lower(Product.name), Product.id) > tuple_(func.lower(last.name), last.id))
     if limit:
         stmt = stmt.limit(limit)
-    return (await session.execute(stmt)).scalars().all()
+    return await _as_seen(session, org, here, (await session.execute(stmt)).scalars().all())
 
 
 @products_router.get("/by-code/{code}", response_model=ProductOut)
 async def product_by_code(
     code: str,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("stock.read")),
+    scope: Scope = Depends(require("stock.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """A scanned barcode (or a typed SKU): the till asks only when its own
@@ -284,17 +334,18 @@ async def product_by_code(
     c = code.strip()
     if not c:
         raise HTTPException(404, "no product with that code")
+    org = _org(principal)
     row = (
         await session.execute(
             select(Product)
-            .where(Product.org_id == _org(principal), or_(Product.barcode == c, Product.sku == c))
+            .where(Product.org_id == org, or_(Product.barcode == c, Product.sku == c))
             .order_by(Product.barcode != c)  # a barcode match beats a SKU match
             .limit(1)
         )
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(404, f"no product with barcode or SKU {c}")
-    return row
+    return (await _as_seen(session, org, _here(scope, None), [row]))[0]
 
 
 @products_router.get("/changes")
@@ -302,8 +353,9 @@ async def product_changes(
     since: datetime | None = None,
     after: uuid.UUID | None = None,
     limit: int = Query(500, ge=1, le=1000),
+    location: uuid.UUID | None = None,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("stock.read")),
+    scope: Scope = Depends(require("stock.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """Products changed since (`since`, `after`), oldest change first: the
@@ -322,7 +374,7 @@ async def product_changes(
     total = (await session.execute(select(func.count()).select_from(Product).where(Product.org_id == org))).scalar_one()
     last = rows[-1] if rows else None
     return {
-        "products": [ProductOut.model_validate(p).model_dump(mode="json") for p in rows],
+        "products": [o.model_dump(mode="json") for o in await _as_seen(session, org, _here(scope, location), rows)],
         "next": {"since": last.updated_at.isoformat(), "after": str(last.id)} if last else None,
         "more": len(rows) == limit,
         "total": total,

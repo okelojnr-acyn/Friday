@@ -54,3 +54,28 @@ async def test_purchasing_needs_the_job(client, as_principal, principal):
     viewer = replace(principal, role="viewer")
     as_principal(viewer)
     assert (await client.get("/purchase_orders")).status_code == 200
+
+
+async def test_a_store_sees_its_own_stock(client, as_principal, principal):
+    """Products at scale, step 4: a store-limited person sees their store's
+    stock; owners see the total, or one store when they ask."""
+    admin = replace(principal, role="admin")
+    as_principal(admin)
+    west = (await client.post("/warehouses", json={"name": "West", "location_id": WEST})).json()
+    east = (await client.post("/warehouses", json={"name": "East", "location_id": EAST})).json()
+    rice = (await client.post("/products", json={"name": "Rice", "price_cents": 100})).json()
+    salt = (await client.post("/products", json={"name": "Salt", "price_cents": 50})).json()
+    await client.post(f"/products/{rice['id']}/adjust-stock", json={"delta": 5, "reason": "received", "warehouse_id": west["id"]})
+    await client.post(f"/products/{rice['id']}/adjust-stock", json={"delta": 7, "reason": "received", "warehouse_id": east["id"]})
+    await client.post(f"/products/{salt['id']}/adjust-stock", json={"delta": 3, "reason": "received", "warehouse_id": east["id"]})
+
+    qty = lambda rows: {r["name"]: float(r["on_hand_qty"]) for r in rows}  # noqa: E731
+    assert qty((await client.get("/products")).json()) == {"Rice": 12, "Salt": 3}
+    assert qty((await client.get("/products", params={"location": WEST})).json()) == {"Rice": 5, "Salt": 0}
+
+    manager = replace(principal, role="branch_manager", locs=(WEST,))
+    as_principal(manager)
+    assert qty((await client.get("/products")).json()) == {"Rice": 5, "Salt": 0}
+    assert qty((await client.get("/products", params={"carried": 1})).json()) == {"Rice": 5}  # Salt never came to West
+    assert (await client.get("/products", params={"location": EAST})).status_code == 403
+    assert float((await client.get("/products/changes")).json()["products"][0]["on_hand_qty"]) in (5, 0)
