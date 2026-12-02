@@ -8,7 +8,7 @@ import (
 )
 
 // Storefront is the online store's look (core.orgs.storefront), set on
-// Store settings and handed to the store kit as its brand tokens.
+// Store settings and handed to the business website (GET /public/storefront).
 type Storefront struct {
 	StoreName   string `json:"store_name"`
 	Tagline     string `json:"tagline"`
@@ -23,8 +23,8 @@ type Storefront struct {
 	Corners string `json:"corners"`
 }
 
-// StoreFonts are Google Fonts the store kit can load; a short list keeps
-// every pairing readable and the kit's font loading fixed.
+// StoreFonts are Google Fonts the website can load; a short list keeps
+// every pairing readable and the site's font loading fixed.
 var StoreFonts = []string{
 	"Inter", "DM Sans", "Manrope", "Plus Jakarta Sans", "Work Sans", "Nunito", "Poppins", "Outfit",
 	"Fraunces", "Playfair Display", "Lora", "DM Serif Display", "Space Grotesk", "Sora", "Lexend",

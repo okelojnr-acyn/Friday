@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import { KERNEL_URL } from "./runtimeConfig";
+import { loadSession } from "./session";
 import { useAuth } from "./auth";
 import { browserTimeZone } from "./localTime";
 
@@ -156,4 +158,27 @@ export async function saveOrgSettings(patch: Partial<Omit<OrgSettings, "name">>)
   const s = await api.put<OrgSettings>("/orgs/settings", patch);
   current = s;
   return s;
+}
+
+/** The logo upload (kernel PUT/DELETE /orgs/storefront/logo): PNG, JPEG or
+ * WebP up to 2 MB, kept as is (a logo's transparency matters). Answers
+ * the logo's public URL; an older kernel answers 404. */
+export const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+export const LOGO_MAX_BYTES = 2 << 20;
+
+export async function sendLogo(file: File | null): Promise<string> {
+  const token = loadSession()?.token;
+  const res = await fetch(`${KERNEL_URL}/orgs/storefront/logo`, {
+    method: file ? "PUT" : "DELETE",
+    body: file,
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(file ? { "Content-Type": file.type } : {}),
+    },
+  }).catch(() => {
+    throw new ApiError(0, "Can't reach the Friday server");
+  });
+  const body = (await res.json().catch(() => ({}))) as { logo_url?: string; error?: string };
+  if (!res.ok) throw new ApiError(res.status, body.error ?? res.statusText);
+  return body.logo_url ?? "";
 }
