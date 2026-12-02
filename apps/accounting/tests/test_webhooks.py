@@ -632,3 +632,18 @@ async def test_a_paid_donation_is_income_under_donations(client, kernel_auth_hea
     assert by_account[await _account_id(client, "4900")]["credit_cents"] == 100000
     assert by_account[await _account_id(client, "1030")]["debit_cents"] == 100000
     assert await _account_id(client, "4000") not in by_account
+
+async def test_rent_paid_to_a_landlord_is_money_out_once(client, kernel_auth_header, principal):
+    body = {
+        "id": str(uuid.uuid4()),
+        "org_id": principal.org_id,
+        "payload": {"payout_id": str(uuid.uuid4()), "landlord_name": "Mzee Kamau", "month": "2026-11",
+                    "amount_cents": 5_175_001, "method": "mpesa"},
+    }
+    for _ in range(2):
+        assert (await client.post("/internal/webhooks/landlord-paid", headers=kernel_auth_header, json=body)).status_code == 204
+    entries = [e for e in await _journal_entries(client) if e["source"] == "properties"]
+    assert len(entries) == 1
+    by_account = {line["account_id"]: line for line in entries[0]["lines"]}
+    assert by_account[await _account_id(client, "5200")]["debit_cents"] == 5_175_001
+    assert by_account[await _account_id(client, "1020")]["credit_cents"] == 5_175_001

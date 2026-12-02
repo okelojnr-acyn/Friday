@@ -594,6 +594,44 @@ async def till_paid_out(body: dict, session: AsyncSession = Depends(get_session)
     await session.commit()
 
 
+@webhooks_router.post("/landlord-paid", dependencies=[Depends(require_kernel_token)], status_code=204)
+async def landlord_paid(body: dict, session: AsyncSession = Depends(get_session)):
+    """Subscribed to properties.landlord.paid: an agent paid a landlord the
+    month's rent less commission and repairs. Dr 5200 Paid to landlords,
+    Cr the money account it went from."""
+    payload = body.get("payload", {})
+    org_id = uuid.UUID(body["org_id"])
+    await set_org_context(session, str(org_id))
+    if not await first_delivery(session, body):
+        return
+    ref = f"landlord-{payload.get('payout_id') or ''}"
+    if await _already_posted(session, org_id, "properties", ref):
+        return
+    amount = int(payload.get("amount_cents") or 0)
+    if amount <= 0:
+        return
+    await ensure_default_accounts(session, org_id, commit=False)
+    expense = await get_account_by_code(session, org_id, "5200")
+    money = await get_account_by_code(session, org_id, MONEY_ACCOUNT.get(payload.get("method", ""), "1030"))
+    now = datetime.now(UTC)
+    entry = JournalEntry(
+        org_id=org_id,
+        number=_new_entry_number(now),
+        entry_date=local_date(now, await business_tz(str(org_id))),
+        memo=f"Rent paid to {payload.get('landlord_name') or 'landlord'} for {payload.get('month') or ''}"[:500],
+        source="properties",
+        source_ref=ref,
+        status="posted",
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(entry)
+    await session.flush()
+    session.add(JournalLine(org_id=org_id, journal_entry_id=entry.id, account_id=expense.id, debit_cents=amount, credit_cents=0, description="Paid to landlord"))
+    session.add(JournalLine(org_id=org_id, journal_entry_id=entry.id, account_id=money.id, debit_cents=0, credit_cents=amount, description=f"Paid out ({money.name})"))
+    await session.commit()
+
+
 @webhooks_router.post("/payroll-paid", dependencies=[Depends(require_kernel_token)], status_code=204)
 async def payroll_paid(body: dict, session: AsyncSession = Depends(get_session)):
     """Subscribed to minions.payroll_run.paid -- posts Dr Salary Expense /

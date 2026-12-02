@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { formatMoney } from "../../lib/orgSettings";
-import { P, rentRows, sendReminder, splitPayment, type Bill, type Lease, type RentRow, type Unit } from "../../lib/properties";
+import { localDay } from "../../lib/localTime";
+import {
+  collectedInMonth,
+  P,
+  rentRows,
+  sendReminder,
+  splitPayment,
+  type Bill,
+  type Lease,
+  type RentRow,
+  type Statement,
+  type Unit,
+} from "../../lib/properties";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { FieldWrap, Input, Select } from "../../ui/Field";
@@ -15,6 +27,7 @@ const msg = (err: unknown) => (err instanceof ApiError || err instanceof Error ?
  * or a reminder here is the same as one made in Invoicing. */
 export function RentPage() {
   const [rows, setRows] = useState<RentRow[] | null>(null);
+  const [bills, setBills] = useState<Bill[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -24,7 +37,10 @@ export function RentPage() {
       // An older Invoicing ignores ?source and sends every invoice; rentRows keeps the lease bills.
       api.get<Bill[]>("/api/invoicing/invoices?source=properties"),
     ])
-      .then(([leases, units, bills]) => setRows(rentRows(leases, units, bills)))
+      .then(([leases, units, bills]) => {
+        setRows(rentRows(leases, units, bills));
+        setBills(bills);
+      })
       .catch((err) =>
         setError(
           err instanceof ApiError && err.status === 403
@@ -77,7 +93,133 @@ export function RentPage() {
           </ul>
         </section>
       ) : null}
+      {bills ? <Statements bills={bills} /> : null}
     </div>
+  );
+}
+
+/** Statements for agents: per landlord per month, what was collected, the
+ * commission, repairs, and what's owed; send it, then mark it paid. Hidden
+ * when no unit names a landlord, or on a Properties without statements. */
+function Statements({ bills }: { bills: Bill[] }) {
+  const [month, setMonth] = useState(() => localDay().slice(0, 7));
+  const [list, setList] = useState<Statement[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    setError(null);
+    api
+      .post<Statement[]>(`${P}/statements`, { month, collected: collectedInMonth(bills, month) })
+      .then(setList)
+      .catch((err) => {
+        if (err instanceof ApiError && (err.status === 404 || err.status === 405)) setList([]);
+        else setError(msg(err));
+      });
+  }, [bills, month]);
+  useEffect(load, [load]);
+
+  if (!error && (!list || list.length === 0)) return null;
+  return (
+    <section aria-labelledby="statements">
+      <div className="props-inline" style={{ alignItems: "flex-end" }}>
+        <h2 id="statements" className="props-h2">
+          Statements
+        </h2>
+        <FieldWrap label="Month">
+          <Input type="month" name="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+        </FieldWrap>
+      </div>
+      {error ? <p role="alert" className="props-error">{error}</p> : null}
+      <ul className="props-rent">
+        {(list ?? []).map((s) => (
+          <StatementLine key={s.landlord_name} s={s} month={month} bills={bills} onChange={load} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function StatementLine({ s, month, bills, onChange }: { s: Statement; month: string; bills: Bill[]; onChange: () => void }) {
+  const [email, setEmail] = useState(s.email);
+  const [method, setMethod] = useState("bank_transfer");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const body = { month, collected: collectedInMonth(bills, month), landlord_name: s.landlord_name };
+
+  async function run(what: () => Promise<string>) {
+    setBusy(true);
+    setError(null);
+    setNote("");
+    try {
+      setNote(await what());
+    } catch (err) {
+      setError(msg(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const send = () =>
+    run(async () => {
+      if (!email.trim()) throw new Error("Type the landlord's email.");
+      const r = await api.post<{ sent_to: string }>(`${P}/statements/send`, { ...body, email: email.trim() });
+      return `Sent to ${r.sent_to}.`;
+    });
+  const pay = () =>
+    run(async () => {
+      if (!window.confirm(`Mark ${formatMoney(s.owed_cents)} paid to ${s.landlord_name} for ${month}?`)) return "";
+      await api.post(`${P}/payouts`, { ...body, method });
+      onChange();
+      return "Marked paid.";
+    });
+
+  return (
+    <li className="props-rent-line">
+      <div className="props-rent-who">
+        <strong>{s.landlord_name}</strong>
+        <span className="field-label">
+          Collected {formatMoney(s.collected_cents)} · commission {formatMoney(s.commission_cents)} · repairs {formatMoney(s.repairs_cents)}
+        </span>
+      </div>
+      <div className="props-rent-owed">
+        <strong className="props-num">{formatMoney(s.owed_cents)}</strong>
+        {s.paid ? <Badge tone="success">{`Paid ${fullDate(s.paid.paid_at, false)}`}</Badge> : <span className="field-label">Owed to them</span>}
+      </div>
+      <div className="props-inline">
+        <FieldWrap label="Landlord's email">
+          <Input
+            type="email"
+            name="email"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="landlord@example.com…"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </FieldWrap>
+        <Button size="sm" disabled={busy} onClick={() => void send()}>
+          Send statement
+        </Button>
+        {!s.paid && s.owed_cents > 0 ? (
+          <>
+            <FieldWrap label="Paid by">
+              <Select name="method" value={method} onChange={(e) => setMethod(e.target.value)}>
+                <option value="bank_transfer">Bank</option>
+                <option value="mpesa">M-Pesa</option>
+                <option value="cash">Cash</option>
+              </Select>
+            </FieldWrap>
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void pay()}>
+              Mark paid to landlord
+            </Button>
+          </>
+        ) : null}
+      </div>
+      <p role="status" aria-live="polite" className="field-label">
+        {busy ? "Working…" : note}
+      </p>
+      {error ? <p role="alert" className="props-error">{error}</p> : null}
+    </li>
   );
 }
 
