@@ -360,6 +360,9 @@
   align-content: start;
 }
 .till-tile {
+  /* Off-screen tiles aren't laid out or painted (big catalogues). */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 190px;
   position: relative;
   display: grid;
   grid-template-rows: 1fr auto;
