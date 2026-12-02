@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { escposReceipt, parseWeight, row } from "./devices";
+import { escposReceipt, escposText, parseWeight, row } from "./devices";
 import type { Receipt } from "./receipt";
 
 const receipt = {
@@ -38,5 +38,13 @@ describe("till devices", () => {
     expect(tail.slice(4)).toEqual([0x1b, 0x70, 0x00, 0x19, 0xfa]); // drawer
     const card = escposReceipt(receipt, 32, false);
     expect([...card.slice(-4)]).toEqual([0x1d, 0x56, 0x42, 0x00]);
+  });
+});
+
+describe("notes from Guss", () => {
+  it("prints the note and cuts", () => {
+    const b = escposText("Sugar 2kg for Juma");
+    expect(new TextDecoder().decode(b)).toContain("Sugar 2kg for Juma");
+    expect([...b.slice(-4)]).toEqual([0x1d, 0x56, 0x42, 0x00]);
   });
 });
