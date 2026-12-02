@@ -226,7 +226,7 @@ function FilingSheet({ row, auto, onChanged }: { row: EtimsRow; auto: boolean; o
       {lines === null ? (
         <div className="field-label">Loading…</div>
       ) : (
-        <div style={{ overflowX: "auto" }}>
+        <div className="table-scroll">
           <table className="table" style={{ minWidth: 560 }}>
             <thead>
               <tr>

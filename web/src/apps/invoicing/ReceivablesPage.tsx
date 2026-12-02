@@ -97,7 +97,7 @@ export function ReceivablesPage() {
             ))}
           </div>
 
-          <Card style={{ overflowX: "auto" }}>
+          <Card className="table-scroll">
             <table className="data-table" style={{ width: "100%" }}>
               <thead>
                 <tr>
