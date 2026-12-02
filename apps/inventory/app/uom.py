@@ -15,6 +15,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from friday_common import Principal, get_current_principal, get_org_session
+from friday_common.access import Scope, require
 from friday_common.auth import require_role
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -185,6 +186,7 @@ async def _use_counts(session: AsyncSession, org: uuid.UUID) -> dict[uuid.UUID, 
 async def create_unit(
     body: UnitOfMeasureCreate,
     principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("stock.write")),  # role audit: a cashier doesn't add units
     session: AsyncSession = Depends(get_org_session),
 ):
     """A unit of the business's own: a pack (no ratio; each product sets its

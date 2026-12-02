@@ -6,6 +6,8 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 class VehicleCreate(BaseModel):
     name: str = Field(min_length=1)
+    location_id: uuid.UUID | None = None
+    driver_email: str = ""
     kind: str = "car"
     plate_number: str = ""
     make: str = ""
@@ -20,6 +22,8 @@ class VehicleCreate(BaseModel):
 
 class VehicleUpdate(BaseModel):
     name: str | None = None
+    location_id: uuid.UUID | None = None
+    driver_email: str | None = None
     kind: str | None = None
     plate_number: str | None = None
     make: str | None = None
@@ -34,6 +38,8 @@ class VehicleUpdate(BaseModel):
 
 class VehicleOut(BaseModel):
     id: uuid.UUID
+    location_id: uuid.UUID | None = None
+    driver_email: str = ""
     org_id: uuid.UUID
     name: str
     kind: str

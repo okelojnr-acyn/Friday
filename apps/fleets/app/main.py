@@ -1,10 +1,11 @@
 import secrets
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from friday_common import FieldSpec, Principal, ResourceSpec, create_app, get_current_principal, get_org_session, resource
-from friday_common.access import Scope, require
+from friday_common.access import Scope, require, require_place
 from friday_common.events import publish_event
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,6 +67,7 @@ resource(
             FieldSpec("status", "Status", "select", options=VEHICLE_STATUSES, required=True),
             FieldSpec("odometer", "Odometer", "number"),
             FieldSpec("assigned_driver_name", "Assigned driver", "pick", reference="fleets.driver,people:logistics"),
+            FieldSpec("location_id", "Store", "location", list_visible=False),
             FieldSpec("created_at", "Added", "datetime", form_visible=False),
         ),
     )
@@ -165,11 +167,11 @@ fuel_router = APIRouter(prefix="/fuel_logs", tags=["fuel-logs"])
 @vehicles_router.get("", response_model=list[VehicleOut])
 async def list_vehicles(
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.read")),
+    scope: Scope = Depends(require("deliveries.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     rows = await session.execute(select(Vehicle).where(Vehicle.org_id == _org(principal)).order_by(Vehicle.name))
-    return rows.scalars().all()
+    return [v for v in rows.scalars().all() if _sees_vehicle(scope, principal, v)]
 
 
 @vehicles_router.post("", response_model=VehicleOut, status_code=201)
@@ -188,29 +190,70 @@ async def create_vehicle(
         raise HTTPException(422, f"status must be one of {VEHICLE_STATUSES}")
     if body.kind not in VEHICLE_KINDS:
         raise HTTPException(422, f"kind must be one of {VEHICLE_KINDS}")
+    if body.location_id is not None:
+        require_place(scope, body.location_id, "that store")
+    fields = body.model_dump()
+    _driver_email(fields)
     now = datetime.now(UTC)
-    vehicle = Vehicle(org_id=_org(principal), created_at=now, updated_at=now, **body.model_dump())
+    vehicle = Vehicle(org_id=_org(principal), created_at=now, updated_at=now, **fields)
     session.add(vehicle)
     await session.commit()
     await session.refresh(vehicle)
     return vehicle
 
 
-async def _get_owned_vehicle(session: AsyncSession, principal: Principal, vehicle_id: uuid.UUID) -> Vehicle:
+_EMAIL_IN = re.compile(r"\(([^()\s]+@[^()\s]+)\)\s*$")
+
+
+def _driver_email(fields: dict) -> None:
+    """Picking a driver from the team stores "Name (email)": that email is
+    who the vehicle is assigned to, unless one was given outright."""
+    if fields.get("driver_email"):
+        fields["driver_email"] = fields["driver_email"].strip().lower()
+    elif "assigned_driver_name" in fields:
+        m = _EMAIL_IN.search(fields["assigned_driver_name"] or "")
+        fields["driver_email"] = m.group(1).lower() if m else ""
+
+
+def _sees_vehicle(scope: Scope, principal: Principal, v: Vehicle) -> bool:
+    """Owners and admins: the whole fleet. A branch manager or team leader:
+    their stores' machines and those with no store yet. A driver or hire
+    attendant: the one assigned to them, the machines at their place, and
+    pool machines with neither a store nor a driver (a one-site business)."""
+    if scope.kind == "all" or "*" in scope.locs:
+        return True
+    at_mine = v.location_id is not None and str(v.location_id) in scope.locs
+    if scope.kind in ("loc", "team"):
+        return at_mine or v.location_id is None
+    mine = bool(v.driver_email) and v.driver_email.lower() == (principal.email or "").lower()
+    return mine or at_mine or (v.location_id is None and not v.driver_email)
+
+
+async def _get_owned_vehicle(
+    session: AsyncSession, principal: Principal, vehicle_id: uuid.UUID, scope: Scope | None = None
+) -> Vehicle:
     vehicle = await session.get(Vehicle, vehicle_id)
-    if vehicle is None or str(vehicle.org_id) != principal.org_id:
+    if vehicle is None or str(vehicle.org_id) != principal.org_id or (scope and not _sees_vehicle(scope, principal, vehicle)):
         raise HTTPException(404, "vehicle not found")
     return vehicle
+
+
+async def _visible_ids(session: AsyncSession, principal: Principal, scope: Scope) -> list[uuid.UUID] | None:
+    """The vehicles this person may see; None means all of them."""
+    if scope.kind == "all" or "*" in scope.locs:
+        return None
+    rows = (await session.execute(select(Vehicle).where(Vehicle.org_id == _org(principal)))).scalars().all()
+    return [v.id for v in rows if _sees_vehicle(scope, principal, v)]
 
 
 @vehicles_router.get("/{vehicle_id}", response_model=VehicleOut)
 async def get_vehicle(
     vehicle_id: uuid.UUID,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.read")),
+    scope: Scope = Depends(require("deliveries.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
-    return await _get_owned_vehicle(session, principal, vehicle_id)
+    return await _get_owned_vehicle(session, principal, vehicle_id, scope)
 
 
 @vehicles_router.patch("/{vehicle_id}", response_model=VehicleOut)
@@ -224,8 +267,12 @@ async def update_vehicle(
     # The fleet itself (vehicles, drivers) is a manager's to change.
     if scope.kind not in ("all", "loc"):
         raise HTTPException(403, "only a branch manager, admin or owner changes vehicles and drivers")
-    vehicle = await _get_owned_vehicle(session, principal, vehicle_id)
+    vehicle = await _get_owned_vehicle(session, principal, vehicle_id, scope)
     changes = body.model_dump(exclude_unset=True)
+    if changes.get("location_id") is not None:
+        require_place(scope, changes["location_id"], "that store")
+    if "driver_email" in changes or "assigned_driver_name" in changes:
+        _driver_email(changes)
     if "fuel_type" in changes and changes["fuel_type"] not in FUEL_TYPES:
         raise HTTPException(422, f"fuel_type must be one of {FUEL_TYPES}")
     if "status" in changes and changes["status"] not in VEHICLE_STATUSES:
@@ -243,11 +290,15 @@ async def update_vehicle(
 @drivers_router.get("", response_model=list[DriverOut])
 async def list_drivers(
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.read")),
+    scope: Scope = Depends(require("deliveries.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     rows = await session.execute(select(Driver).where(Driver.org_id == _org(principal)).order_by(Driver.name))
-    return rows.scalars().all()
+    drivers = rows.scalars().all()
+    if scope.kind in ("all", "loc", "team") or "*" in scope.locs:
+        return drivers
+    me = (principal.email or "").lower()
+    return [d for d in drivers if d.email and d.email.lower() == me]  # a driver sees their own record
 
 
 @drivers_router.post("", response_model=DriverOut, status_code=201)
@@ -272,7 +323,7 @@ async def create_driver(
 @maintenance_router.get("", response_model=list[MaintenanceLogOut])
 async def list_maintenance_logs(
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.read")),
+    scope: Scope = Depends(require("deliveries.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     rows = await session.execute(
@@ -280,20 +331,21 @@ async def list_maintenance_logs(
         .where(MaintenanceLog.org_id == _org(principal))
         .order_by(MaintenanceLog.service_date.desc())
     )
-    return rows.scalars().all()
+    ids = await _visible_ids(session, principal, scope)
+    return [r for r in rows.scalars().all() if ids is None or r.vehicle_id in ids]
 
 
 @maintenance_router.post("", response_model=MaintenanceLogOut, status_code=201)
 async def create_maintenance_log(
     body: MaintenanceLogCreate,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.write")),
+    scope: Scope = Depends(require("deliveries.write")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """Also bumps the vehicle's cached odometer when this log's reading
     is newer than what's on file -- same fast-path-cache-plus-ledger
     shape as apps/inventory's Product.on_hand_qty/StockMove."""
-    vehicle = await _get_owned_vehicle(session, principal, body.vehicle_id)
+    vehicle = await _get_owned_vehicle(session, principal, body.vehicle_id, scope)
     log = MaintenanceLog(org_id=_org(principal), **body.model_dump())
     session.add(log)
     if body.odometer > vehicle.odometer:
@@ -307,23 +359,24 @@ async def create_maintenance_log(
 @fuel_router.get("", response_model=list[FuelLogOut])
 async def list_fuel_logs(
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.read")),
+    scope: Scope = Depends(require("deliveries.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     rows = await session.execute(
         select(FuelLog).where(FuelLog.org_id == _org(principal)).order_by(FuelLog.fill_date.desc())
     )
-    return rows.scalars().all()
+    ids = await _visible_ids(session, principal, scope)
+    return [r for r in rows.scalars().all() if ids is None or r.vehicle_id in ids]
 
 
 @fuel_router.post("", response_model=FuelLogOut, status_code=201)
 async def create_fuel_log(
     body: FuelLogCreate,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.write")),
+    scope: Scope = Depends(require("deliveries.write")),
     session: AsyncSession = Depends(get_org_session),
 ):
-    vehicle = await _get_owned_vehicle(session, principal, body.vehicle_id)
+    vehicle = await _get_owned_vehicle(session, principal, body.vehicle_id, scope)
     log = FuelLog(org_id=_org(principal), **body.model_dump())
     session.add(log)
     if body.odometer > vehicle.odometer:
@@ -504,14 +557,16 @@ async def scan_parcel(
 hires_router = APIRouter(prefix="/hires", tags=["hires"])
 
 
-async def _lock_vehicle(session: AsyncSession, principal: Principal, vehicle_id: uuid.UUID) -> Vehicle:
+async def _lock_vehicle(
+    session: AsyncSession, principal: Principal, vehicle_id: uuid.UUID, scope: Scope | None = None
+) -> Vehicle:
     """The machine's row, locked for this transaction: two hires of the
     same machine queue here, so the overlap check after it can't miss a
     hire the other one is about to commit."""
     vehicle = await session.scalar(
         select(Vehicle).where(Vehicle.id == vehicle_id, Vehicle.org_id == _org(principal)).with_for_update()
     )
-    if vehicle is None:
+    if vehicle is None or (scope and not _sees_vehicle(scope, principal, vehicle)):
         raise HTTPException(404, "vehicle not found")
     return vehicle
 
@@ -543,11 +598,13 @@ async def _check_free(
         )
 
 
-async def _locked_hire(session: AsyncSession, principal: Principal, hire_id: uuid.UUID) -> tuple[Hire, Vehicle]:
+async def _locked_hire(
+    session: AsyncSession, principal: Principal, hire_id: uuid.UUID, scope: Scope | None = None
+) -> tuple[Hire, Vehicle]:
     hire = await session.get(Hire, hire_id)
     if hire is None or str(hire.org_id) != principal.org_id:
         raise HTTPException(404, "hire not found")
-    vehicle = await _lock_vehicle(session, principal, hire.vehicle_id)
+    vehicle = await _lock_vehicle(session, principal, hire.vehicle_id, scope)
     # Re-read under the lock: a second tap of Back sees the first one's change.
     await session.refresh(hire, with_for_update=True)
     return hire, vehicle
@@ -574,7 +631,7 @@ async def list_hires(
     vehicle_id: uuid.UUID | None = None,
     open: bool = False,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.read")),
+    scope: Scope = Depends(require("deliveries.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """open=true: what's out or booked (the board). With vehicle_id: that
@@ -587,14 +644,15 @@ async def list_hires(
     else:
         query = query.order_by(Hire.out_at.desc())
     rows = await session.execute(query.limit(500))
-    return rows.scalars().all()
+    ids = await _visible_ids(session, principal, scope)
+    return [h for h in rows.scalars().all() if ids is None or h.vehicle_id in ids]
 
 
 @hires_router.post("", response_model=HireOut, status_code=201)
 async def create_hire(
     body: HireCreate,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.write")),
+    scope: Scope = Depends(require("deliveries.write")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """Hire out now, or Book ahead when out_at is in the future."""
@@ -605,7 +663,7 @@ async def create_hire(
     start = body.out_at if booked else now
     if body.due_back_at <= start:
         raise HTTPException(422, "due back must be after it goes out")
-    vehicle = await _lock_vehicle(session, principal, body.vehicle_id)
+    vehicle = await _lock_vehicle(session, principal, body.vehicle_id, scope)
     request = None
     if body.request_id is not None:
         request = await session.get(HireRequest, body.request_id, with_for_update=True)
@@ -637,11 +695,11 @@ async def create_hire(
 async def start_booked_hire(
     hire_id: uuid.UUID,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.write")),
+    scope: Scope = Depends(require("deliveries.write")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """A booked customer has come: it goes out now, until the booked time."""
-    hire, vehicle = await _locked_hire(session, principal, hire_id)
+    hire, vehicle = await _locked_hire(session, principal, hire_id, scope)
     if hire.status != "booked":
         raise HTTPException(409, f"this hire is {hire.status}, not booked")
     now = datetime.now(UTC)
@@ -660,12 +718,12 @@ async def return_hire(
     hire_id: uuid.UUID,
     body: HireReturn,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.write")),
+    scope: Scope = Depends(require("deliveries.write")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """Back: the meter reading (it moves the machine's odometer or hours
     on) and whether the deposit was given back."""
-    hire, vehicle = await _locked_hire(session, principal, hire_id)
+    hire, vehicle = await _locked_hire(session, principal, hire_id, scope)
     if hire.status != "out":
         raise HTTPException(409, f"this hire is {hire.status}, not out")
     if body.meter_back is not None and body.meter_back < hire.meter_out:
@@ -692,11 +750,11 @@ async def return_hire(
 async def cancel_hire(
     hire_id: uuid.UUID,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.write")),
+    scope: Scope = Depends(require("deliveries.write")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """A booking that won't happen frees its time."""
-    hire, _vehicle = await _locked_hire(session, principal, hire_id)
+    hire, _vehicle = await _locked_hire(session, principal, hire_id, scope)
     if hire.status != "booked":
         raise HTTPException(409, f"this hire is {hire.status}; only a booking can be cancelled")
     hire.status, hire.updated_at = "cancelled", datetime.now(UTC)
@@ -713,7 +771,7 @@ requests_router = APIRouter(prefix="/hire_requests", tags=["hire-requests"])
 @requests_router.get("", response_model=list[HireRequestOut])
 async def list_hire_requests(
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.read")),
+    scope: Scope = Depends(require("deliveries.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """New requests, soonest first (the board's Requests line)."""
@@ -730,7 +788,7 @@ async def list_hire_requests(
 async def decline_hire_request(
     request_id: uuid.UUID,
     principal: Principal = Depends(get_current_principal),
-    _scope: Scope = Depends(require("deliveries.write")),
+    scope: Scope = Depends(require("deliveries.write")),
     session: AsyncSession = Depends(get_org_session),
 ):
     request = await session.get(HireRequest, request_id, with_for_update=True)

@@ -40,6 +40,10 @@ class Vehicle(Base):
     # Driver record yet, and so this app never takes a hard dependency
     # on exactly how the fleet tracks drivers.
     assigned_driver_name: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Scope (0005): the store it works from, and who it's assigned to (their
+    # sign-in email). Drivers and attendants see theirs and their store's.
+    location_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    driver_email: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
