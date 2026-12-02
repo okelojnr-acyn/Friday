@@ -50,7 +50,11 @@ function Card({ p, variants, categories, onOpen }: { p: Product; variants: Produ
         </span>
         <span className="inv-card-row">
           {p.sku ? <span className="inv-card-sku">{p.sku}</span> : <span />}
-          {variants.length ? <span className="inv-chip">{variants.length} variants</span> : null}
+          {variants.length ? (
+            <span className="inv-chip">
+              {variants.length} {variants.length === 1 ? "variant" : "variants"}
+            </span>
+          ) : null}
         </span>
       </span>
     </button>

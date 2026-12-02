@@ -18,15 +18,18 @@ export function ProductTile({
   count,
   variants,
   onPick,
+  photoOf,
 }: {
   product: Product;
+  /** Whose photo to show when the product has none (a lone option shows its main product's). */
+  photoOf?: Product;
   category: string;
   categories: string[];
   count: number;
   variants: Product[];
   onPick: () => void;
 }) {
-  const photo = useProductImage(product);
+  const photo = useProductImage(photoOf ?? product);
   const { byId: unitById } = useUnits();
   const per = unitLabel(unitById.get(product.sales_uom_id ?? ""));
   const tint = categoryTint(category, categories);

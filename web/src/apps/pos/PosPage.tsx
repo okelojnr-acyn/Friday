@@ -1139,16 +1139,21 @@ export function PosPage({
             </div>
             <div className={`till-grid${shelfList ? " is-list" : ""}`}>
               {shelf.slice(0, shelfLimit).map((p) => {
-                const variants = variantsOf.get(p.id) ?? [];
+                const all = variantsOf.get(p.id) ?? [];
+                // One option isn't a choice: the tile is that option, and a tap adds it.
+                const only = all.length === 1 ? all[0]! : null;
+                const variants = only ? [] : all;
+                const item = only ?? p;
                 return (
                   <ProductTile
                     key={p.id}
-                    product={p}
+                    product={item}
+                    photoOf={only && !only.image_sha ? p : undefined}
                     category={categoryOf(p)}
                     categories={categories}
-                    count={inCart.get(p.id) ?? 0}
+                    count={inCart.get(item.id) ?? 0}
                     variants={variants}
-                    onPick={() => (variants.length ? setChoosing(p) : addProduct(p))}
+                    onPick={() => (variants.length ? setChoosing(p) : addProduct(item))}
                   />
                 );
               })}
