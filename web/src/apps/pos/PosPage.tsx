@@ -25,6 +25,7 @@ import { PosPayment, type OnlineMethod, type Tender } from "./PosPayment";
 import { OnlinePayment } from "./OnlinePayment";
 import { kePhoneDigits } from "./phone";
 import { printReceipt, type Receipt, type ReceiptEtims } from "./receipt";
+import { addDevice, connectedRoles, devicesSupported, onDevicesChange, paperCols, printDirect, readWeight, setPaperCols, type DeviceRole } from "./devices";
 import { BuyerPin, type Buyer } from "./BuyerPin";
 import { lineTotalCents, tillTotals } from "./tax";
 import { fmtQty, unitLabel, useUnits } from "../../lib/units";
@@ -64,6 +65,17 @@ interface Sale {
 type ShelfProduct = Product;
 
 const QUEUE_STORAGE_KEY = "friday.pos.offline_queue";
+
+/** The till's own receipt printer when one is set up (no print window; it
+ * also kicks the drawer), otherwise the browser's print. */
+async function printAnyway(receipt: Receipt, kick: boolean): Promise<void> {
+  try {
+    if (await printDirect(receipt, kick)) return;
+  } catch {
+    // the device is busy or unplugged: fall back to the print window
+  }
+  printReceipt(receipt);
+}
 // Tiles drawn before "Show more" (thousands made every keystroke slow).
 const SHELF_PAGE = 120;
 
@@ -243,6 +255,14 @@ export function PosPage({
 
   // The catalogue: the till's saved copy at once (also offline), then only
   // what changed, again every minute (stock sold at other tills).
+  // The till's devices (devices.ts): found again by themselves when plugged in.
+  const [devs, setDevs] = useState<Record<DeviceRole, boolean>>({ printer: false, scale: false });
+  const [paper, setPaper] = useState(paperCols());
+  useEffect(() => {
+    const refresh = () => void connectedRoles().then(setDevs);
+    refresh();
+    return onDevicesChange(refresh);
+  }, []);
   const sinceRef = useRef<string | null>(null);
   const productsRef = useRef<ShelfProduct[]>([]);
   productsRef.current = products;
@@ -346,6 +366,16 @@ export function PosPage({
     setMode("qty");
     setBuffer("");
     if (short) flash(short);
+    // Sold by weight with a scale plugged in: the line takes the scale's reading.
+    const unit = unitLabel(salesUnitOf(product)).toLowerCase();
+    if (devs.scale && (unit === "kg" || unit === "g")) {
+      void readWeight().then((kg) => {
+        if (kg === null || kg <= 0) return flash("The scale didn't give a weight; type it in");
+        const qty = unit === "g" ? Math.round(kg * 1000) : Math.round(kg * 1000) / 1000;
+        applyRef.current(String(qty));
+        flash(`Weighed ${qty} ${unit}`);
+      });
+    }
     return short;
   }
 
@@ -386,7 +416,10 @@ export function PosPage({
       const short = shortWarning(product, others + value);
       if (short) flash(short);
     }
-  }
+  }  // The latest applyBuffer, for a scale reading that arrives after a render.
+  const applyRef = useRef(applyBuffer);
+  applyRef.current = applyBuffer;
+
 
   function pressKey(key: string) {
     if (selected === null) return;
@@ -563,7 +596,7 @@ export function PosPage({
     }
     const receipt = buildReceipt(soldLines, soldTotals, tenders, change, sale.client_sale_id, buyer);
     setPaid({ change, total, drawer: drawerNote, receipt });
-    if (hasCash && drawer === "printer") printReceipt(receipt);
+    if (hasCash && drawer === "printer") void printAnyway(receipt, true);
 
     try {
       const saved = await api.post<{ etims_receipt?: ReceiptEtims | null }>("/api/invoicing/pos/sales", sale);
@@ -926,7 +959,7 @@ export function PosPage({
                 type="button"
                 className="till-btn"
                 disabled={!paid.receipt}
-                onClick={() => paid.receipt && printReceipt(paid.receipt)}
+                onClick={() => paid.receipt && void printAnyway(paid.receipt, false)}
               >
                 Print receipt
               </button>
@@ -1036,6 +1069,37 @@ export function PosPage({
                 {m === "printer" ? "Opens when the receipt prints" : m === "serial" ? "Direct (USB / serial port)" : "No drawer"}
               </button>
             ))}
+            <div className="till-text" style={{ padding: "8px 12px 2px" }}>
+              Devices
+            </div>
+            {(["printer", "scale"] as DeviceRole[]).map((role) => (
+              <button
+                key={role}
+                type="button"
+                disabled={!devicesSupported()}
+                onClick={async () => {
+                  try {
+                    await addDevice(role);
+                    setDevs(await connectedRoles());
+                  } catch (e) {
+                    flash(e instanceof Error ? e.message : "No device chosen");
+                  }
+                }}
+              >
+                {devs[role] ? "●" : "○"} {role === "printer" ? "Receipt printer" : "Scale"}
+                {devs[role] ? ": connected" : devicesSupported() ? ": add (once)" : ": needs Chrome or Edge"}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                const next = paperCols() === 32 ? 48 : 32;
+                setPaperCols(next);
+                setPaper(next);
+              }}
+            >
+              Paper: {paper === 32 ? "58 mm" : "80 mm"}
+            </button>
             <button type="button" onClick={() => (setMenuOpen(false), onClockOut())}>
               <Icon name="logout" size={18} /> Clock out
             </button>
