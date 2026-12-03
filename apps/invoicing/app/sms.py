@@ -190,7 +190,26 @@ async def shop_order_sms(body: dict, session: AsyncSession = Depends(get_session
     shop, currency = await business(org_id)
     text = compose(shop, line.format(n=o["number"], t=money(int(o.get("total_cents") or 0), currency)))
     await set_org_context(session, org_id)
+    if o["status"] == "placed" and await _placed_last_hour(session, org_id, str(o["phone"])) >= PLACED_PER_HOUR:
+        return {"sms": "skipped"}  # anyone can place an order: don't let them flood a stranger's phone
     return {"sms": await send(session, org_id, f"shop:{o['number']}:{o['status']}", str(o["phone"]), text, config)}
+
+
+PLACED_PER_HOUR = 3
+
+
+async def _placed_last_hour(session: AsyncSession, org_id: str, phone: str) -> int:
+    to = e164(phone)
+    if not to:
+        return 0  # send() answers bad_phone
+    return await session.scalar(
+        select(func.count()).select_from(SmsMessage).where(
+            SmsMessage.org_id == uuid.UUID(org_id),
+            SmsMessage.phone == to,
+            SmsMessage.key.like("shop:%:placed"),
+            SmsMessage.created_at >= datetime.now(UTC) - timedelta(hours=1),
+        )
+    ) or 0
 
 
 class SmsIn(BaseModel):
