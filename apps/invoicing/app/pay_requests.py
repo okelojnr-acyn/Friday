@@ -21,12 +21,13 @@ from datetime import UTC, datetime, timedelta
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from friday_common import first_delivery, get_integration_config, get_session, publish_event, require_kernel_token, set_org_context
-from friday_common.integrations import PaystackProvider, PesapalProvider, StripeProvider
+from friday_common.integrations import FlowError, PaystackProvider, PesapalProvider, StripeProvider
 from friday_common.public import paid_page, webhook_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .credit import rebook_ref
+from .flow_pay import FlowPayRequests
 from .events import invoice_lines_payload, publish_invoice_paid
 from .models import Customer, Invoice, Payment
 
@@ -39,9 +40,12 @@ PROVIDERS = (
     ("paystack", PaystackProvider, "secret_key"),
     ("stripe", StripeProvider, "secret_key"),
     ("pesapal", PesapalProvider, "consumer_key"),
+    # Last: USDC only when no card/M-Pesa provider is connected; any business
+    # with Flow can still send a USDC link on purpose (POST .../flow-link).
+    ("flow", FlowPayRequests, "api_key"),
 )
 # How the money is booked (Accounting's money accounts).
-METHOD = {"paystack": "card", "stripe": "card", "pesapal": "pesapal"}
+METHOD = {"paystack": "card", "stripe": "card", "pesapal": "pesapal", "flow": "flow"}
 # When Friday asks again: soon at first, then daily, 30 days in all.
 CHECK_AFTER = [timedelta(minutes=m) for m in (10, 30, 60, 180, 360, 720)] + [timedelta(days=1)] * 27
 
@@ -58,7 +62,7 @@ async def provider_for(org_id: str, name: str = ""):
     return None
 
 
-async def start(session: AsyncSession, org_id: str, inv: Invoice) -> str:
+async def start(session: AsyncSession, org_id: str, inv: Invoice, provider: str = "", need_email: bool = True) -> str:
     """Requests the invoice's balance through the business's provider and
     schedules the first check. Returns the provider's name ("" when the
     business has none connected or the customer has no email). The caller
@@ -66,12 +70,14 @@ async def start(session: AsyncSession, org_id: str, inv: Invoice) -> str:
     if inv.kind != "invoice" or inv.status in ("void", "paid", "pending", "draft") or inv.balance_cents <= 0:
         return ""
     customer = await session.get(Customer, inv.customer_id) if inv.customer_id else None
-    if customer is None or not customer.email:
+    if need_email and (customer is None or not customer.email):
         return ""
-    found = await provider_for(org_id)
+    found = await provider_for(org_id, provider)
     if found is None:
         return ""
     name, client = found
+    if name == "flow" and inv.currency.upper() not in ("KES", "USD"):
+        return ""  # Flow prices KES and USD only; never block sending the invoice
     await cancel(org_id, inv)
     reference = f"{org_id}:{inv.id}:{secrets.token_hex(4)}"
     due_days = max(0, (inv.due_at - datetime.now(UTC)).days) if inv.due_at else 7
@@ -83,11 +89,11 @@ async def start(session: AsyncSession, org_id: str, inv: Invoice) -> str:
         metadata["ipn_id"] = stored_ipn
     try:
         out = await client.create_pay_request(
-            inv.balance_cents, inv.currency, email=customer.email, name=customer.name,
+            inv.balance_cents, inv.currency, email=customer.email if customer else "", name=customer.name if customer else "",
             description=f"Invoice {inv.number}", reference=reference, due_days=due_days,
             metadata=metadata,
         )
-    except (httpx.HTTPError, RuntimeError, ValueError, KeyError) as exc:
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, FlowError) as exc:
         raise HTTPException(502, f"{name.capitalize()} couldn't take the request: {exc}") from exc
     if name == "pesapal" and not stored_ipn:
         await remember_pesapal_ipn(session, org_id, client.consumer_key, ipn_url, out.get("ipn_id", ""))
@@ -135,7 +141,7 @@ async def cancel(org_id: str, inv: Invoice) -> None:
     if found is not None:
         try:
             await found[1].cancel_pay_request(inv.pay_request_ref)
-        except (httpx.HTTPError, RuntimeError) as exc:
+        except (httpx.HTTPError, RuntimeError, FlowError) as exc:
             log.warning("cancel %s request %s: %s", inv.pay_request_provider, inv.pay_request_ref, exc)
     inv.pay_request_ref = inv.pay_request_url = ""
 
@@ -199,7 +205,7 @@ async def pay_request_check(body: dict, session: AsyncSession = Depends(get_sess
         return
     try:
         done = await settle(session, org_id, payload["invoice_id"], payload.get("ref", ""))
-    except (httpx.HTTPError, RuntimeError) as exc:
+    except (httpx.HTTPError, RuntimeError, FlowError) as exc:
         log.warning("pay request check %s: %s", payload.get("ref"), exc)
         done = False  # the provider was down: ask again
     if not done:

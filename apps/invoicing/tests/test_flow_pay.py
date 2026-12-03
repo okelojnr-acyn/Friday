@@ -36,7 +36,10 @@ class FakeFlow:
         }
 
     async def get_payment_request(self, request_id):
-        return {"id": "pr-1", "status": FakeFlow.status, "reference": FakeFlow.created[-1]["reference"]}
+        last = FakeFlow.created[-1]
+        return {"id": "pr-1", "status": FakeFlow.status, "reference": last["reference"], "address": "0xShop",
+                "amount": last["amount"] + "0417", "currency": last["currency"], "network": last["network"],
+                "expiresAt": "2026-12-04T12:00:00Z", "paymentUri": "ethereum:0xUSDC@8453/transfer?address=0xShop&uint256=1"}
 
     async def cancel_payment_request(self, request_id):
         FakeFlow.cancelled.append(request_id)
@@ -49,7 +52,16 @@ def flow(monkeypatch):
         return {"api_key": "pk_live_x"} if provider == "flow" else {}
 
     FakeFlow.status, FakeFlow.created, FakeFlow.cancelled = "pending", [], []
+    async def publish(*a, **kw):
+        return None
+
+    import app.pay_requests as pay_requests
+    import app.webhooks as webhooks
+
     monkeypatch.setattr(flow_pay, "get_integration_config", config)
+    monkeypatch.setattr(pay_requests, "get_integration_config", config)
+    monkeypatch.setattr(webhooks, "get_integration_config", config)
+    monkeypatch.setattr(pay_requests, "publish_event", publish)
     monkeypatch.setattr(flow_pay, "FlowProvider", FakeFlow)
     return FakeFlow
 
@@ -90,3 +102,41 @@ async def test_cancel_voids_and_cancels_the_request_at_flow(client, flow):
     out = await client.post(f"/pos/sales/{body['invoice_id']}/cancel")
     assert out.json()["status"] == "void"
     assert flow.cancelled == ["pr-1"]
+
+
+async def _sent_invoice(client, currency="KES"):
+    inv = (await client.post("/invoices", json={"currency": currency, "lines": [{"description": "Consulting", "quantity": 1, "unit_price_cents": 5000}]})).json()
+    return (await client.patch(f"/invoices/{inv['id']}/status", json={"status": "sent"})).json()
+
+
+async def test_invoice_usdc_link_then_the_public_page_sees_it_paid(client, flow, principal):
+    import app.webhooks as webhooks
+
+    webhooks._last_flow_view.clear()
+    inv = await _sent_invoice(client)
+    r = await client.post(f"/invoices/{inv['id']}/flow-link")
+    assert r.status_code == 201, r.text
+    # KES 50.00 at 129.5 KES per USDC is 0.386..., rounded up to 0.39.
+    assert flow.created[-1]["amount"] == "0.39" and flow.created[-1]["currency"] == "USDC"
+
+    view = (await client.get("/external/webhooks/flow-pay", params={"o": principal.org_id, "i": inv["id"]})).json()
+    assert view["status"] == "pending" and view["amount"] == "0.390417" and view["qr_svg"].startswith("<svg")
+    assert view["number"] == inv["number"] and "rate" not in view
+
+    flow.status = "paid"
+    webhooks._last_flow_view.clear()
+    view = (await client.get("/external/webhooks/flow-pay", params={"o": principal.org_id, "i": inv["id"]})).json()
+    assert view["status"] == "paid"
+    out = (await client.get(f"/invoices/{inv['id']}")).json()
+    assert out["status"] == "paid" and [p["method"] for p in out["payments"]] == ["flow"]
+
+
+async def test_usdc_links_are_for_kes_and_usd_invoices(client, flow):
+    inv = await _sent_invoice(client, currency="EUR")
+    assert (await client.post(f"/invoices/{inv['id']}/flow-link")).status_code == 400
+
+
+async def test_the_public_page_answers_nothing_for_an_invoice_without_a_usdc_link(client, flow, principal):
+    inv = await _sent_invoice(client)
+    r = await client.get("/external/webhooks/flow-pay", params={"o": principal.org_id, "i": inv["id"]})
+    assert r.status_code == 404

@@ -157,3 +157,49 @@ async def cancel_flow_sale(session: AsyncSession, org_id: str, invoice: Invoice)
     invoice.updated_at = datetime.now(UTC)
     await session.commit()
     return "void"
+
+
+# --- Invoices: a USDC pay link (pay_requests.py's provider interface) -------
+
+# Flow requests live at most 24 h; the pay page renews an expired one.
+LINK_MINUTES = 24 * 60
+
+
+def pay_page(org_id: str, invoice_id: str) -> str:
+    """The public page with the QR and exact amount (web /pay/usdc)."""
+    from friday_common.public import web_url
+
+    base = web_url()
+    return f"{base}/pay/usdc?o={org_id}&i={invoice_id}" if base else ""
+
+
+class FlowPayRequests:
+    """Flow as an invoice pay-request provider, the same calls as Paystack,
+    Stripe and Pesapal (create, status, cancel) so pay_requests.py's
+    scheduled checks settle it the same way. The invoice is priced in
+    USDC at Flow's rate when the request opens."""
+
+    def __init__(self, config: dict):
+        self.client = FlowProvider(config)
+
+    async def create_pay_request(self, amount_cents: int, currency: str, *, email: str, name: str, description: str,
+                                 reference: str, due_days: int, metadata: dict) -> dict:
+        prices = await self.client.get_prices("USDC")
+        amount, _rate = coin_amount(amount_cents, currency, prices, "USDC")
+        pr = await self.client.create_payment_request(
+            network=DEFAULT_NETWORK, currency="USDC", amount=amount, reference=f"flow:{reference}",
+            description=description, expires_in_minutes=LINK_MINUTES,
+        )
+        return {"ref": pr["id"], "url": pay_page(metadata.get("org_id", ""), metadata.get("invoice_id", ""))}
+
+    async def pay_request_status(self, ref: str) -> dict:
+        pr = await self.client.get_payment_request(ref)
+        paid = pr.get("status") == "paid"
+        # -1: the invoice amount the request was opened for (the coins were priced from it).
+        return {"paid": paid, "amount": -1 if paid else 0, "currency": ""}
+
+    async def cancel_pay_request(self, ref: str) -> None:
+        try:
+            await self.client.cancel_payment_request(ref)
+        except FlowError as exc:
+            log.warning("flow cancel %s: %s", ref, exc)

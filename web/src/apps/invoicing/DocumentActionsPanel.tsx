@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { listIntegrations } from "../../lib/integrations";
 import { useOrgSettings } from "../../lib/orgSettings";
-import { offeredMethods, paystackInvoiceLink, pollPosSaleStatus } from "../../lib/pos";
+import { flowInvoiceLink, offeredMethods, paystackInvoiceLink, pollPosSaleStatus } from "../../lib/pos";
 import { amountInputToCents } from "../../ui/resource/fieldFormat";
 import { Button } from "../../ui/Button";
 import { Input, Select } from "../../ui/Field";
@@ -43,6 +43,17 @@ export function DocumentActionsPanel({ kind, record, onChanged }: Props) {
   const settings = useOrgSettings();
   const [paystackOn, setPaystackOn] = useState(false);
   const [payLink, setPayLink] = useState<string | null>(null);
+  const [flowOn, setFlowOn] = useState(false);
+  const [usdcLink, setUsdcLink] = useState<string | null>(null);
+  // USDC links price KES and USD invoices only.
+  const usdcCurrency = ["KES", "USD"].includes(String(currency).toUpperCase());
+
+  useEffect(() => {
+    if (kind !== "invoice" || !usdcCurrency || !offeredMethods(null, settings.payment_methods).includes("flow")) return;
+    listIntegrations()
+      .then((rows) => setFlowOn(rows.some((r) => r.provider === "flow")))
+      .catch(() => {});
+  }, [kind, usdcCurrency, settings.payment_methods]);
 
   useEffect(() => {
     if (kind !== "invoice" || !offeredMethods(null, settings.payment_methods).includes("paystack")) return;
@@ -173,6 +184,36 @@ export function DocumentActionsPanel({ kind, record, onChanged }: Props) {
           {busy ? "Saving..." : "Record payment"}
         </Button>
       </div>
+      {flowOn ? (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setError(null);
+              try {
+                setUsdcLink((await flowInvoiceLink(String(record.id))).url);
+              } catch (err) {
+                setError(err instanceof ApiError ? err.message : "Could not make a USDC link.");
+              }
+            }}
+          >
+            USDC pay link
+          </Button>
+          {usdcLink ? (
+            <>
+              <Input readOnly aria-label="USDC pay link" value={usdcLink} style={{ flex: "1 1 220px", minWidth: 0 }} />
+              <Button type="button" onClick={() => navigator.clipboard?.writeText(usdcLink)}>
+                Copy
+              </Button>
+            </>
+          ) : null}
+          <div className="field-label" style={{ flexBasis: "100%" }}>
+            Send the link to a customer who pays in digital dollars: they scan a QR with their wallet. The invoice is marked
+            paid once Flow sees the exact amount arrive.
+          </div>
+        </div>
+      ) : null}
       {paystackOn ? (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
           <Button

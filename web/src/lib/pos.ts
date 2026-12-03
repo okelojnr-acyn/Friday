@@ -59,6 +59,10 @@ export interface FlowTill {
 export const startFlowPosPayment = (sale: unknown) =>
   api.post<FlowTill>("/api/invoicing/pos/sales/pay-with-flow", sale);
 
+/** A USDC pay link for an invoice's balance (Flow): a public page with a QR. */
+export const flowInvoiceLink = (invoiceId: string) =>
+  api.post<{ invoice_id: string; url: string }>(`/api/invoicing/invoices/${invoiceId}/flow-link`);
+
 /** A Paystack page for an invoice's balance, to send to the customer. */
 export const paystackInvoiceLink = (invoiceId: string) =>
   api.post<{ invoice_id: string; redirect_url: string }>(`/api/invoicing/invoices/${invoiceId}/paystack-link`);

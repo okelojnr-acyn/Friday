@@ -295,6 +295,15 @@ wallet.
     The till's status poll asks Flow; paid only when Flow says the exact
     amount arrived. Cancel checks Flow first, then cancels the request.
     The receipt stays in KES; `flow_amount`/`flow_rate` keep the coins.
+  - **Invoices**: "USDC pay link" (`POST /invoices/{id}/flow-link`, KES or
+    USD invoices) opens a 24 h Flow request through `pay_requests.py`
+    (Flow is a pay-request provider like Paystack, Stripe and Pesapal:
+    `FlowPayRequests`, last in the default order, so a business with a
+    card/M-Pesa provider keeps it for emailed invoices). The link is the
+    public web page `/pay/usdc?o=&i=` (QR, exact amount, Open in wallet),
+    fed by `GET /external/webhooks/flow-pay`, which asks Flow at most every
+    4 s, settles a paid request and renews an expired one. Scheduled
+    checks settle it too; the payment books as `flow`.
   - **Books**: payment method `flow` books to 1050 "USDC wallet (Flow)"
     (accounting `MONEY_ACCOUNT`); eTIMS payment type 07 (other).
   - **People** (Minions): staff payouts in USDC.

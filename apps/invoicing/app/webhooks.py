@@ -350,6 +350,58 @@ async def return_status(o: str, i: str, session: AsyncSession = Depends(get_sess
     return {"status": "pending"}
 
 
+_last_flow_view: dict[str, tuple[float, dict]] = {}
+
+
+@external_router.get("/flow-pay")
+async def flow_pay_view(o: str, i: str, session: AsyncSession = Depends(get_session)):
+    """What the public USDC pay page shows (web /pay/usdc): the invoice's
+    number and balance, and the Flow request to pay it -- QR, exact amount,
+    network, address -- or "paid". Public like return-status: the ids are
+    unguessable, and it says nothing else about the invoice. Asks Flow at
+    most every 4 s per invoice; an expired request is renewed while the
+    invoice is still open."""
+    from . import pay_requests
+    from .flow_pay import FlowPayRequests, till_view
+
+    try:
+        org_id, invoice_id = str(uuid.UUID(o)), str(uuid.UUID(i))
+    except ValueError:
+        raise HTTPException(404, "not found")
+    await set_org_context(session, org_id)
+    inv = await session.get(Invoice, uuid.UUID(invoice_id))
+    if inv is None or str(inv.org_id) != org_id or inv.kind != "invoice":
+        raise HTTPException(404, "not found")
+    head = {"number": inv.number, "currency": inv.currency, "balance_cents": inv.balance_cents}
+    if inv.status == "paid":
+        return {**head, "status": "paid"}
+    if inv.status == "void" or inv.pay_request_provider != "flow" or not inv.pay_request_ref:
+        raise HTTPException(404, "not found")
+
+    now = datetime.now(UTC).timestamp()
+    cached = _last_flow_view.get(invoice_id)
+    if cached and now - cached[0] < 4:
+        return cached[1]
+    config = await get_integration_config(org_id, "flow")
+    if not config.get("api_key"):
+        raise HTTPException(404, "not found")
+    client = FlowPayRequests(config).client
+    pr = await client.get_payment_request(inv.pay_request_ref)
+    if pr.get("status") == "paid":
+        await pay_requests.settle(session, org_id, invoice_id, inv.pay_request_ref)
+        out = {**head, "status": "paid"}
+    else:
+        if pr.get("status") in ("expired", "cancelled"):
+            await pay_requests.start(session, org_id, inv, provider="flow", need_email=False)
+            await session.commit()
+            pr = await client.get_payment_request(inv.pay_request_ref)
+        view = till_view(pr, "")
+        view.pop("rate", None)
+        out = {**head, "status": "pending", **view}
+    _last_flow_view[invoice_id] = (now, out)
+    return out
+
+
 # A Minions payout's transfer reference (minions main._transfer_reference).
 _TRANSFER_REF = re.compile(r"^([0-9a-f]{32})-[0-9a-f]{16}$")
 
