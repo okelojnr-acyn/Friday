@@ -227,3 +227,16 @@ async def test_payment_request_returns_flows_exact_amount_and_a_qr(client, monke
     resp = await client.post("/wallets/requests", json={"network": "base", "currency": "usdc", "amount": "25.00"})
     assert resp.status_code == 201
     assert resp.json()["amount"] == "25.000417" and resp.json()["qr_svg"].startswith("<svg")
+
+
+async def test_rates_come_from_flow_and_are_empty_without_it(client, monkeypatch):
+    class Flow(FakeProvider):
+        key = "flow"
+
+        async def get_prices(self, symbols="USDC"):
+            return {"prices": [{"symbol": "USDC", "usd": 1.0, "kes": 129.5}], "usdKes": 129.5}
+
+    _connect(monkeypatch)
+    assert (await client.get("/wallets/rates")).json() == {"rates": {}, "usdKes": None}
+    monkeypatch.setattr(main, "FlowProvider", Flow)
+    assert (await client.get("/wallets/rates")).json() == {"rates": {"USDC": {"usd": 1.0, "kes": 129.5}}, "usdKes": 129.5}

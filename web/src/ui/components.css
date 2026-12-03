@@ -3501,80 +3501,139 @@
   color: #fff;
 }
 
-/* Web3 (Treasury, Market): Flow's own colours, so the wallet reads as
- * Flow inside Friday. Navy #173766 and blue #2769b7 are Flow Business's
+/* Web3 (Treasury, Market): laid out like MetaMask and Flow's own app, in
+ * Flow's colours. Navy #173766 and blue #2769b7 are Flow Business's
  * --primary and --status-accepted (oklch 0.34 0.09 258 / 0.52 0.14 255). */
 .web3-flow {
   --accent: #2769b7;
   --accent-contrast: #ffffff;
   --flow-navy: #173766;
-  --flow-soft: #e1f0ff;
+  --flow-soft: #e8f1fd;
+  --flow-ok: #1e7a4c;
+  --flow-wait: #a15c07;
+  --flow-bad: #c2372f;
+  max-width: 760px;
 }
-.flow-hero {
-  background: linear-gradient(135deg, var(--flow-navy) 0%, #2769b7 100%);
-  color: #fff;
-  border-radius: var(--radius);
-  padding: 22px 24px;
-  margin-bottom: 16px;
-  box-shadow: var(--shadow-card);
-}
-.flow-hero-label { font-size: 13px; opacity: 0.85; }
-.flow-hero-total { font-family: var(--font-display); font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px; }
-.flow-hero-total span { font-size: 14px; font-weight: 500; opacity: 0.8; }
-.flow-hero-sub { font-size: 13px; opacity: 0.8; margin-top: 2px; }
-.flow-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); margin-bottom: 16px; }
-.flow-network-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 14px; }
-.flow-network-row:first-of-type { border-top: 0; }
-.flow-network-name { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
-.flow-network-amounts { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; color: var(--text-muted); }
-.flow-muted { color: var(--text-muted); font-weight: 400; }
-.flow-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.flow-chip {
-  display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; min-height: 32px;
-  border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface);
-  font: inherit; font-size: 13px; color: var(--text); cursor: pointer;
-}
-.flow-chip.is-on { border-color: var(--accent); background: var(--flow-soft); color: var(--flow-navy); font-weight: 600; }
-.flow-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.flow-send { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.web3-flow .is-bad { color: var(--flow-bad); }
+.flow-muted-text { color: var(--text-muted); margin: 0 0 12px; }
+.flow-card-title { font-size: 16px; margin: 0 0 6px; }
 .flow-notice { background: var(--flow-soft); color: var(--flow-navy); border-radius: var(--radius-sm); padding: 10px 14px; margin-bottom: 16px; font-size: 14px; }
-.network-icon-fallback { display: inline-block; border-radius: 50%; background: var(--border); flex-shrink: 0; }
-.coin-logo { width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0; }
 
-/* Treasury actions, as in Flow's own app: round buttons on the balance card. */
-.flow-actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
-.flow-actions button {
-  display: inline-flex; flex-direction: column; align-items: center; gap: 6px; min-width: 76px; padding: 10px 12px;
-  border: 0; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.14); color: #fff;
-  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+/* Balance card: one number, the KES line, four round actions. */
+.flow-hero {
+  background: linear-gradient(150deg, var(--flow-navy) 0%, #2769b7 100%);
+  color: #fff; border-radius: var(--radius); padding: 22px 20px 18px; margin-bottom: 16px; box-shadow: var(--shadow-card); text-align: center;
 }
-.flow-actions button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.24); }
-.flow-actions button:disabled { opacity: 0.6; cursor: default; }
+.flow-hero-top { display: flex; justify-content: center; align-items: center; gap: 10px; font-size: 13px; opacity: 0.9; }
+.flow-eye { border: 1px solid rgba(255, 255, 255, 0.35); background: transparent; color: #fff; border-radius: var(--radius-pill); padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.flow-eye:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.flow-hero-total { font-family: var(--font-display); font-size: clamp(34px, 8vw, 44px); font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 6px; letter-spacing: -0.01em; }
+.flow-hero-sub { font-size: 14px; opacity: 0.85; min-height: 20px; }
+.flow-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; max-width: 420px; margin: 18px auto 0; }
+.flow-actions button {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; background: transparent; color: #fff;
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; padding: 2px; border-radius: var(--radius-sm);
+}
+.flow-action-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: rgba(255, 255, 255, 0.18); transition: background 0.15s; }
+.flow-actions button:hover:not(:disabled) .flow-action-icon { background: rgba(255, 255, 255, 0.3); }
+.flow-actions button:disabled { opacity: 0.55; cursor: default; }
 .flow-actions button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.flow-soon { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border-radius: var(--radius-pill); background: var(--flow-soft, #e1f0ff); color: var(--flow-navy, #173766); }
-.flow-row-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
-.flow-explain { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-.flow-explain p { margin: 4px 0 0; color: var(--text-muted); font-size: 14px; }
-.flow-tabs { display: flex; gap: 4px; padding: 4px; border-radius: var(--radius-pill); background: var(--bg); margin-bottom: 12px; }
-.flow-tabs button { flex: 1; border: 0; background: transparent; padding: 8px 10px; border-radius: var(--radius-pill); font: inherit; font-size: 13px; font-weight: 600; color: var(--text-muted); cursor: pointer; }
-.flow-tabs button.is-on { background: var(--surface); color: var(--flow-navy, #173766); box-shadow: var(--shadow-card); }
+.flow-soon { display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border-radius: var(--radius-pill); background: var(--flow-soft); color: var(--flow-navy); }
+
+/* Assets / Activity: one card, tabs on top, rows like a wallet's. */
+.flow-panel { padding: 0; margin-bottom: 16px; overflow: hidden; }
+.flow-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.flow-panel-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.flow-tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--bg); }
+.flow-tabs button { border: 0; background: transparent; padding: 7px 16px; border-radius: var(--radius-pill); font: inherit; font-size: 14px; font-weight: 600; color: var(--text-muted); cursor: pointer; }
+.flow-tabs button.is-on { background: var(--surface); color: var(--flow-navy); box-shadow: 0 1px 3px rgba(20, 16, 8, 0.12); }
 .flow-tabs button:disabled { opacity: 0.5; cursor: default; }
-.flow-receive { display: grid; justify-items: center; gap: 10px; margin-top: 14px; text-align: center; }
-.flow-qr { background: #fff; padding: 10px; border-radius: 14px; line-height: 0; }
-.flow-qr svg { width: min(240px, 60vw); height: auto; display: block; }
-.flow-address { font-family: var(--font-mono, monospace); font-size: 13px; overflow-wrap: anywhere; }
-.flow-big { font-family: var(--font-display); font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.flow-paid { background: #e5f5ec; color: #1e6b43; padding: 12px 16px; border-radius: var(--radius-sm); font-weight: 600; }
-.flow-steps { display: flex; gap: 6px; list-style: none; padding: 0; margin: 0 0 14px; font-size: 12px; color: var(--text-muted); }
+.flow-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.modal .flow-tabs { display: flex; margin-bottom: 14px; }
+.modal .flow-tabs button { flex: 1; }
+.flow-list { list-style: none; margin: 0; padding: 0; }
+.flow-list > li + li { border-top: 1px solid var(--border); }
+.flow-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; }
+button.flow-row { cursor: pointer; }
+button.flow-row:hover { background: var(--bg); }
+button.flow-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.flow-row-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.flow-row-end { display: flex; flex-direction: column; align-items: flex-end; margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.flow-row-title { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-row-sub { color: var(--text-muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-chevron { width: 18px; text-align: center; color: var(--text-muted); font-weight: 600; }
+.flow-sublist { list-style: none; margin: 0; padding: 0 14px 10px 58px; }
+.flow-sublist li { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 14px; color: var(--text-muted); }
+.flow-state { font-size: 13px; font-weight: 600; display: inline-flex; gap: 8px; align-items: center; }
+.flow-state.is-ok { color: var(--flow-ok); }
+.flow-state.is-wait { color: var(--flow-wait); }
+.flow-state.is-bad { color: var(--flow-bad); }
+.flow-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.flow-empty { display: grid; justify-items: center; gap: 10px; padding: 32px 16px; color: var(--text-muted); text-align: center; }
+.flow-empty p { margin: 0; }
+.token-icon { position: relative; display: inline-block; flex-shrink: 0; }
+.token-icon-badge { position: absolute; right: -3px; bottom: -3px; line-height: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); background: var(--surface); }
+
+/* Explanations, folded away (as wallets keep them off the main view). */
+.flow-learn { display: grid; gap: 8px; margin-bottom: 24px; }
+.flow-learn details { background: var(--surface); border-radius: var(--radius-sm); box-shadow: var(--shadow-card); }
+.flow-learn summary { cursor: pointer; padding: 12px 14px; font-weight: 600; font-size: 14px; list-style-position: inside; }
+.flow-learn summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.flow-learn p { margin: 0; padding: 0 14px 14px; color: var(--text-muted); font-size: 14px; line-height: 1.5; }
+
+/* Panels (Receive, Send, Pay many). */
+.flow-form { display: grid; gap: 12px; }
+.flow-form-row { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; }
+.flow-form > .btn { width: 100%; justify-content: center; }
+.flow-receive { display: grid; justify-items: center; gap: 10px; margin-bottom: 12px; text-align: center; }
+.flow-qr { background: #fff; padding: 8px; border-radius: 14px; line-height: 0; border: 1px solid var(--border); }
+.flow-qr svg { width: min(200px, 56vw); height: auto; display: block; }
+.flow-qr-wait { width: min(216px, 60vw); aspect-ratio: 1; border-radius: 14px; background: var(--bg); }
+.flow-address { font-family: var(--font-mono, monospace); font-size: 13px; overflow-wrap: anywhere; max-width: 32ch; }
+.flow-actions-row { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; margin-bottom: 12px; }
+.flow-actions-row .btn { justify-content: center; }
+.flow-note { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.45; }
+.flow-net-strip { display: inline-flex; gap: 2px; margin-right: 6px; vertical-align: middle; }
+.flow-select-icon { display: flex; align-items: center; gap: 8px; }
+.flow-select-icon select { flex: 1; min-width: 0; }
+.flow-input-action { display: flex; align-items: center; gap: 10px; }
+.flow-input-action input { flex: 1; min-width: 0; }
+.flow-amount { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding: 10px 0 0; }
+.flow-amount input { width: 100%; max-width: 9ch; border: 0; border-bottom: 2px solid var(--border); background: transparent; font-family: var(--font-display); font-size: 40px; font-weight: 700; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.flow-amount input:focus { outline: none; border-bottom-color: var(--accent); }
+.flow-amount span { font-size: 18px; font-weight: 600; color: var(--text-muted); }
+.flow-amount-sub { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-muted); }
+.flow-review-amount { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
+.flow-big { font-family: var(--font-display); font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.flow-paid { background: #e5f5ec; color: var(--flow-ok); padding: 12px 16px; border-radius: var(--radius-sm); font-weight: 600; margin: 0; }
+.flow-steps { display: flex; gap: 6px; list-style: none; padding: 0; margin: 0 0 16px; font-size: 12px; color: var(--text-muted); }
 .flow-steps li { flex: 1; padding-top: 6px; border-top: 3px solid var(--border); }
 .flow-steps li.is-now { border-color: var(--accent); color: var(--text); font-weight: 600; }
-.flow-steps li.is-done { border-color: var(--flow-navy, #173766); }
-.flow-review { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0 0 12px; }
+.flow-steps li.is-done { border-color: var(--flow-navy); }
+.flow-review { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; padding: 12px; border-radius: var(--radius-sm); background: var(--bg); }
 .flow-review dt { color: var(--text-muted); font-size: 13px; }
-.flow-review dd { margin: 0; }
-.flow-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 10px 0; }
+.flow-review dd { margin: 0; font-size: 14px; }
+.flow-mono { font-family: var(--font-mono, monospace); overflow-wrap: anywhere; }
+.flow-upload { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.flow-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .flow-table td { padding: 6px 8px; border-top: 1px solid var(--border); }
-.flow-table tr.is-bad td { color: var(--danger); }
+.flow-table tr.is-bad td { color: var(--flow-bad); }
+
+/* Market and the public pay page reuse the row anatomy. */
+.flow-network-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.flow-network-row:first-of-type { border-top: 0; }
+.flow-network-name { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.flow-muted { color: var(--text-muted); font-weight: 400; }
+.flow-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.flow-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; min-height: 32px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface); font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
+.network-icon-fallback { display: inline-block; border-radius: 50%; background: var(--border); flex-shrink: 0; }
+.coin-logo { width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0; }
+
+@media (max-width: 560px) {
+  .flow-form-row { grid-template-columns: 1fr; }
+  .flow-sublist { padding-left: 14px; }
+  .flow-row { padding: 12px; }
+}
 
 /* Friday unreachable: one calm bar at the top, retrying by itself (ConnectionBanner). */
 .conn-banner { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 auto 12px; max-width: 1100px; padding: 10px 14px; border-radius: var(--radius-sm); background: #fff4e0; color: #6b3d00; font-size: 14px; box-shadow: var(--shadow-card); }
