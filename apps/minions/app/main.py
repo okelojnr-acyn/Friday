@@ -1894,8 +1894,9 @@ async def _finish_run(session: AsyncSession, run: PayrollRun, org_id: str) -> No
                 org_id,
                 {
                     "payroll_run_id": str(run.id),
-                    # The account the net came out of (crypto: none, cash).
-                    **({"method": "paystack"} if fiat else {}),
+                    # The account the net came out of: Paystack's balance, or
+                    # the USDC wallet (accounting books "crypto" to 1050).
+                    "method": "paystack" if fiat else "crypto",
                     "amount_cents": paid_cents,
                     "currency": run.currency,
                     "gross_cents": total("gross_amount_cents"),

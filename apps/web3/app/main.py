@@ -12,6 +12,7 @@ from friday_common import (
     get_current_principal,
     get_integration_config,
     get_org_session,
+    publish_event,
     resource,
 )
 from friday_common.integrations import AcynWalletProvider, CoinGeckoProvider, FlowError, FlowProvider, MarketDataUnavailable
@@ -187,11 +188,30 @@ async def request_payout(
     session: AsyncSession = Depends(get_org_session),
 ):
     # Flow wants a reason on every payout; a blank one gets a default in _payout.
-    return await _payout(session, principal, await _provider(principal), body.to_address, body.currency, body.amount, body.network, body.reason)
+    provider = await _provider(principal)
+    rate = await _kes_rate(provider, body.currency)
+    return await _payout(session, principal, provider, body.to_address, body.currency, body.amount, body.network, body.reason, rate)
 
 
-async def _payout(session: AsyncSession, principal: Principal, provider, to_address: str, currency: str, amount: str, network: str, reason: str) -> Transaction:
-    """One payout through the wallet, recorded as a pending Transaction."""
+async def _kes_rate(provider, currency: str) -> float | None:
+    """KES per coin from Flow (its /prices), for the books; None if unknown."""
+    if getattr(provider, "key", "") != "flow":
+        return None
+    try:
+        prices = await provider.get_prices(currency)
+    except FlowError:
+        return None
+    row = next((p for p in prices.get("prices", []) if p.get("symbol") == currency.upper()), None)
+    return row.get("kes") if row else None
+
+
+async def _payout(
+    session: AsyncSession, principal: Principal, provider, to_address: str, currency: str, amount: str, network: str, reason: str,
+    kes_rate: float | None = None,
+) -> Transaction:
+    """One payout through the wallet, recorded as a pending Transaction and
+    sent to the books (web3.payout.sent: Dr 6900, Cr 1050 at kes_rate) in the
+    same transaction."""
     reason = reason.strip() or "Payout from Friday"
     result = await provider.request_payout(to_address=to_address.strip(), currency=currency, amount=amount, network=network, reason=reason)
     now = datetime.now(UTC)
@@ -209,6 +229,20 @@ async def _payout(session: AsyncSession, principal: Principal, provider, to_addr
         updated_at=now,
     )
     session.add(txn)
+    await session.flush()
+    if kes_rate:
+        await publish_event(
+            "web3.payout.sent",
+            principal.org_id,
+            {
+                "payout_id": str(txn.id),
+                "amount": txn.amount,
+                "currency": txn.currency,
+                "kes_cents": round(float(txn.amount) * kes_rate * 100),
+                "reason": txn.reason,
+            },
+            session=session,
+        )
     await session.commit()
     await session.refresh(txn)
     return txn
@@ -225,10 +259,11 @@ async def bulk_payouts(
     one refused row (over a limit, a bad address) never stops the rest.
     Returns each row's outcome in order."""
     provider = await _provider(principal)
+    rate = await _kes_rate(provider, body.currency)  # once for the whole batch
     out = []
     for i, row in enumerate(body.rows):
         try:
-            txn = await _payout(session, principal, provider, row.to_address, body.currency, row.amount, body.network, row.reason)
+            txn = await _payout(session, principal, provider, row.to_address, body.currency, row.amount, body.network, row.reason, rate)
             out.append({"row": i, "ok": True, "transaction": TransactionOut.model_validate(txn).model_dump(mode="json")})
         except FlowError as exc:
             await session.rollback()
@@ -238,6 +273,20 @@ async def bulk_payouts(
 
 def _qr(value: str) -> str:
     return segno.make(value, error="m").svg_inline(scale=4, border=2)
+
+
+@wallets_router.get("/rates")
+async def wallet_rates(principal: Principal = Depends(get_current_principal)):
+    """USD and KES per coin from Flow (KES derived from CoinGecko's exchange
+    rates, as Flow labels it), for the Treasury's values. Empty without Flow."""
+    provider = await _provider(principal)
+    if getattr(provider, "key", "") != "flow":
+        return {"rates": {}, "usdKes": None}
+    try:
+        prices = await provider.get_prices("USDC,USDT,EURC,PYUSD,ETH,POL")
+    except FlowError:
+        return {"rates": {}, "usdKes": None}
+    return {"rates": {p["symbol"]: {"usd": p.get("usd"), "kes": p.get("kes")} for p in prices.get("prices", [])}, "usdKes": prices.get("usdKes")}
 
 
 @wallets_router.get("/receive")
@@ -338,8 +387,12 @@ async def refresh_transaction_status(
         if txn.kind == "payout"
         else await provider.get_credit_transfer_status(txn.external_id)
     )
+    before = txn.status
     txn.status = result.get("status", txn.status)
     txn.updated_at = datetime.now(UTC)
+    if txn.kind == "payout" and txn.status in ("rejected", "failed") and before not in ("rejected", "failed"):
+        # Refused after all: the books reverse what web3.payout.sent booked.
+        await publish_event("web3.payout.failed", principal.org_id, {"payout_id": str(txn.id), "reason": txn.reason}, session=session)
     await session.commit()
     await session.refresh(txn)
     return txn
