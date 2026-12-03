@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -19,6 +21,27 @@ type Sender interface {
 type Mail struct {
 	Pool   *pgxpool.Pool
 	Mailer Sender
+
+	// "placed" emails per address this hour: anyone can place an order,
+	// so a stranger's address mustn't be flooded with them.
+	mu     sync.Mutex
+	window time.Time
+	counts map[string]int
+}
+
+const placedPerHour = 3
+
+// allowPlaced, like Handlers.allowN, counts per fixed window.
+// shortcut: per-process window, move to a table if the kernel runs twice.
+func (m *Mail) allowPlaced(to string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if now := time.Now(); now.Sub(m.window) >= time.Hour || m.counts == nil {
+		m.window, m.counts = now, map[string]int{}
+	}
+	to = strings.ToLower(strings.TrimSpace(to))
+	m.counts[to]++
+	return m.counts[to] <= placedPerHour
 }
 
 func money(cents int64, currency string) string {
@@ -29,18 +52,14 @@ func money(cents int64, currency string) string {
 // the error, so the event is retried.
 func (m *Mail) Deliver(ctx context.Context, eventID, orgID, typ string, payload []byte) error {
 	var o struct {
-		Number       string `json:"number"`
-		Status       string `json:"status"`
-		Email        string `json:"email"`
-		CustomerName string `json:"customer_name"`
-		Fulfilment   string `json:"fulfilment"`
-		TotalCents   int64  `json:"total_cents"`
+		Number     string `json:"number"`
+		Status     string `json:"status"`
+		Email      string `json:"email"`
+		Fulfilment string `json:"fulfilment"`
+		TotalCents int64  `json:"total_cents"`
 	}
 	if err := json.Unmarshal(payload, &o); err != nil || o.Email == "" || m.Mailer == nil {
 		return nil // nothing to send; never retry a bad payload
-	}
-	if o.CustomerName = strings.TrimSpace(o.CustomerName); o.CustomerName == "" {
-		o.CustomerName = "there"
 	}
 	var shop, currency string
 	if err := m.Pool.QueryRow(ctx, `SELECT name, currency FROM core.orgs WHERE id::text = $1`, orgID).Scan(&shop, &currency); err != nil {
@@ -53,11 +72,14 @@ func (m *Mail) Deliver(ctx context.Context, eventID, orgID, typ string, payload 
 		if o.Status != "paid" {
 			return nil
 		}
-		body := fmt.Sprintf("Hello %s,\n\nThank you for your donation of %s. This email is your receipt (%s).\n\n%s", o.CustomerName, total, o.Number, shop)
+		body := fmt.Sprintf("Hello,\n\nThank you for your donation of %s. This email is your receipt (%s).\n\n%s", total, o.Number, shop)
 		return m.Mailer.Send(o.Email, "Thank you for your donation · "+shop, body)
 	}
 	switch o.Status {
 	case "placed":
+		if !m.allowPlaced(o.Email) {
+			return nil // over the cap: dropped, never retried
+		}
 		// Sent before any payment: it must never read like a confirmation.
 		subject, line = "Order "+o.Number+" received, not paid yet", "Thanks for your order of "+total+". It isn't paid yet: you'll get another email once your payment is confirmed."
 	case "paid":
@@ -73,6 +95,6 @@ func (m *Mail) Deliver(ctx context.Context, eventID, orgID, typ string, payload 
 	default:
 		return nil
 	}
-	body := fmt.Sprintf("Hello %s,\n\n%s\n\nOrder %s, %s.\n\n%s", o.CustomerName, line, o.Number, total, shop)
+	body := fmt.Sprintf("Hello,\n\n%s\n\nOrder %s, %s.\n\n%s", line, o.Number, total, shop)
 	return m.Mailer.Send(o.Email, subject+" · "+shop, body)
 }

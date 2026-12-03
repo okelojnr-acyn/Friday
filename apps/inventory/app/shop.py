@@ -24,7 +24,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from friday_common import Principal, get_current_principal, get_org_session, publish_event
 from pydantic import BaseModel, Field
 from friday_common.access import Scope, require
@@ -358,14 +358,14 @@ def _staff_view(o: ShopOrder) -> dict:
 
 @staff_router.get("")
 async def list_shop_orders(
-    status: str | None = None,
+    status: list[str] | None = Query(None),
     principal: Principal = Depends(get_current_principal),
     _scope: Scope = Depends(require("stock.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     query = select(ShopOrder).where(ShopOrder.org_id == uuid.UUID(principal.org_id))
     if status:
-        query = query.where(ShopOrder.status == status)
+        query = query.where(ShopOrder.status.in_(status))
     rows = await session.execute(query.order_by(ShopOrder.created_at.desc()).limit(200))
     return [_staff_view(o) for o in rows.scalars()]
 

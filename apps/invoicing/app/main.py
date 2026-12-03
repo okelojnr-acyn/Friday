@@ -22,7 +22,7 @@ from friday_common import (
 )
 from friday_common.integrations import FlowError, IntegrationConfigUnavailable, PesapalProvider, ResendProvider, StripeProvider
 from friday_common.public import paid_page, webhook_url
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -370,14 +370,25 @@ def _in_scope(q, scope: Scope):
 @invoices_router.get("", response_model=list[InvoiceOut])
 async def list_invoices(
     source: str | None = Query(None, description="Only invoices from here (e.g. properties)"),
+    limit: int = Query(0, ge=0, le=500, description="One page, newest first; 0: every invoice (older clients)"),
+    after: uuid.UUID | None = Query(None, description="The page after this invoice"),
     principal: Principal = Depends(get_current_principal),
     scope: Scope = Depends(require("invoices.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
-    q = select(Invoice).where(Invoice.org_id == uuid.UUID(principal.org_id), Invoice.kind == "invoice")
+    org = uuid.UUID(principal.org_id)
+    q = select(Invoice).where(Invoice.org_id == org, Invoice.kind == "invoice")
     if source:
         q = q.where(Invoice.source == source)
-    rows = await session.execute(_in_scope(q, scope).order_by(Invoice.created_at.desc()))
+    if after:
+        last = await session.get(Invoice, after)
+        if last is None or last.org_id != org:
+            return []  # gone: stop paging rather than start over and repeat rows
+        q = q.where(tuple_(Invoice.created_at, Invoice.id) < tuple_(last.created_at, last.id))
+    q = _in_scope(q, scope).order_by(Invoice.created_at.desc(), Invoice.id.desc())
+    if limit:
+        q = q.limit(limit)
+    rows = await session.execute(q)
     return [InvoiceOut.from_model(inv) for inv in rows.scalars().all()]
 
 

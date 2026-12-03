@@ -123,3 +123,18 @@ async def test_paid_by_mpesa_records_the_code_and_tells_the_books(client, as_pri
     assert r.json()["paid_method"] == "mpesa" and r.json()["paid_reference"] == "SKD12AB3CD"
     [paid] = [p for e, p in events if e == "minions.expense_claim.paid"]
     assert paid["method"] == "mpesa" and paid["to_user_ids"] == ["u-sam"]
+
+
+async def test_claims_filter_by_status_for_the_rail_badge(client, as_principal, principal, events):
+    await _setup(client, as_principal, principal)
+    as_principal(_person(principal, "u-sam", "sam@x.test"))
+    waiting = (await client.post("/expense_claims", json={"description": "taxi", "amount_cents": 1_000})).json()
+    rejected = (await client.post("/expense_claims", json={"description": "lunch", "amount_cents": 1_000})).json()
+    admin = make_principal(org_id=principal.org_id, role="admin")
+    as_principal(admin)
+    r = await client.patch(f"/expense_claims/{rejected['id']}/status", json={"status": "rejected", "note": "personal"})
+    assert r.status_code == 200
+    assert [c["id"] for c in (await client.get("/expense_claims", params={"status": "submitted"})).json()] == [waiting["id"]]
+    assert len((await client.get("/expense_claims")).json()) == 2
+    as_principal(make_principal(role="admin"))
+    assert (await client.get("/expense_claims", params={"status": "submitted"})).json() == []

@@ -141,3 +141,14 @@ async def test_who_may(client, as_principal, principal):
     as_principal(replace(principal, role="member", perms=("sales",)))
     assert (await client.get("/units")).status_code == 200
     assert (await client.post(f"/units/{unit['id']}/let", json=LET)).status_code == 201
+
+
+async def test_requests_filter_by_status_for_the_rail_badge(client, as_principal):
+    unit = await _unit(client)
+    new = (await client.post("/requests", json={"kind": "viewing", "unit_id": unit["id"], "name": "A", "phone": "0700"})).json()
+    booked = (await client.post("/requests", json={"kind": "viewing", "unit_id": unit["id"], "name": "B", "phone": "0701"})).json()
+    await client.patch(f"/requests/{booked['id']}", json={"status": "booked"})
+    assert [r["id"] for r in (await client.get("/requests", params={"status": "new"})).json()] == [new["id"]]
+    assert len((await client.get("/requests")).json()) == 2
+    as_principal(make_principal(role="admin"))
+    assert (await client.get("/requests", params={"status": "new"})).json() == []
