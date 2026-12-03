@@ -5,7 +5,7 @@ import { PageErrorBoundary } from "../ui/PageErrorBoundary";
 import { APP_ICONS } from "../ui/AppTile";
 import { AppMark } from "../ui/AppMark";
 import { Icon } from "../ui/Icon";
-import { navForPath, type NavItem } from "./appNav";
+import { countWaiting, navForPath, waitingUrl, type NavItem } from "./appNav";
 import { AppRail } from "./AppRail";
 
 const ActiveNav = createContext<NavItem | null>(null);
@@ -100,8 +100,8 @@ function WaitingCount({ path, statuses }: { path: string; statuses: string[] }) 
   useEffect(() => {
     let live = true;
     api
-      .get<{ status?: string }[]>(path)
-      .then((rows) => live && setN(Array.isArray(rows) ? rows.filter((r) => statuses.includes(String(r.status))).length : 0))
+      .get<{ status?: string }[]>(waitingUrl(path, statuses))
+      .then((rows) => live && setN(countWaiting(rows, statuses)))
       .catch(() => live && setN(0));
     return () => {
       live = false;

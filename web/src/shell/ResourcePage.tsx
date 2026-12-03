@@ -3,7 +3,7 @@ import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { fetchSchema } from "../lib/schema";
 import { appPath } from "./appNav";
 import { AppHint, useActiveNav } from "./AppFrame";
-import { listRecords, updateRecord } from "../lib/resourceApi";
+import { appendPage, isPaged, listRecords, pageQuery, updateRecord } from "../lib/resourceApi";
 import { useAuth } from "../lib/auth";
 import { useBarcodeScanner } from "../lib/useBarcodeScanner";
 import type { RecordRow, ResourceSpec, ViewKind } from "../lib/types";
@@ -32,6 +32,10 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [schema, setSchema] = useState<ResourceSpec[] | null>(null);
   const [records, setRecords] = useState<RecordRow[] | null>(null);
+  // Invoices, journal entries and stock moves come a page at a time.
+  const paged = isPaged(app, resource);
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<ViewKind | null>(null);
   const [editing, setEditing] = useState<RecordRow | "new" | null>(null);
@@ -122,10 +126,30 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
     if (!spec) return;
     setView(spec.views.includes("kanban") ? "kanban" : "list");
     const carried = app === "inventory" && resource === "product" && storeOnly && !allProducts;
-    listRecords(app, resource, carried ? "carried=1" : "")
-      .then(setRecords)
+    setMore(false);
+    listRecords(app, resource, carried ? "carried=1" : paged ? pageQuery() : "")
+      .then((rows) => {
+        setRecords(rows);
+        setMore(paged && appendPage([], rows).more);
+      })
       .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load records"));
-  }, [spec, app, resource, storeOnly, allProducts]);
+  }, [spec, app, resource, storeOnly, allProducts, paged]);
+
+  async function loadMore() {
+    const shown = records;
+    if (!shown?.length) return;
+    setLoadingMore(true);
+    try {
+      const next = appendPage(shown, await listRecords(app, resource, pageQuery(shown[shown.length - 1].id)));
+      // Only if the list wasn't swapped meanwhile (another page of the app).
+      setRecords((cur) => (cur === shown ? next.rows : cur));
+      setMore(next.more);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not load more");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   // A smart button links here as "?fieldName=recordId" (see SmartButtons.tsx)
   // -- e.g. a Project's "3 Tasks" button lands on /projects/task?project_id=...
@@ -350,6 +374,14 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
           }
         />
       )}
+
+      {paged && more && records ? (
+        <div style={{ display: "flex", justifyContent: "center", margin: "16px 0" }}>
+          <Button variant="secondary" size="sm" className="btn-pill" onClick={loadMore} disabled={loadingMore}>
+            {loadingMore ? "Loading..." : "Load more"}
+          </Button>
+        </div>
+      ) : null}
 
       {editing && isProducts ? (
         <ProductEditor

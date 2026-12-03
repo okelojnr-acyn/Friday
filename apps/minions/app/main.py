@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from friday_common import (
     first_delivery,
     FieldSpec,
@@ -1082,6 +1082,7 @@ async def my_payroll(
 async def list_expense_claims(
     mine: bool = False,
     waiting: bool = False,
+    status: list[str] | None = Query(None),
     principal: Principal = Depends(get_current_principal),
     scope: Scope = Depends(require("claims.read")),
     session: AsyncSession = Depends(get_org_session),
@@ -1089,8 +1090,10 @@ async def list_expense_claims(
     """Claims by role: your own, your team's, your locations' or all;
     `mine` narrows to your own whatever your role. `waiting`: the ones
     waiting for your decision (owners and admins: every waiting claim,
-    since they decide anything)."""
+    since they decide anything). `status` (repeatable) keeps those."""
     query = select(ExpenseClaim).where(ExpenseClaim.org_id == _org(principal))
+    if status:
+        query = query.where(ExpenseClaim.status.in_(status))
     if waiting:
         query = query.where(ExpenseClaim.status == "submitted")
         if principal.role not in ("owner", "admin"):

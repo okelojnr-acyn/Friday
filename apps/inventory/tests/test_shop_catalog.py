@@ -2,6 +2,7 @@
 see, and nothing else; staff sessions can't use it."""
 
 from friday_common import Principal
+from friday_common.testing import make_principal
 
 WEBP = b"RIFF\x1a\x00\x00\x00WEBPVP8 " + b"\x00" * 20  # as in test_product_images_variants
 
@@ -174,3 +175,18 @@ async def test_a_donation_is_an_order_with_nothing_to_pick(client, principal, as
     # Another business doesn't see it.
     as_principal(make_principal(role="admin"))
     assert gift["id"] not in [o["id"] for o in (await client.get("/shop_orders")).json()]
+
+
+async def test_staff_queue_filters_by_several_statuses(client, principal, as_principal, kernel_auth_header):
+    tea = (await client.post("/products", json={"name": "Tea 500g", "price_cents": 35000, "on_hand_qty": 5})).json()
+    as_principal(as_shop(principal))
+    placed = (await client.post("/shop/orders", json={"customer_name": "A", "phone": "0711 111 111", "fulfilment": "pickup", "lines": [{"product_id": tea["id"], "quantity": 1}]})).json()
+    paid = (await client.post("/shop/orders", json={"customer_name": "B", "phone": "0722 222 222", "fulfilment": "pickup", "lines": [{"product_id": tea["id"], "quantity": 1}]})).json()
+    sale = {"id": "evt-shop-badge", "org_id": principal.org_id, "payload": {"invoice_number": "WEB-" + paid["number"], "shop_order_id": paid["id"], "lines": [{"product_id": tea["id"], "quantity": 1}]}}
+    assert (await client.post("/internal/webhooks/pos-sale", headers=kernel_auth_header, json=sale)).status_code == 204
+    as_principal(principal)
+    waiting = (await client.get("/shop_orders", params=[("status", "paid"), ("status", "ready")])).json()
+    assert [o["id"] for o in waiting] == [paid["id"]]
+    assert [o["id"] for o in (await client.get("/shop_orders", params={"status": "placed"})).json()] == [placed["id"]]
+    as_principal(make_principal(role="admin"))
+    assert (await client.get("/shop_orders", params={"status": "paid"})).json() == []

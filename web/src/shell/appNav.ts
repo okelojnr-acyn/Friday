@@ -14,6 +14,16 @@ export interface NavItem {
    * stop being seen). */
   waiting?: { path: string; statuses: string[] };
 }
+
+/** The badge's request: only the waiting statuses (R3). */
+export function waitingUrl(path: string, statuses: string[]): string {
+  return path + "?" + statuses.map((s) => "status=" + encodeURIComponent(s)).join("&");
+}
+
+/** Counted here as well: an older API ignores `status=` and sends every row. */
+export function countWaiting(rows: unknown, statuses: string[]): number {
+  return Array.isArray(rows) ? rows.filter((r) => statuses.includes(String(r?.status))).length : 0;
+}
 export interface AppNav {
   /** The registry app whose API the resources live in. */
   app: string;
