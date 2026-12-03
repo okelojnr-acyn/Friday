@@ -270,24 +270,39 @@ wallet.
 ### Flow
 
 - Adapter: `flow.py` (`FlowProvider`, a `WalletProvider`). Flow's
-  Partner API (`/api/v1/partners`, `x-api-key`): `wallet-info`,
-  `balance`, `send`, `send/:id`, `credit-transfer`, `credit-transfer/:id`.
-- Config: `api_key` (a Flow partner key, `pk_live_...`), optional
-  `base_url` (default `https://api.truebell.io`).
+  **Business API** (`/api/v1/business`, `x-api-key` = the key the
+  business claims in Flow Business). Not the Partner API
+  (`/api/v1/partners`): that is for treasury Sender keys. Calls:
+  `wallet-info`, `balance` (`walletBalance` = the wallet's real balance),
+  `send`, `send/:id`, `payment-requests` (+ `/:id`, `/:id/cancel`),
+  `prices` (USD; KES derived from CoinGecko's exchange rates).
+- Config: `api_key` (`pk_live_...`), optional `base_url` (default
+  `https://api.truebell.io`).
 - What it does in Friday:
-  - **Treasury** (`apps/web3`): USDC balances, network by network
-    (Refresh); the receive address;
-  - **Treasury**: send and payouts, queued in Flow until approved there
-    (`POST /transactions/payout`, then "check status");
-  - **People** (Minions): staff crypto payouts for payroll runs, expense
-    claims and salary advances.
+  - **Treasury** (`apps/web3`): balances on every Flow network (Ethereum
+    first); **Receive**: the address with a QR (`GET /wallets/receive`),
+    or an exact amount (`POST /wallets/requests`: Flow tags the amount,
+    e.g. 25.000417, and returns an EIP-681 link shown as a QR);
+    **Send** (steps: to, amount, review, done) and **Pay many**
+    (`POST /transactions/payouts/bulk`, up to 50 rows, each its own
+    payout, one refusal never stops the rest); select payouts to check
+    their status or export them as CSV; cash out to M-Pesa or a bank is
+    shown as coming soon.
+  - **Till** (`apps/invoicing/app/flow_pay.py`): the "USDC (Flow)"
+    method. `POST /pos/sales/pay-with-flow` makes a pending sale, prices
+    it in USDC at Flow's rate (rounded up to the cent), opens a payment
+    request (reference `flow:{sale id}`, 15 minutes) and returns the QR.
+    The till's status poll asks Flow; paid only when Flow says the exact
+    amount arrived. Cancel checks Flow first, then cancels the request.
+    The receipt stays in KES; `flow_amount`/`flow_rate` keep the coins.
+  - **Books**: payment method `flow` books to 1050 "USDC wallet (Flow)"
+    (accounting `MONEY_ACCOUNT`); eTIMS payment type 07 (other).
+  - **People** (Minions): staff payouts in USDC.
+- Payouts go out at once within the limits the owner sets in Flow
+  Business (Automatic payouts); over them Flow refuses with its reason.
 - Apps use Flow when `flow` is connected and fall back to the legacy
-  `acyn_wallet` only when that is the one connected (`_provider` in
-  `apps/web3/app/main.py` and `apps/minions/app/main.py`). Flow's own
-  refusals (a bad key, a payout over the balance) come back as its
-  message, not a 500 (`FlowError`, handled in `create_app`).
-- Flow's org-scoped keys are receive-only for now: payouts need a
-  treasury (Sender) key, and Flow says so if not.
+  `acyn_wallet` only when that is the one connected (`_provider`). Flow's
+  refusals come back as its message, not a 500 (`FlowError`).
 - `GET /api/web3/wallets/provider` says which wallet is in use; an older
   Web3 app answers 404, which is how the web knows to ask for Update.
 

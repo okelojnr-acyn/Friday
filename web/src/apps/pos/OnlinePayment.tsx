@@ -1,6 +1,27 @@
 import { useEffect, useState } from "react";
 import { formatMoney } from "../../lib/orgSettings";
 import { maskKePhone } from "./phone";
+import type { FlowTill } from "../../lib/pos";
+import { NetworkIcon, networkName } from "../web3/NetworkIcon";
+
+/** A short two-tone chime and a buzz: a paid sale must be noticed in a noisy shop. */
+function announcePaid() {
+  try {
+    const ctx = new AudioContext();
+    [880, 1320].forEach((hz, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = hz;
+      g.gain.value = 0.15;
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + i * 0.18);
+      o.stop(ctx.currentTime + i * 0.18 + 0.16);
+    });
+  } catch {
+    // No audio: the screen still says Paid.
+  }
+  navigator.vibrate?.([120, 60, 120]);
+}
 
 export type OnlineStatus = "starting" | "pending" | "paid" | "void";
 
@@ -22,8 +43,11 @@ export function OnlinePayment({
   onOtherMethod,
   onReopenPage,
   onDone,
+  crypto,
 }: {
-  provider: "Paystack" | "Pesapal";
+  provider: "Paystack" | "Pesapal" | "Flow";
+  /** USDC through Flow: show the QR and the exact coin amount. */
+  crypto?: FlowTill;
   status: OnlineStatus;
   amountCents: number;
   /** Set for an M-Pesa prompt sent to this number. */
@@ -47,6 +71,11 @@ export function OnlinePayment({
     return () => clearInterval(t);
   }, [status]);
   useEffect(() => setBusy(false), [status]);
+  useEffect(() => {
+    if (status === "paid" && crypto) announcePaid();
+  }, [status, crypto]);
+  const [copied, setCopied] = useState(false);
+  const left = crypto ? Math.max(0, Math.floor((Date.parse(crypto.expires_at) - now) / 1000)) : 0;
 
   const secs = Math.max(0, Math.floor((now - startedAt) / 1000));
   const elapsed = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
@@ -55,10 +84,18 @@ export function OnlinePayment({
   const slow = status === "pending" && secs >= (prompt ? 60 : 120);
   const canResend = prompt && status === "pending" && secs >= 30;
 
-  const title = prompt ? "M-Pesa" : provider === "Paystack" ? "Card or bank (Paystack)" : "Pesapal";
-  const steps = prompt
-    ? ["Prompt sent", "Customer enters their M-Pesa PIN", "Payment confirmed"]
-    : ["Payment page opened", "Customer pays on the page", "Payment confirmed"];
+  const title = crypto
+    ? "USDC (Flow)"
+    : prompt
+      ? "M-Pesa"
+      : provider === "Paystack"
+        ? "Card or bank (Paystack)"
+        : "Pesapal";
+  const steps = crypto
+    ? ["QR code shown", "Customer pays from their wallet", "Payment confirmed"]
+    : prompt
+      ? ["Prompt sent", "Customer enters their M-Pesa PIN", "Payment confirmed"]
+      : ["Payment page opened", "Customer pays on the page", "Payment confirmed"];
   // A cancelled or failed payment stops at the customer's step, not done.
   const at = status === "starting" ? 0 : status === "paid" ? 2 : 1;
 
@@ -68,6 +105,10 @@ export function OnlinePayment({
     message = returnedCents
       ? `Sale cancelled. Hand back ${formatMoney(returnedCents)}.`
       : "The payment didn't go through or was cancelled. Nothing was charged.";
+  else if (crypto && left === 0)
+    message = "The QR code expired. Cancel the sale and start again, or take another method.";
+  else if (crypto)
+    message = `Ask the customer to scan with their wallet and send exactly ${crypto.amount} ${crypto.currency} on ${networkName(crypto.network)}. This screen updates by itself.`;
   else if (slow)
     message = prompt
       ? "No answer yet. The prompt may have expired on their phone: resend it, or take another method."
@@ -93,6 +134,39 @@ export function OnlinePayment({
             {formatMoney(amountCents)}
           </div>
           {prompt ? <div className="till-text">{maskKePhone(phoneDigits!)}</div> : null}
+          {crypto && status !== "paid" && status !== "void" ? (
+            <div className="till-crypto">
+              <div
+                className="till-qr"
+                role="img"
+                aria-label={`QR code: pay ${crypto.amount} ${crypto.currency} on ${networkName(crypto.network)}`}
+                // segno's SVG from our own API, never user input.
+                dangerouslySetInnerHTML={{ __html: crypto.qr_svg }}
+              />
+              <div className="till-crypto-amount">
+                {crypto.amount} {crypto.currency}
+              </div>
+              <div className="till-text" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                <NetworkIcon network={crypto.network} size={18} /> on {networkName(crypto.network)} · 1 {crypto.currency} ={" "}
+                {crypto.rate}
+              </div>
+              <button
+                type="button"
+                className="till-btn till-crypto-address"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(crypto.address);
+                  setCopied(true);
+                }}
+              >
+                {copied ? "Address copied" : `${crypto.address.slice(0, 8)}…${crypto.address.slice(-6)} · Copy`}
+              </button>
+              {left > 0 ? (
+                <div className="till-text">
+                  QR valid for {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           <ol className="till-steps" aria-label="Payment progress">
             {steps.map((s, i) => (

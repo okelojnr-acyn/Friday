@@ -73,3 +73,33 @@ export interface TrendingCoin {
   item: { id: string; name: string; symbol?: string; thumb?: string; small?: string; data?: { price?: number; price_change_percentage_24h?: { usd?: number } } };
 }
 export const fetchTrending = () => api.get<TrendingCoin[]>("/api/web3/market/trending");
+
+/** Receive: the wallet's address on a network, with a QR of it. */
+export const fetchReceive = (network: string) =>
+  api.get<{ network: string; address: string; qr_svg: string }>(`/api/web3/wallets/receive?network=${encodeURIComponent(network)}`);
+
+/** Ask for an exact amount (Flow): its tagged amount, a wallet link and a QR. */
+export interface PaymentRequest {
+  id: string;
+  status: "pending" | "paid" | "expired" | "cancelled";
+  address: string;
+  amount: string;
+  baseAmount?: string;
+  currency: string;
+  network: string;
+  expiresAt: string;
+  paymentUri?: string | null;
+  qr_svg?: string;
+}
+export const createPaymentRequest = (body: { network: string; currency: string; amount: string; description?: string }) =>
+  api.post<PaymentRequest>("/api/web3/wallets/requests", body);
+export const fetchPaymentRequest = (id: string) => api.get<PaymentRequest>(`/api/web3/wallets/requests/${id}`);
+
+/** Pay many: each row its own payout; one refused row never stops the rest. */
+export interface BulkResult {
+  results: { row: number; ok: boolean; transaction?: Transaction; error?: string }[];
+  sent: number;
+  failed: number;
+}
+export const bulkPayouts = (body: { network: string; currency: string; rows: { to_address: string; amount: string; reason: string }[] }) =>
+  api.post<BulkResult>("/api/web3/transactions/payouts/bulk", body);

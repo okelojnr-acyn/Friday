@@ -48,3 +48,24 @@ class TransactionOut(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class BulkPayoutRow(BaseModel):
+    to_address: str = Field(min_length=1, max_length=128)
+    amount: str = Field(min_length=1, max_length=20)
+    reason: str = Field(default="", max_length=140)
+
+
+class BulkPayoutRequest(BaseModel):
+    """Pay many at once (suppliers, staff): one network and coin, up to 50 rows."""
+
+    network: str = Field(min_length=1)
+    currency: str = Field(min_length=1)
+    rows: list[BulkPayoutRow] = Field(min_length=1, max_length=50)
+
+
+class PaymentRequestIn(BaseModel):
+    network: str = Field(min_length=1)
+    currency: str = Field(default="USDC", min_length=1)
+    amount: str = Field(min_length=1, max_length=20)
+    description: str = Field(default="", max_length=200)
