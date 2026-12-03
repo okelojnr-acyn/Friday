@@ -159,3 +159,71 @@ async def test_a_flow_refusal_is_its_message_not_a_500(client, monkeypatch):
     )
     assert resp.status_code == 400
     assert "receive-only" in resp.json()["error"]
+
+
+async def test_networks_list_the_wallets_own_networks(client, monkeypatch):
+    class Flow(FakeProvider):
+        async def get_wallet_info(self):
+            return {"networks": [{"network": "mainnet", "displayName": "Ethereum", "supportedCurrencies": ["ETH", "USDC"]}]}
+
+    _connect(monkeypatch)
+    monkeypatch.setattr(main, "FlowProvider", Flow)
+    resp = await client.get("/wallets/networks")
+    assert resp.status_code == 200
+    assert resp.json() == [{"network": "mainnet", "display_name": "Ethereum", "currencies": ["ETH", "USDC"]}]
+
+
+async def test_a_blank_payout_reason_gets_a_default(client, monkeypatch):
+    _connect(monkeypatch)
+    resp = await client.post(
+        "/transactions/payout", json={"to_address": " 0xabc ", "currency": "USDC", "amount": "1", "network": "base"}
+    )
+    assert resp.status_code == 201
+    assert resp.json()["reason"] == "Payout from Friday"
+    assert resp.json()["to_address"] == "0xabc"
+
+
+async def test_bulk_payouts_send_each_row_and_one_refusal_does_not_stop_the_rest(client, monkeypatch):
+    from friday_common.integrations import FlowError
+
+    class Picky(FakeProvider):
+        async def request_payout(self, to_address, currency, amount, network, reason):
+            if to_address == "0xbad":
+                raise FlowError(422, "This payout is above the business's limit of 100 per payout.")
+            return await super().request_payout(to_address, currency, amount, network, reason)
+
+    _connect(monkeypatch)
+    monkeypatch.setattr(main, "FlowProvider", Picky)
+    rows = [{"to_address": "0xa", "amount": "5"}, {"to_address": "0xbad", "amount": "500"}, {"to_address": "0xc", "amount": "7", "reason": "Rent"}]
+    resp = await client.post("/transactions/payouts/bulk", json={"network": "base", "currency": "USDC", "rows": rows})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert (body["sent"], body["failed"]) == (2, 1)
+    assert [r["ok"] for r in body["results"]] == [True, False, True]
+    assert "limit" in body["results"][1]["error"]
+    assert body["results"][2]["transaction"]["reason"] == "Rent"
+    assert len((await client.get("/transactions")).json()) == 2
+
+
+async def test_receive_gives_the_address_and_a_qr(client, monkeypatch):
+    _connect(monkeypatch)
+    await client.post("/wallets/refresh")
+    resp = await client.get("/wallets/receive", params={"network": "base-sepolia"})
+    assert resp.status_code == 200
+    assert resp.json()["address"] == "0xTREASURY" and resp.json()["qr_svg"].startswith("<svg")
+    assert (await client.get("/wallets/receive", params={"network": "nowhere"})).status_code == 404
+
+
+async def test_payment_request_returns_flows_exact_amount_and_a_qr(client, monkeypatch):
+    class Flow(FakeProvider):
+        key = "flow"
+
+        async def create_payment_request(self, network, currency, amount, reference, description="", expires_in_minutes=15):
+            assert reference.startswith("web3:") and currency == "USDC"
+            return {"id": "pr-1", "address": "0xT", "amount": amount + "0417", "paymentUri": "ethereum:0xUSDC@8453/transfer?address=0xT&uint256=1"}
+
+    _connect(monkeypatch)
+    monkeypatch.setattr(main, "FlowProvider", Flow)
+    resp = await client.post("/wallets/requests", json={"network": "base", "currency": "usdc", "amount": "25.00"})
+    assert resp.status_code == 201
+    assert resp.json()["amount"] == "25.000417" and resp.json()["qr_svg"].startswith("<svg")

@@ -33,7 +33,7 @@ const MANAGED: Record<string, string> = {
  * system (kernel /orgs/etims). By hand, through DigiTax (a KRA-approved
  * integrator), or straight to KRA (OSCU/VSCU). Keys are write-only: the
  * page says whether one is stored, never shows it. */
-export function EtimsSection({ canEdit }: { canEdit: boolean }) {
+export function EtimsSection({ canEdit, digitaxOnly = false }: { canEdit: boolean; digitaxOnly?: boolean }) {
   const [v, setV] = useState<EtimsSettings | null>(null);
   const [cmcKey, setCmcKey] = useState("");
   const [dtKey, setDtKey] = useState("");
@@ -46,9 +46,10 @@ export function EtimsSection({ canEdit }: { canEdit: boolean }) {
     if (!canEdit) return;
     api
       .get<EtimsSettings>("/orgs/etims")
-      .then(setV)
+      // The DigiTax card is DigiTax only: it never shows the KRA device form.
+      .then((x) => setV(digitaxOnly && x.digitax_key_set !== undefined ? { ...x, mode: "digitax" } : x))
       .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load the eTIMS settings."));
-  }, [canEdit]);
+  }, [canEdit, digitaxOnly]);
 
   if (!canEdit) {
     return (
@@ -132,6 +133,15 @@ export function EtimsSection({ canEdit }: { canEdit: boolean }) {
           )}
         </div>
       </FieldWrap>
+      {digitaxOnly && digitax ? (
+        <ol className="field-label" style={{ maxWidth: "60ch", margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+          <li>In the DigiTax Dashboard, add your business with its KRA PIN. Start with a TEST business; make a LIVE one when you&apos;re ready.</li>
+          <li>Under Integrations, choose Add API key (type &quot;API Key&quot;), copy it and paste it below. One key per business.</li>
+          <li>Under Integrations, open Webhook secret, choose Generate, and paste it below (it starts with whsec_).</li>
+          <li>That&apos;s all: Friday tells DigiTax where to report back on every sale, so there&apos;s no address to paste.</li>
+        </ol>
+      ) : null}
+      {digitaxOnly && digitax ? null : (
       <FieldWrap label="Integration">
         <Select value={v.mode} disabled={Boolean(managed)} onChange={(e) => set("mode", e.target.value as EtimsSettings["mode"])}>
           <option value="digitax" disabled={!digitaxKnown}>
@@ -141,6 +151,7 @@ export function EtimsSection({ canEdit }: { canEdit: boolean }) {
           <option value="vscu">VSCU: a sales control unit on your network</option>
         </Select>
       </FieldWrap>
+      )}
       {digitax ? (
         <>
           <FieldWrap label="DigiTax API key">

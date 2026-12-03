@@ -37,7 +37,7 @@ type settingsView struct {
 
 // PaymentMethods a business can offer; invoicing's registers.py keeps
 // the same list for a till's own choice.
-var PaymentMethods = []string{"cash", "mpesa", "card", "paystack", "pesapal"}
+var PaymentMethods = []string{"cash", "mpesa", "card", "paystack", "pesapal", "flow"}
 
 // normalizePaymentMethods drops repeats and refuses unknown or no methods.
 func normalizePaymentMethods(in []string) ([]string, string) {

@@ -30,17 +30,20 @@ def _empty_cache():
 # --- Flow ---------------------------------------------------------------
 
 
-async def test_flow_reads_usdc_per_network_in_acyn_shape(monkeypatch):
+async def test_flow_reads_real_wallet_balances_from_the_business_api(monkeypatch):
     def handler(req):
         assert req.headers["x-api-key"] == "pk_live_x"
-        if req.url.path == "/api/v1/partners/wallet-info":
+        if req.url.path == "/api/v1/business/wallet-info":
             return httpx.Response(200, json={"address": "0xT", "networks": [
-                {"network": "base", "supportedCurrencies": ["ETH", "USDC"]},
-                {"network": "mainnet", "supportedCurrencies": ["ETH"]},
+                {"network": "base", "nativeSymbol": "ETH", "supportedCurrencies": ["ETH", "USDC", "EURC"]},
+                {"network": "solana", "nativeSymbol": "SOL", "supportedCurrencies": ["SOL"]},
             ]})
-        assert req.url.path == "/api/v1/partners/balance"
-        assert req.url.params["token"] == "USDC"
-        return httpx.Response(200, json={"network": "base", "address": "0xB", "currency": "USDC", "balance": "12.5"})
+        assert req.url.path == "/api/v1/business/balance"
+        token = req.url.params["token"]
+        if token == "USDC":  # the wallet's real balance wins over "received through the API"
+            return httpx.Response(200, json={"currency": "USDC", "address": "0xB", "balance": "1", "walletBalance": "12.5"})
+        # Flow can't read this chain yet: falls back to Flow's own figure
+        return httpx.Response(200, json={"currency": token, "address": "0xB", "balance": "0.2", "walletBalance": None})
 
     seen = _serve(monkeypatch, handler)
     p = FlowProvider({"api_key": "pk_live_x", "base_url": ""})
@@ -48,10 +51,14 @@ async def test_flow_reads_usdc_per_network_in_acyn_shape(monkeypatch):
     await p.get_wallet_info()
     assert await p.get_balance(network="base") == {
         "network": "base",
-        "balances": [{"currency": "USDC", "balance": "12.5", "address": "0xB"}],
+        "balances": [
+            {"currency": "ETH", "balance": "0.2", "address": "0xB"},
+            {"currency": "USDC", "balance": "12.5", "address": "0xB"},
+        ],
     }
-    assert (await p.get_balance(network="mainnet"))["balances"] == []
-    assert str(seen[0].url).startswith("https://api.truebell.io/")
+    assert [b["currency"] for b in (await p.get_balance(network="solana"))["balances"]] == ["SOL"]
+    assert str(seen[0].url).startswith("https://api.truebell.io/api/v1/business/")
+    assert not any("/partners/" in str(r.url) for r in seen)
 
 
 async def test_flow_payout_on_chain_reads_as_confirmed(monkeypatch):
@@ -72,7 +79,10 @@ async def test_flow_errors_carry_flows_message(monkeypatch):
 
 
 def _prices(req):
-    return httpx.Response(200, json={"bitcoin": {"usd": 1, "last_updated_at": 1700000000}})
+    return httpx.Response(200, json=[{
+        "id": "bitcoin", "name": "Bitcoin", "symbol": "btc", "current_price": 1, "price_change_percentage_24h": 2.0,
+        "last_updated": "2023-11-14T22:13:20.000Z", "image": "https://coin-images.coingecko.com/coins/images/1/large/bitcoin.png",
+    }])
 
 
 async def test_one_cache_for_every_org(monkeypatch):
@@ -80,7 +90,15 @@ async def test_one_cache_for_every_org(monkeypatch):
     await CoinGeckoProvider({"watchlist": ["bitcoin"]}).get_prices(["bitcoin"])
     await CoinGeckoProvider({}).get_prices(["bitcoin"])  # another org, same coins
     assert len(seen) == 1
-    assert seen[0].url.params["include_last_updated_at"] == "true"
+    assert seen[0].url.path == "/api/v3/coins/markets"
+
+
+async def test_prices_carry_logo_and_keep_the_old_shape(monkeypatch):
+    _serve(monkeypatch, _prices)
+    btc = (await CoinGeckoProvider().get_prices(["bitcoin"]))["bitcoin"]
+    assert btc["usd"] == 1 and btc["usd_24h_change"] == 2.0
+    assert btc["last_updated_at"] == 1700000000
+    assert btc["image"].startswith("https://coin-images.coingecko.com/")
 
 
 async def test_cache_expires_after_five_minutes(monkeypatch):

@@ -1,4 +1,6 @@
 import uuid
+
+import segno
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,13 +14,13 @@ from friday_common import (
     get_org_session,
     resource,
 )
-from friday_common.integrations import AcynWalletProvider, CoinGeckoProvider, FlowProvider, MarketDataUnavailable
+from friday_common.integrations import AcynWalletProvider, CoinGeckoProvider, FlowError, FlowProvider, MarketDataUnavailable
 from friday_common.access import Scope, require, whole_business
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import Transaction, Wallet
-from .schemas import CreditTransferSubmit, PayoutRequest, TransactionOut, WalletOut
+from .schemas import BulkPayoutRequest, CreditTransferSubmit, PaymentRequestIn, PayoutRequest, TransactionOut, WalletOut
 
 resource(
     ResourceSpec(
@@ -91,6 +93,24 @@ async def wallet_provider(principal: Principal = Depends(get_current_principal))
         return {"provider": getattr(await _provider(principal), "key", "acyn_wallet")}
     except HTTPException:
         return {"provider": None}
+
+
+@wallets_router.get("/networks")
+async def wallet_networks(
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("books.read")),
+):
+    """The networks and currencies the wallet supports, for the Send and
+    Receive pickers (Flow's own list: Ethereum shows as "mainnet")."""
+    info = await (await _provider(principal)).get_wallet_info()
+    return [
+        {
+            "network": n["network"],
+            "display_name": n.get("displayName") or n["network"],
+            "currencies": n.get("supportedCurrencies", []),
+        }
+        for n in info.get("networks", [])
+    ]
 
 
 @wallets_router.get("", response_model=list[WalletOut])
@@ -166,21 +186,25 @@ async def request_payout(
     _scope: Scope = Depends(require("pay.write")),
     session: AsyncSession = Depends(get_org_session),
 ):
-    provider = await _provider(principal)
-    result = await provider.request_payout(
-        to_address=body.to_address, currency=body.currency, amount=body.amount, network=body.network, reason=body.reason
-    )
+    # Flow wants a reason on every payout; a blank one gets a default in _payout.
+    return await _payout(session, principal, await _provider(principal), body.to_address, body.currency, body.amount, body.network, body.reason)
+
+
+async def _payout(session: AsyncSession, principal: Principal, provider, to_address: str, currency: str, amount: str, network: str, reason: str) -> Transaction:
+    """One payout through the wallet, recorded as a pending Transaction."""
+    reason = reason.strip() or "Payout from Friday"
+    result = await provider.request_payout(to_address=to_address.strip(), currency=currency, amount=amount, network=network, reason=reason)
     now = datetime.now(UTC)
     txn = Transaction(
         org_id=_org(principal),
         kind="payout",
         external_id=result["id"],
         status=result.get("status", "pending"),
-        amount=result.get("amount", body.amount),
-        currency=result.get("currency", body.currency),
-        network=result.get("network", body.network),
-        to_address=result.get("toAddress", body.to_address),
-        reason=result.get("reason", body.reason),
+        amount=result.get("amount", amount),
+        currency=result.get("currency", currency),
+        network=result.get("network", network),
+        to_address=result.get("toAddress", to_address.strip()),
+        reason=result.get("reason", reason),
         created_at=now,
         updated_at=now,
     )
@@ -188,6 +212,82 @@ async def request_payout(
     await session.commit()
     await session.refresh(txn)
     return txn
+
+
+@transactions_router.post("/payouts/bulk")
+async def bulk_payouts(
+    body: BulkPayoutRequest,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("pay.write")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Pay many at once: each row is its own payout, one after another, so
+    one refused row (over a limit, a bad address) never stops the rest.
+    Returns each row's outcome in order."""
+    provider = await _provider(principal)
+    out = []
+    for i, row in enumerate(body.rows):
+        try:
+            txn = await _payout(session, principal, provider, row.to_address, body.currency, row.amount, body.network, row.reason)
+            out.append({"row": i, "ok": True, "transaction": TransactionOut.model_validate(txn).model_dump(mode="json")})
+        except FlowError as exc:
+            await session.rollback()
+            out.append({"row": i, "ok": False, "error": str(exc)})
+    return {"results": out, "sent": sum(1 for r in out if r["ok"]), "failed": sum(1 for r in out if not r["ok"])}
+
+
+def _qr(value: str) -> str:
+    return segno.make(value, error="m").svg_inline(scale=4, border=2)
+
+
+@wallets_router.get("/receive")
+async def receive_address(
+    network: str,
+    principal: Principal = Depends(get_current_principal),
+    scope: Scope = Depends(require("books.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """The wallet's address on `network`, with a QR of it (from the cached
+    balances; Refresh fills them)."""
+    whole_business(scope)
+    row = (
+        await session.execute(
+            select(Wallet).where(Wallet.org_id == _org(principal), Wallet.network == network, Wallet.address != "").limit(1)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "no address for this network yet: press Refresh balances")
+    return {"network": network, "address": row.address, "qr_svg": _qr(row.address)}
+
+
+@wallets_router.post("/requests", status_code=201)
+async def request_payment(
+    body: PaymentRequestIn,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("pay.write")),
+):
+    """Ask someone for an exact amount: Flow adds a tiny unique tag so the
+    payment is recognised, and gives a wallet link shown as a QR. Flow only."""
+    provider = await _provider(principal)
+    if getattr(provider, "key", "") != "flow":
+        raise HTTPException(400, "payment requests need Flow")
+    pr = await provider.create_payment_request(
+        network=body.network,
+        currency=body.currency.upper(),
+        amount=body.amount,
+        reference=f"web3:{uuid.uuid4()}",
+        description=body.description,
+        expires_in_minutes=24 * 60,
+    )
+    return {**pr, "qr_svg": _qr(pr.get("paymentUri") or pr["address"])}
+
+
+@wallets_router.get("/requests/{request_id}")
+async def payment_request_status(request_id: str, principal: Principal = Depends(get_current_principal)):
+    provider = await _provider(principal)
+    if getattr(provider, "key", "") != "flow":
+        raise HTTPException(400, "payment requests need Flow")
+    return await provider.get_payment_request(request_id)
 
 
 @transactions_router.post("/credit-transfer", response_model=TransactionOut, status_code=201)

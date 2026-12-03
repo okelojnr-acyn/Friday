@@ -13,6 +13,8 @@ import {
   offeredMethods,
   pollPosSaleStatus,
   startPaystackPosPayment,
+  startFlowPosPayment,
+  type FlowTill,
   startPesapalPosPayment,
 } from "../../lib/pos";
 import { useBarcodeScanner } from "../../lib/useBarcodeScanner";
@@ -155,7 +157,9 @@ export function PosPage({
   const [drawer, setDrawer] = useState<DrawerMode>(drawerMode());
   // A sale waiting on a gateway that confirms it (Paystack or Pesapal).
   const [onlineFlow, setOnlineFlow] = useState<{
-    provider: "Paystack" | "Pesapal";
+    provider: "Paystack" | "Pesapal" | "Flow";
+    /** USDC through Flow: the QR, exact coin amount and network shown. */
+    crypto?: FlowTill;
     invoiceId: string;
     status: "starting" | "pending" | "paid" | "void";
     /** The M-Pesa prompt went to this number (9 digits after +254). */
@@ -720,7 +724,7 @@ export function PosPage({
   }
 
   // tenders: the till's own part of a split; Paystack charges the rest.
-  async function payOnline(provider: "Paystack" | "Pesapal", tenders: Tender[] = [], phone?: string) {
+  async function payOnline(provider: "Paystack" | "Pesapal" | "Flow", tenders: Tender[] = [], phone?: string) {
     const cart = cartRef.current;
     if (!cart || lines.length === 0) return;
     setError(null);
@@ -746,6 +750,16 @@ export function PosPage({
       sold: { lines, totals, buyer, number: sale.client_sale_id },
     };
     setOnlineFlow({ ...base, status: "starting" });
+    if (provider === "Flow") {
+      try {
+        // Base first: cheap and quick, and where most shoppers' USDC sits.
+        const r = await startFlowPosPayment({ ...sale, coin: "USDC", network: "base" });
+        setOnlineFlow({ ...base, invoiceId: r.invoice_id, status: "pending", crypto: r });
+      } catch (err) {
+        setOnlineFlow({ ...base, status: "void", error: err instanceof ApiError ? err.message : "Could not start the USDC payment" });
+      }
+      return;
+    }
     try {
       const start = provider === "Paystack" ? startPaystackPosPayment : startPesapalPosPayment;
       const { invoice_id, redirect_url } = await start(sale);
@@ -803,6 +817,13 @@ export function PosPage({
         start: (tenders) => payOnline("Paystack", tenders),
       },
     );
+  if (offered.includes("flow") && connected.includes("flow"))
+    online.push({
+      key: "flow",
+      label: "USDC (Flow)",
+      hint: "Customer scans a QR with their wallet · confirms itself",
+      start: () => payOnline("Flow"),
+    });
   if (offered.includes("pesapal") && connected.includes("pesapal"))
     online.push({
       key: "pesapal",
@@ -911,7 +932,8 @@ export function PosPage({
         returnedCents={f.returned}
         error={f.error}
         onResend={f.provider === "Paystack" && f.phone ? resendOnline : undefined}
-        onCancel={f.provider === "Paystack" ? cancelOnline : undefined}
+        crypto={f.crypto}
+        onCancel={f.provider === "Paystack" || f.provider === "Flow" ? cancelOnline : undefined}
         onReopenPage={f.redirectUrl ? () => window.open(f.redirectUrl, "_blank", "noopener") : undefined}
         onOtherMethod={() => (setOnlineFlow(null), setPaying(true))}
         onDone={() => setOnlineFlow(null)}

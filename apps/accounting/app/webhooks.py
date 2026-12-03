@@ -38,6 +38,8 @@ MONEY_ACCOUNT = {
     "stripe": "1030",
     "cheque": "1030",
     "petty_cash": "1040",
+    # Paid in USDC at the till through Flow: the coins sit in the Flow wallet.
+    "flow": "1050",
     # Staff payouts from the Paystack balance (Minions, Transfers).
     # shortcut: Paystack's transfer fee isn't booked (no bank-charges account yet); add one when a shop reconciles Paystack.
     "paystack": "1030",

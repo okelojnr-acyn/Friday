@@ -17,6 +17,7 @@ into a 503.
 """
 
 import time
+from datetime import datetime
 
 import httpx
 
@@ -25,7 +26,9 @@ from .base import MarketDataProvider
 PUBLIC_API_BASE = "https://api.coingecko.com/api/v3"
 PRO_API_BASE = "https://pro-api.coingecko.com/api/v3"
 
-DEFAULT_WATCHLIST = ["bitcoin", "ethereum", "solana"]
+# The coins of the chains Flow runs, so the Market page starts with what a
+# Flow-connected business actually holds.
+DEFAULT_WATCHLIST = ["usd-coin", "ethereum", "solana", "polygon-ecosystem-token", "avalanche-2", "tron", "bitcoin", "worldcoin-wld", "celo"]
 CACHE_TTL = 300.0
 
 # key -> (monotonic time fetched, value). Shared by every org in the
@@ -79,14 +82,31 @@ class CoinGeckoProvider(MarketDataProvider):
         raise MarketDataUnavailable(message)
 
     async def get_prices(self, coin_ids: list[str], vs_currency: str = "usd") -> dict:
+        """`{coin id: {usd, usd_24h_change, last_updated_at, image}}`, from
+        /coins/markets: one call gives prices and each coin's logo. The
+        keys stay named `usd`/`usd_24h_change` (what the page reads)."""
         ids = ",".join(sorted({c.strip() for c in coin_ids if c.strip()}))
         if not ids:
             return {}
-        return await self._cached(
-            ("price", ids, vs_currency),
-            "/simple/price",
-            {"ids": ids, "vs_currencies": vs_currency, "include_24hr_change": "true", "include_last_updated_at": "true"},
+        rows = await self._cached(
+            ("markets", ids, vs_currency),
+            "/coins/markets",
+            {"vs_currency": vs_currency, "ids": ids, "price_change_percentage": "24h"},
         )
+        out = {}
+        for r in rows:
+            if r.get("current_price") is None:
+                continue
+            updated = r.get("last_updated")
+            out[r["id"]] = {
+                "usd": r["current_price"],
+                "usd_24h_change": r.get("price_change_percentage_24h"),
+                "last_updated_at": int(datetime.fromisoformat(updated.replace("Z", "+00:00")).timestamp()) if updated else None,
+                "image": r.get("image"),
+                "name": r.get("name"),
+                "symbol": (r.get("symbol") or "").upper(),
+            }
+        return out
 
     async def get_trending(self) -> list[dict]:
         return (await self._cached(("trending",), "/search/trending")).get("coins", [])
