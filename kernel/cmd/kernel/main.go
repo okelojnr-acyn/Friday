@@ -394,6 +394,7 @@ func main() {
 		},
 	}}).Run(ctx)
 	gateway.WithEventCounts(gateway.EventCounts(pool))
+	gateway.WithDeliveryLag(gateway.DeliveryLag(pool))
 	mux.Handle("GET /health", gateway.HealthHandler(apps, pool, nil))
 
 	gateway.PublicKernelURL, gateway.PublicWebURL = kernelPublicURL, corsOrigin

@@ -129,9 +129,9 @@ for the full rationale). Concretely:
   a passkey at all -- same 6-digit code, 60s request cooldown, 5-attempt
   cap, and salted-hash-not-plaintext storage as Acyn Wallet's
   `otpService.ts`. `kernel/internal/mail` sends it over plain SMTP
-  (`SMTP_HOST` env var) or, if that's unset, just logs it to the
-  kernel's own stdout -- every local/dev run and CI job works with zero
-  mail-server setup.
+  (`SMTP_HOST` env var) or, if that's unset, logs that it wasn't sent;
+  with `FRIDAY_DEV=1` (local dev, `infra/docker-compose.yml`) it logs the
+  whole email, code included, so dev works with zero mail-server setup.
 - `POST /auth/otp/request`'s response is identical whether or not the
   email has an account, and only actually sends a code when it does --
   this endpoint can never be used to probe which emails are registered.

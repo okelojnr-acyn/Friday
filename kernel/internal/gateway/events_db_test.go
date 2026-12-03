@@ -181,3 +181,25 @@ func TestScheduledEventsWaitForTheirTime(t *testing.T) {
 		t.Fatalf("not delivered when due: %d %v", delivered, err)
 	}
 }
+
+// /health's delivery lag: only rows whose try is due count; the oldest
+// due one sets oldest_due_seconds.
+func TestDeliveryLagCountsOnlyDueRows(t *testing.T) {
+	pool := eventsPool(t)
+	ctx := context.Background()
+	if due, oldest, err := DeliveryLag(pool)(ctx); err != nil || due != 0 || oldest != 0 {
+		t.Fatalf("empty: %d %d %v", due, oldest, err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO core.event_deliveries (event_id, type, org_id, payload, app, webhook_path, next_attempt_at, delivered_at) VALUES
+		('lag-1', 't', 'o', '{}', 'a', '/p', now() - interval '15 minutes', NULL),
+		('lag-2', 't', 'o', '{}', 'a', '/p', now() - interval '1 minute', NULL),
+		('lag-3', 't', 'o', '{}', 'a', '/p', now() + interval '5 minutes', NULL),
+		('lag-4', 't', 'o', '{}', 'a', '/p', now() - interval '2 hours', now())`); err != nil {
+		t.Fatal(err)
+	}
+	due, oldest, err := DeliveryLag(pool)(ctx)
+	if err != nil || due != 2 || oldest < 899 || oldest > 960 {
+		t.Fatalf("got due=%d oldest=%d %v", due, oldest, err)
+	}
+}

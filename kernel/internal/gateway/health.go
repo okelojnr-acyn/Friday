@@ -29,7 +29,23 @@ type healthReport struct {
 	// Events not yet accepted by their subscriber; stuck = older than 10
 	// minutes (informational: a down app already shows in Apps).
 	Events *eventHealth `json:"events,omitempty"`
+	// Deliveries whose next try is due now; a growing oldest_due_seconds
+	// means the delivery loop is behind (FCL alerts on it).
+	Deliveries *deliveryHealth `json:"deliveries,omitempty"`
 }
+
+type deliveryHealth struct {
+	Due              int `json:"due"`
+	OldestDueSeconds int `json:"oldest_due_seconds"`
+}
+
+// DeliveryLagFunc reports due deliveries and the oldest one's wait in seconds.
+type DeliveryLagFunc func(ctx context.Context) (due, oldestDueSeconds int, err error)
+
+var healthDeliveryLag DeliveryLagFunc
+
+// WithDeliveryLag adds the delivery lag to the health report.
+func WithDeliveryLag(f DeliveryLagFunc) { healthDeliveryLag = f }
 
 type eventHealth struct {
 	Pending int `json:"pending"`
@@ -83,6 +99,11 @@ func HealthHandler(apps []registry.App, db Pinger, client *http.Client) http.Han
 		if healthEventCounts != nil {
 			if p, s, err := healthEventCounts(ctx); err == nil {
 				report.Events = &eventHealth{Pending: p, Stuck: s}
+			}
+		}
+		if healthDeliveryLag != nil {
+			if d, o, err := healthDeliveryLag(ctx); err == nil {
+				report.Deliveries = &deliveryHealth{Due: d, OldestDueSeconds: o}
 			}
 		}
 
