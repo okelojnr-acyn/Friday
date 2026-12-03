@@ -118,7 +118,7 @@ export function OnlineOrdersPage() {
         <h1 className="page-title">Online orders</h1>
       </div>
       {error ? (
-        <p role="alert" style={{ color: "var(--danger)" }}>
+        <p role="alert" style={{ color: "var(--danger-text)" }}>
           {error}
         </p>
       ) : null}

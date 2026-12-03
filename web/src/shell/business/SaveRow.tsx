@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../ui/Button";
+import { ActionStatus } from "../../ui/feedback";
 
 const FLAG = "friday.saved";
 
@@ -24,16 +25,20 @@ function takeFlag(): boolean {
   }
 }
 
-/** Save, or why this person can't. "Saved ✓" answers a save that worked. */
+/** Save, or why this person can't. "Saved ✓" answers a save that worked;
+ * a failed one says why right here (the card's own banner may be
+ * scrolled out of sight), with Try again. */
 export function SaveRow({
   canEdit,
   saving,
   saved = false,
+  error = null,
   onSave,
 }: {
   canEdit: boolean;
   saving: boolean;
   saved?: boolean;
+  error?: string | null;
   onSave: () => void;
 }) {
   const [flash, setFlash] = useState(takeFlag);
@@ -47,13 +52,11 @@ export function SaveRow({
   }, [flash]);
 
   return canEdit ? (
-    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-      <Button variant="primary" onClick={onSave} disabled={saving}>
+    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+      <Button variant="primary" onClick={onSave} busy={saving}>
         {saving ? "Saving…" : "Save"}
       </Button>
-      <span role="status" className="field-label" style={{ color: "var(--success, #1f8a4c)", fontWeight: 600 }}>
-        {flash && !saving ? "Saved ✓" : ""}
-      </span>
+      <ActionStatus ok={flash && !saving ? "Saved" : null} error={saving ? null : error} onRetry={onSave} clearAfterMs={2500} />
     </div>
   ) : (
     <p className="field-label">Only owners and admins can change these.</p>

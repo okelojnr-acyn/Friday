@@ -212,7 +212,7 @@ export function TaxSection({ canEdit }: { canEdit: boolean }) {
           disabled={!canEdit}
         />
       </FieldWrap>
-      <SaveRow canEdit={canEdit} saving={saving} onSave={save} />
+      <SaveRow canEdit={canEdit} saving={saving} error={error} onSave={save} />
     </div>
     {canEdit ? <VatReturnCard /> : null}
     {canEdit ? <PayrollReturnsCard /> : null}

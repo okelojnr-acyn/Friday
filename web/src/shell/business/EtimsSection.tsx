@@ -258,7 +258,7 @@ export function EtimsSection({ canEdit, digitaxOnly = false }: { canEdit: boolea
           details ready.
         </p>
       ) : null}
-      <SaveRow canEdit={canEdit && !managed} saving={saving} onSave={() => save()} />
+      <SaveRow canEdit={canEdit && !managed} saving={saving} saved={notice !== null} error={error} onSave={() => save()} />
     </div>
   );
 }

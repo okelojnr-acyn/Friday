@@ -6,6 +6,7 @@ import { ApiError } from "../../lib/api";
 import { createRecord, updateRecord } from "../../lib/resourceApi";
 import { Modal } from "../Modal";
 import { Button } from "../Button";
+import { ActionStatus, toast } from "../feedback";
 import { FieldWrap } from "../Field";
 import { FieldInput } from "./FieldInput";
 import { SmartButtons } from "./SmartButtons";
@@ -113,6 +114,8 @@ export function FormView({ spec, app, schema, record, onClose, onSaved }: FormVi
         : await createRecord(app, spec.name, body);
       onSaved(saved);
       onClose();
+      // The form (and its Save) is gone: say it worked where the person now looks.
+      toast(isEdit ? `Saved ${spec.label.toLowerCase()}` : `Added ${spec.label.toLowerCase()}`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save");
     } finally {
@@ -138,11 +141,13 @@ export function FormView({ spec, app, schema, record, onClose, onSaved }: FormVi
             </FieldWrap>
           ))
         )}
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {/* The banner above may be scrolled out of sight in a long form. */}
+          <ActionStatus error={submitting ? null : error} />
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={submitting || fields.length === 0}>
+          <Button type="submit" variant="primary" busy={submitting} disabled={fields.length === 0}>
             {submitting ? "Saving..." : "Save"}
           </Button>
         </div>

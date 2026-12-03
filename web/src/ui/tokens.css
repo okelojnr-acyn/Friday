@@ -17,6 +17,12 @@
   --accent-contrast: #ffffff;
   --success: #2f9e63;
   --danger: #d6483f;
+  /* The same three as TEXT on white or --bg: the fills above are 3.2-4.3:1,
+     under the 4.5:1 small text needs (lib/contrast.test.ts holds a copy: keep them in step). */
+  --accent-text: #a8501a;
+  --accent-strong: #b4561c; /* primary buttons: white label at 4.9:1 */
+  --success-text: #1e7a48;
+  --danger-text: #b3342c;
 
   --radius: 22px;
   --radius-sm: 14px;
@@ -102,7 +108,7 @@ body::before {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 button,

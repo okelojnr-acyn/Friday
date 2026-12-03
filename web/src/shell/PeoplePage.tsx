@@ -26,6 +26,7 @@ import {
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Drawer } from "../ui/Drawer";
+import { ActionStatus, copyText, toast } from "../ui/feedback";
 import { AppHint } from "./AppFrame";
 import { Checkbox, FieldWrap, Input, Select } from "../ui/Field";
 
@@ -277,6 +278,7 @@ function PersonDrawer({
     try {
       await updatePerson(person.user_id, { role, perms, locations: locs, reports_to: boss });
       onSaved();
+      toast(`Saved ${person.full_name || person.email}`);
     } catch (err) {
       setError(errText(err, "Could not save"));
       setBusy(false);
@@ -288,6 +290,7 @@ function PersonDrawer({
     try {
       await removePerson(person.user_id);
       onSaved();
+      toast(`Removed ${person.full_name || person.email}`);
     } catch (err) {
       setError(errText(err, "Could not remove"));
       setBusy(false);
@@ -304,8 +307,9 @@ function PersonDrawer({
             Remove
           </Button>
           <span style={{ flex: 1 }} />
+          <ActionStatus error={busy ? null : error} />
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={save} disabled={busy || locked}>
+          <Button variant="primary" onClick={save} busy={busy} disabled={locked}>
             {busy ? "Saving…" : "Save"}
           </Button>
         </>
@@ -419,12 +423,13 @@ function InviteDrawer({
               </Button>
             ) : null}
             <span style={{ flex: 1 }} />
+            <ActionStatus error={busy ? null : error} onRetry={step === 2 ? send : undefined} />
             {step === 1 ? (
               <Button variant="primary" disabled={!role} onClick={() => setStep(2)}>
                 Next
               </Button>
             ) : (
-              <Button variant="primary" disabled={!emailOk || busy || (managerOnly && !locs.length)} onClick={send}>
+              <Button variant="primary" busy={busy} disabled={!emailOk || (managerOnly && !locs.length)} onClick={send}>
                 {busy ? "Sending…" : "Send invite"}
               </Button>
             )}
@@ -505,7 +510,7 @@ function InviteDrawer({
                 <Input readOnly value={sent.link} onFocus={(e) => e.currentTarget.select()} />
               </FieldWrap>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <Button onClick={() => navigator.clipboard?.writeText(sent.link!)}>Copy link</Button>
+                <Button onClick={() => void copyText(sent.link!)}>Copy link</Button>
                 <a
                   className="btn btn-secondary"
                   href={`https://wa.me/?text=${encodeURIComponent(`Join us on Friday: ${sent.link}`)}`}
@@ -567,8 +572,14 @@ function InvitesTab({
                     size="sm"
                     onClick={() =>
                       revokeInvite(i.id)
-                        .then(onChanged)
-                        .catch((err) => onError(errText(err, "Could not revoke")))
+                        .then(() => {
+                          onChanged();
+                          toast(`Revoked the invite to ${i.email}`);
+                        })
+                        .catch((err) => {
+                          onError(errText(err, "Could not revoke"));
+                          toast(errText(err, "Could not revoke"), "error");
+                        })
                     }
                   >
                     Revoke
@@ -603,8 +614,10 @@ function LocationsTab({
       await saveLocation({ name: name.trim(), kind, address: "" });
       setName("");
       onChanged();
+      toast("Location added");
     } catch (err) {
       onError(errText(err, "Could not add the location"));
+      toast(errText(err, "Could not add the location"), "error");
     } finally {
       setBusy(false);
     }
@@ -634,7 +647,7 @@ function LocationsTab({
               <option value="other">Other</option>
             </Select>
           </FieldWrap>
-          <Button variant="primary" disabled={busy || !name.trim()} onClick={add}>
+          <Button variant="primary" busy={busy} disabled={!name.trim()} onClick={add}>
             Add
           </Button>
         </div>

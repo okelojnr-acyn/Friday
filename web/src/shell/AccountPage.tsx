@@ -21,7 +21,7 @@ interface Device {
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-const row = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "8px 0" } as const;
+const row = { display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "8px 0" } as const;
 
 /** Your sign-in: passkeys (add, remove) and the devices you're signed in
  * on (sign one out, or all the others). */

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { KERNEL_URL } from "../../lib/runtimeConfig";
 import { Button } from "../../ui/Button";
+import { copyText, toast } from "../../ui/feedback";
 import { FieldWrap, Input } from "../../ui/Field";
 
 type ShopKey = { id: string; name: string; key: string; origins: string[]; created_at: string };
@@ -37,8 +38,11 @@ export function ShopSection({ canEdit }: { canEdit: boolean }) {
     try {
       await fn();
       load();
+      toast("Done");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "That didn't work");
+      const msg = err instanceof Error ? err.message : "That didn't work";
+      setError(msg);
+      toast(msg, "error");
     } finally {
       setBusy(false);
     }
@@ -69,7 +73,7 @@ export function ShopSection({ canEdit }: { canEdit: boolean }) {
             <Button size="sm" variant="secondary" onClick={() => window.open(catalogURL(k), "_blank", "noopener")}>
               See the catalogue
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(settingsFor(k)).catch(() => {})}>
+            <Button size="sm" variant="secondary" onClick={() => void copyText(settingsFor(k))}>
               Copy settings
             </Button>
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => run(() => api.del(`/orgs/shop-keys/${k.id}`))}>
@@ -99,7 +103,7 @@ export function ShopSection({ canEdit }: { canEdit: boolean }) {
         </Button>
       </div>
       {error ? (
-        <p role="alert" style={{ color: "var(--danger)" }}>
+        <p role="alert" style={{ color: "var(--danger-text)" }}>
           {error}
         </p>
       ) : null}

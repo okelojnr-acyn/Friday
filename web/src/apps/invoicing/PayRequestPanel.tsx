@@ -3,6 +3,7 @@ import { api, ApiError } from "../../lib/api";
 import type { RecordRow } from "../../lib/types";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
+import { ActionStatus } from "../../ui/feedback";
 import { TextPayLink } from "./TextPayLink";
 
 const NAME: Record<string, string> = { paystack: "Paystack", stripe: "Stripe", pesapal: "Pesapal" };
@@ -13,6 +14,7 @@ const NAME: Record<string, string> = { paystack: "Paystack", stripe: "Stripe", p
 export function PayRequestPanel({ record, onChanged }: { record: RecordRow; onChanged: (r: RecordRow) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
   if (record.status !== "sent" || record.pay_request_provider === undefined) return null;
   const provider = NAME[String(record.pay_request_provider)] ?? "";
   const url = String(record.pay_request_url ?? "");
@@ -20,8 +22,10 @@ export function PayRequestPanel({ record, onChanged }: { record: RecordRow; onCh
   async function again() {
     setBusy(true);
     setError(null);
+    setOk(null);
     try {
       onChanged(await api.post<RecordRow>(`/api/invoicing/invoices/${record.id}/pay-request`));
+      setOk("Asked the customer to pay");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not ask again");
     } finally {
@@ -42,15 +46,11 @@ export function PayRequestPanel({ record, onChanged }: { record: RecordRow; onCh
             {url}
           </a>
         ) : null}
-        {error ? (
-          <div className="error-banner" role="alert">
-            {error}
-          </div>
-        ) : null}
-        <div>
-          <Button disabled={busy} onClick={again}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <Button busy={busy} onClick={again}>
             {provider ? "Ask again" : "Ask the customer to pay"}
           </Button>
+          <ActionStatus ok={ok} error={error} onRetry={again} />
         </div>
         <TextPayLink invoiceId={String(record.id)} phone="" />
       </div>

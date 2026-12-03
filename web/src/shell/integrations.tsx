@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../lib/api";
 import { deleteIntegration, getIntegration, setIntegration, startGoogleCalendarOAuth } from "../lib/integrations";
 import { Button } from "../ui/Button";
+import { ActionStatus } from "../ui/feedback";
 import { FieldWrap, Input, Select } from "../ui/Field";
 import type { IconName } from "../ui/Icon";
 
@@ -335,6 +336,8 @@ export function ProviderEditor({
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // What "Try again" repeats: the last button pressed.
+  const retry = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!connected || !canManage) return;
@@ -349,6 +352,7 @@ export function ProviderEditor({
   }, [provider, connected, canManage]);
 
   async function save() {
+    retry.current = save;
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -368,6 +372,7 @@ export function ProviderEditor({
   }
 
   async function disconnect() {
+    retry.current = disconnect;
     setSaving(true);
     setError(null);
     try {
@@ -387,6 +392,7 @@ export function ProviderEditor({
   const googleConnected = Boolean(rawConfig.refresh_token);
 
   async function connectGoogle() {
+    retry.current = connectGoogle;
     setConnecting(true);
     setError(null);
     try {
@@ -404,10 +410,6 @@ export function ProviderEditor({
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
-      <div aria-live="polite" style={{ display: "contents" }}>
-        {error ? <div className="error-banner">{error}</div> : null}
-        {notice ? <div className="field-label">{notice}</div> : null}
-      </div>
       {provider.fields.map((f) => (
         <FieldWrap key={f.key} label={f.label}>
           {f.options ? (
@@ -443,11 +445,11 @@ export function ProviderEditor({
         </div>
       ) : null}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <Button size="sm" variant="primary" onClick={save} disabled={saving}>
+        <Button size="sm" variant="primary" onClick={save} busy={saving}>
           {saving ? "Saving…" : connected ? "Save" : "Connect"}
         </Button>
         {provider.oauth ? (
-          <Button size="sm" variant="primary" onClick={connectGoogle} disabled={saving || connecting || !canConnectGoogle}>
+          <Button size="sm" variant="primary" onClick={connectGoogle} busy={connecting} disabled={saving || !canConnectGoogle}>
             {connecting ? "Connecting…" : googleConnected ? "Reconnect with Google" : "Connect with Google"}
           </Button>
         ) : null}
@@ -456,6 +458,8 @@ export function ProviderEditor({
             Disconnect
           </Button>
         ) : null}
+        {/* Beside the buttons: the top of this dialog may be scrolled away. */}
+        <ActionStatus ok={notice} error={error} onRetry={retry.current ?? undefined} />
       </div>
     </div>
   );

@@ -11,3 +11,23 @@ describe("contrast", () => {
     expect(contrast("#12", "#ffffff")).toBe(0);
   });
 });
+
+// The text tokens in ui/tokens.css (copied here: vitest loads CSS as empty).
+const TOKENS: Record<string, string> = {
+  "accent-text": "#a8501a",
+  "success-text": "#1e7a48",
+  "danger-text": "#b3342c",
+  "text-muted": "#5f5d54",
+  "accent-strong": "#b4561c",
+  bg: "#f1efe8",
+};
+
+describe("text colour tokens", () => {
+  it.each(["accent-text", "success-text", "danger-text", "text-muted"])("%s is at least 4.5:1 on white and --bg", (name) => {
+    expect(contrast(TOKENS[name], "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(TOKENS[name], TOKENS.bg)).toBeGreaterThanOrEqual(4.5);
+  });
+  it("primary buttons' white label is at least 4.5:1", () => {
+    expect(contrast("#ffffff", TOKENS["accent-strong"])).toBeGreaterThanOrEqual(4.5);
+  });
+});

@@ -48,7 +48,7 @@
 }
 .btn-danger {
   background: transparent;
-  color: var(--danger);
+  color: var(--danger-text);
   border-color: var(--border);
 }
 .btn-sm {
@@ -66,7 +66,7 @@
   color: var(--text-muted);
 }
 .field-required {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 /* How many are waiting, beside a rail entry (shell/AppFrame WaitingCount). */
 .hub-nav-count {
@@ -175,17 +175,17 @@
 }
 .badge-success {
   background: color-mix(in srgb, var(--success) 18%, transparent);
-  color: var(--success);
+  color: var(--success-text);
   border-color: transparent;
 }
 .badge-danger {
   background: color-mix(in srgb, var(--danger) 18%, transparent);
-  color: var(--danger);
+  color: var(--danger-text);
   border-color: transparent;
 }
 .badge-accent {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: transparent;
 }
 
@@ -887,7 +887,7 @@
   padding: 12px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--success) 15%, transparent);
-  color: var(--success);
+  color: var(--success-text);
 }
 .invoice-link {
   word-break: break-all;
@@ -940,7 +940,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -1174,7 +1174,7 @@
   justify-content: center;
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 30%, var(--surface-raised));
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
   flex: none;
   line-height: 1;
@@ -1216,7 +1216,7 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 25%, transparent);
 }
 .priority-urgent {
-  color: var(--danger);
+  color: var(--danger-text);
   font-weight: 600;
 }
 
@@ -1388,7 +1388,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 14px;
   max-width: 420px;
 }
@@ -1468,7 +1468,7 @@
   background: var(--surface);
 }
 .ref-picker-add {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .ref-picker-empty {
@@ -1552,7 +1552,7 @@
 
 .error-banner {
   background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: var(--danger);
+  color: var(--danger-text);
   border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
   border-radius: var(--radius-sm);
   padding: var(--space-3) var(--space-4);
@@ -1941,7 +1941,7 @@
 }
 .guss-line-you { align-self: flex-end; background: var(--ink-bg); color: var(--ink-text); border-bottom-right-radius: 6px; }
 .guss-line-guss { align-self: flex-start; background: var(--bg); color: var(--text); border-bottom-left-radius: 6px; }
-.guss-line-error { align-self: flex-start; background: rgba(214, 72, 63, 0.08); color: var(--danger); }
+.guss-line-error { align-self: flex-start; background: rgba(214, 72, 63, 0.08); color: var(--danger-text); }
 .guss-typing { display: inline-flex; gap: 4px; padding: 12px 14px; }
 .guss-typing span {
   width: 6px;
@@ -2496,7 +2496,7 @@
   color: var(--text);
 }
 .minions-tab.active svg {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 /* The active tab sits on a soft amber pill, as phone tab bars mark it. */
 .minions-tab.active::before {
@@ -2615,7 +2615,7 @@
   color: var(--text-muted);
 }
 .minions-group.danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .minions-rows {
   list-style: none;
@@ -2650,7 +2650,7 @@
   text-decoration: line-through;
 }
 .minions-flag {
-  color: var(--danger);
+  color: var(--danger-text);
   font-weight: 600;
 }
 .minions-step {
@@ -2749,7 +2749,7 @@
   overflow-wrap: anywhere;
 }
 .minions-pass-role {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 700;
 }
 .minions-pass-where {
@@ -2846,7 +2846,7 @@
 }
 .minions-problem {
   margin: 0;
-  color: var(--danger);
+  color: var(--danger-text);
   font-weight: 600;
 }
 .minions-claimrow {
@@ -2862,7 +2862,7 @@
   color: var(--text-muted);
 }
 .minions-claimstate.danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .minions-actions {
   display: flex;
@@ -3075,7 +3075,7 @@
   font-size: 12px;
 }
 .pipeline-overdue {
-  color: var(--danger);
+  color: var(--danger-text);
   font-weight: 600;
 }
 .pipeline-card-actions {
@@ -3103,10 +3103,10 @@
   cursor: pointer;
 }
 .pipeline-won {
-  color: var(--success);
+  color: var(--success-text);
 }
 .pipeline-lost {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .sr-only {
   position: absolute;
@@ -3188,7 +3188,7 @@
 .bell-link {
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -3313,7 +3313,7 @@
 .minions-daystrip-meetings span {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .minions-daystrip-link {
   margin-top: 8px;
@@ -3568,7 +3568,7 @@ button.flow-row:focus-visible { outline: 2px solid var(--accent); outline-offset
 .flow-state.is-ok { color: var(--flow-ok); }
 .flow-state.is-wait { color: var(--flow-wait); }
 .flow-state.is-bad { color: var(--flow-bad); }
-.flow-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.flow-link { border: 0; background: none; padding: 0; color: var(--accent-text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .flow-empty { display: grid; justify-items: center; gap: 10px; padding: 32px 16px; color: var(--text-muted); text-align: center; }
 .flow-empty p { margin: 0; }
 .token-icon { position: relative; display: inline-block; flex-shrink: 0; }
@@ -3644,3 +3644,167 @@ button.flow-row:focus-visible { outline: 2px solid var(--accent); outline-offset
 .conn-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: conn-pulse 1.4s ease-in-out infinite; flex-shrink: 0; }
 @keyframes conn-pulse { 50% { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { .conn-dot { animation: none; } }
+
+/* ---- Every action visible, reachable and answered (owner, 2026-12-03) ---- */
+/* Primary buttons: the amber fill gave the white label 3.5:1. */
+.btn-primary {
+  background: var(--accent-strong);
+}
+.btn:focus-visible,
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+/* 44px to touch: full-size buttons grow; small ones keep their look and
+   get an invisible 44px hit area. */
+.btn {
+  min-height: 44px;
+}
+.btn-sm {
+  min-height: 0;
+}
+.btn-sm,
+.icon-btn,
+.toast-close {
+  position: relative;
+}
+.btn-sm::after,
+.icon-btn::after,
+.hint-btn::after,
+.toast-close::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100%, 44px);
+  height: max(100%, 44px);
+  transform: translate(-50%, -50%);
+}
+/* A glass button on a solid white card, dialog or drawer was white on
+   white with a white edge: only its label showed, so it read as text. */
+.card .btn-secondary,
+.modal .btn-secondary,
+.drawer .btn-secondary {
+  background: var(--bg);
+  border-color: rgba(10, 10, 8, 0.28);
+}
+/* The "?" overlapped the end of a long label and its edge was 1.1:1. */
+.field-hinted > .field > .field-label {
+  padding-right: 32px;
+}
+.hint-btn {
+  position: relative; /* anchors its hit area; .field-hinted's absolute still wins */
+  border-color: rgba(10, 10, 8, 0.35);
+}
+/* Footers keep every button on screen at phone width. */
+.modal-footer,
+.drawer-footer {
+  flex-wrap: wrap;
+  align-items: center;
+}
+/* The Guss button sits over the bottom-right corner: room for the last action. */
+.page {
+  padding-bottom: calc(var(--space-5) + 72px);
+}
+/* A whole-row button (all: unset) lost its focus ring. */
+.row-toggle:focus-visible {
+  outline: 2px solid var(--accent-text) !important;
+  outline-offset: -2px !important;
+}
+
+/* Pending, done or failed, beside the button (ui/feedback.tsx). */
+.btn-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: btn-spin 0.7s linear infinite;
+  flex: none;
+}
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner {
+    animation: none;
+    border-right-color: currentColor;
+    opacity: 0.6;
+  }
+}
+.action-status:empty {
+  display: none;
+}
+.action-status {
+  font-size: 14px;
+  font-weight: 600;
+}
+.action-status-ok {
+  color: var(--success-text);
+}
+.action-status-error {
+  color: var(--danger-text);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.toasts {
+  position: fixed;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 1001;
+  display: grid;
+  gap: 8px;
+  width: min(480px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px 10px 14px;
+  border-radius: var(--radius-sm);
+  background: #161513;
+  color: #f5f4ef;
+  font-size: 14px;
+  box-shadow: var(--shadow-float);
+  animation: toast-in 0.16s ease-out;
+}
+.toast > span {
+  flex: 1;
+}
+.toast-error {
+  background: #fbe9e7;
+  color: #8f2620;
+  border: 1px solid rgba(179, 52, 44, 0.4);
+}
+.toast-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 20px;
+  line-height: 1;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.toast-close:focus-visible {
+  outline: 2px solid currentColor;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}
