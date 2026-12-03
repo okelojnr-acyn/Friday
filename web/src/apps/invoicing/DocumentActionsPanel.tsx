@@ -5,6 +5,7 @@ import { useOrgSettings } from "../../lib/orgSettings";
 import { flowInvoiceLink, offeredMethods, paystackInvoiceLink, pollPosSaleStatus } from "../../lib/pos";
 import { amountInputToCents } from "../../ui/resource/fieldFormat";
 import { Button } from "../../ui/Button";
+import { copyText } from "../../ui/feedback";
 import { Input, Select } from "../../ui/Field";
 import type { RecordRow } from "../../lib/types";
 
@@ -105,11 +106,12 @@ export function DocumentActionsPanel({ kind, record, onChanged }: Props) {
           Customer accepted? Turn this quote into a draft invoice with the same lines.
         </div>
         {expired ? <div className="error-banner">This quote has expired -- issue a new one.</div> : null}
-        {error ? <div className="error-banner">{error}</div> : null}
-        {notice ? <div className="field-label">{notice}</div> : null}
+        {error ? <div className="error-banner" role="alert">{error}</div> : null}
+        <div className="field-label action-status-ok" role="status">{notice}</div>
         <Button
           type="button"
-          disabled={busy || expired}
+          busy={busy}
+          disabled={expired}
           onClick={() => {
             let invoiceNumber = "";
             return run(
@@ -145,8 +147,8 @@ export function DocumentActionsPanel({ kind, record, onChanged }: Props) {
         Record a payment -- {money(balance, currency)} outstanding
         {record.is_overdue ? ` · overdue ${String(record.days_overdue)} days` : ""}
       </div>
-      {error ? <div className="error-banner">{error}</div> : null}
-      {notice ? <div className="field-label">{notice}</div> : null}
+      {error ? <div className="error-banner" role="alert">{error}</div> : null}
+      <div className="field-label action-status-ok" role="status">{notice}</div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <Input
           type="number"
@@ -166,7 +168,8 @@ export function DocumentActionsPanel({ kind, record, onChanged }: Props) {
         </Select>
         <Button
           type="button"
-          disabled={busy || amountInputToCents(amount || "0") <= 0}
+          busy={busy}
+          disabled={amountInputToCents(amount || "0") <= 0}
           onClick={() =>
             run(
               () =>
@@ -203,7 +206,7 @@ export function DocumentActionsPanel({ kind, record, onChanged }: Props) {
           {usdcLink ? (
             <>
               <Input readOnly aria-label="USDC pay link" value={usdcLink} style={{ flex: "1 1 220px", minWidth: 0 }} />
-              <Button type="button" onClick={() => navigator.clipboard?.writeText(usdcLink)}>
+              <Button type="button" onClick={() => void copyText(usdcLink)}>
                 Copy
               </Button>
             </>
@@ -233,7 +236,7 @@ export function DocumentActionsPanel({ kind, record, onChanged }: Props) {
           {payLink ? (
             <>
               <Input readOnly aria-label="Paystack pay link" value={payLink} style={{ flex: "1 1 220px", minWidth: 0 }} />
-              <Button type="button" onClick={() => navigator.clipboard?.writeText(payLink)}>
+              <Button type="button" onClick={() => void copyText(payLink)}>
                 Copy
               </Button>
               <Button type="button" onClick={checkPaystack}>

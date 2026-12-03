@@ -146,6 +146,8 @@ export function EtimsFilingPage() {
             <div key={r.id} style={{ borderBottom: "1px solid var(--border)" }}>
               <button
                 type="button"
+                className="row-toggle"
+                aria-expanded={open === r.id}
                 onClick={() => setOpen(open === r.id ? null : r.id)}
                 style={{
                   all: "unset",

@@ -257,7 +257,7 @@ export function StoreSettingsPage() {
             </FieldWrap>
           ))}
           {problems.length ? (
-            <div role="status" className="field-label" style={{ color: "var(--danger)" }}>
+            <div role="status" className="field-label" style={{ color: "var(--danger-text)" }}>
               {problems.map((p) => (
                 <div key={p}>{p}</div>
               ))}
@@ -284,7 +284,7 @@ export function StoreSettingsPage() {
               <option value="round">Round</option>
             </Select>
           </FieldWrap>
-          <SaveRow canEdit={canEdit && !oldKernel} saving={saving} onSave={save} />
+          <SaveRow canEdit={canEdit && !oldKernel} saving={saving} error={error} onSave={save} />
           {saved ? (
             <span className="field-label" role="status">
               Saved. Your website picks it up the next time it's opened.

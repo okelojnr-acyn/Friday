@@ -5,6 +5,7 @@ import { saveOrgSettings, useOrgSettings } from "../../lib/orgSettings";
 import { PAYMENT_METHODS, PAYMENT_METHOD_LABEL } from "../../lib/pos";
 import { listRegisters, updateRegister, type PosRegister } from "../../lib/posApi";
 import { Checkbox } from "../../ui/Field";
+import { toast } from "../../ui/feedback";
 import { SaveRow, reloadSaved } from "./SaveRow";
 
 const GATEWAYS = ["paystack", "pesapal"];
@@ -55,8 +56,11 @@ export function PaymentsSection({ canEdit }: { canEdit: boolean }) {
     try {
       const saved = await updateRegister(r.id, { payment_methods: next });
       setRegs((rs) => rs?.map((x) => (x.id === r.id ? { ...x, payment_methods: saved.payment_methods ?? null } : x)) ?? rs);
+      toast(`Saved ${r.name}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not save the till.");
+      const msg = err instanceof ApiError ? err.message : "Could not save the till.";
+      setError(msg);
+      toast(`${r.name}: ${msg}`, "error");
     }
   }
 

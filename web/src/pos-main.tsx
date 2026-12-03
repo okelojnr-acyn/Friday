@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import PosApp from "./apps/pos/PosApp";
 import { PageErrorBoundary } from "./ui/PageErrorBoundary";
+import { Toaster } from "./ui/feedback";
 import "./ui/tokens.css";
 import "./ui/components.css";
 
@@ -33,6 +34,7 @@ createRoot(document.getElementById("root")!).render(
       <PageErrorBoundary>
         <PosApp />
       </PageErrorBoundary>
+      <Toaster />
     </BrowserRouter>
   </StrictMode>,
 );

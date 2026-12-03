@@ -123,7 +123,7 @@ export function StockTakePage() {
         </p>
       ) : null}
       {error ? (
-        <p role="alert" style={{ color: "var(--danger)" }}>
+        <p role="alert" style={{ color: "var(--danger-text)" }}>
           {error}
         </p>
       ) : null}

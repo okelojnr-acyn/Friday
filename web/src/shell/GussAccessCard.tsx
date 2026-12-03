@@ -434,6 +434,7 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
                 key={l.telegram_id}
                 style={{
                   display: "flex",
+                  flexWrap: "wrap",
                   gap: 8,
                   alignItems: "center",
                   justifyContent: "space-between",

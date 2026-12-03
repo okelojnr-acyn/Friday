@@ -138,7 +138,7 @@ export function KanbanView({ spec, records, onCardClick, onMove }: KanbanViewPro
                         {dueField && record[dueField.name] ? (
                           <span
                             className="kanban-card-meta-item"
-                            style={isOverdue(dueField, record) ? { color: "var(--danger)", fontWeight: 600 } : undefined}
+                            style={isOverdue(dueField, record) ? { color: "var(--danger-text)", fontWeight: 600 } : undefined}
                           >
                             <Icon name="clock" size={12} />
                             {formatCellValue(dueField, record[dueField.name])}

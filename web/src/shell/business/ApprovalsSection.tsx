@@ -88,7 +88,7 @@ export function ApprovalsSection({ canEdit }: { canEdit: boolean }) {
           onChange={(e) => setManager(e.target.value)}
         />
       </FieldWrap>
-      <SaveRow canEdit={canEdit} saving={saving} saved={saved} onSave={save} />
+      <SaveRow canEdit={canEdit} saving={saving} saved={saved} error={error} onSave={save} />
     </div>
   );
 }

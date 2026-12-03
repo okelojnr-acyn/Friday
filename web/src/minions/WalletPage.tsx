@@ -74,7 +74,7 @@ export function WalletPage() {
               {saving ? "Saving..." : "Save"}
             </Button>
           </form>
-          {saved ? <p className="field-label" style={{ marginTop: 8, color: "var(--success, green)" }}>Saved.</p> : null}
+          {saved ? <p className="field-label" style={{ marginTop: 8, color: "var(--success-text)" }}>Saved.</p> : null}
         </Card>
       )}
     </div>

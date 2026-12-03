@@ -165,7 +165,7 @@ function GeneralSection({ canEdit }: { canEdit: boolean }) {
           ? `An item priced ${formatMoney(example, { currency })} costs the customer exactly that; the receipt shows the VAT inside it.`
           : `An item priced ${formatMoney(example, { currency })} costs the customer that plus VAT at the till.`}
       </p>
-      <SaveRow canEdit={canEdit} saving={saving} onSave={save} />
+      <SaveRow canEdit={canEdit} saving={saving} error={error} onSave={save} />
     </div>
   );
 }

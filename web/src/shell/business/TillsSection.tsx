@@ -4,6 +4,7 @@ import { listLocations, type Location } from "../../lib/people";
 import { createRegister, listRegisters, updateRegister, type PosRegister } from "../../lib/posApi";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { toast } from "../../ui/feedback";
 import { FieldWrap, Input, Select } from "../../ui/Field";
 
 /** Business settings > Tills: the only tills a POS device can be. The
@@ -37,9 +38,13 @@ export function TillsSection({ canEdit }: { canEdit: boolean }) {
     try {
       await fn();
       load();
+      toast("Saved");
       return true;
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not save.");
+      const msg = err instanceof ApiError ? err.message : "Could not save.";
+      setError(msg);
+      // The banner is at the top of the card; the row clicked may be far below.
+      toast(msg, "error");
       return false;
     } finally {
       setBusy(false);

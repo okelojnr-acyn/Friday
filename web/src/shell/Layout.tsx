@@ -6,6 +6,7 @@ import { useAuth } from "../lib/auth";
 import { GussWidget } from "../ui/GussWidget";
 import { NewVersionBanner } from "../ui/NewVersionBanner";
 import { ConnectionBanner, useReconnects } from "../ui/ConnectionBanner";
+import { Toaster } from "../ui/feedback";
 import { TopBar } from "../ui/TopBar";
 import { PageErrorBoundary } from "../ui/PageErrorBoundary";
 
@@ -44,6 +45,7 @@ function Layout() {
       </PageErrorBoundary>
       <GussWidget />
       <NewVersionBanner />
+      <Toaster />
     </div>
   );
 }
