@@ -370,7 +370,7 @@ func TestShopperEmails(t *testing.T) {
 	m.Deliver(ctx, "e2", orgID, "inventory.shop_order.updated", []byte(ready))
 	m.Deliver(ctx, "e3", orgID, "inventory.shop_order.updated", []byte(strings.Replace(pay, `"w@x.test"`, `""`, 1)))
 	if len(f.sent) != 2 || f.sent[0].to != "w@x.test" || !strings.Contains(f.sent[0].subject, "Order W1 is paid · Mama Duka") ||
-		!strings.Contains(f.sent[0].body, "Hello Wanjiru") || !strings.Contains(f.sent[0].body, "KES 700.00") ||
+		!strings.HasPrefix(f.sent[0].body, "Hello,\n") || strings.Contains(f.sent[0].body, "Wanjiru") || !strings.Contains(f.sent[0].body, "KES 700.00") ||
 		!strings.Contains(f.sent[1].body, "on its way") {
 		t.Fatalf("emails: %+v", f.sent)
 	}
@@ -381,6 +381,17 @@ func TestShopperEmails(t *testing.T) {
 	if len(f.sent) != 3 || !strings.Contains(f.sent[2].subject, "Thank you for your donation") ||
 		!strings.Contains(f.sent[2].body, "KES 700.00") || !strings.Contains(f.sent[2].body, "receipt (D1)") {
 		t.Fatalf("donation emails: %+v", f.sent[2:])
+	}
+	// Anyone can place an order: a 4th "placed" to one address within the hour isn't sent; "paid" still is.
+	placed := strings.Replace(strings.Replace(pay, `"paid"`, `"placed"`, 1), `"w@x.test"`, `"spam@x.test"`, 1)
+	for _, to := range []string{"spam@", "spam@", "spam@", "SPAM@"} { // the cap ignores case
+		if err := m.Deliver(ctx, "p", orgID, "inventory.shop_order.updated", []byte(strings.Replace(placed, "spam@", to, 1))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.Deliver(ctx, "p5", orgID, "inventory.shop_order.updated", []byte(strings.Replace(placed, `"placed"`, `"paid"`, 1)))
+	if len(f.sent) != 7 || !strings.Contains(f.sent[5].subject, "received, not paid yet") || !strings.Contains(f.sent[6].subject, "is paid") {
+		t.Fatalf("placed cap: %+v", f.sent[3:])
 	}
 }
 

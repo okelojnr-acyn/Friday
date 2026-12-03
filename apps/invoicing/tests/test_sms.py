@@ -202,6 +202,16 @@ async def test_shop_orders_text_the_shopper_once_per_state(client, principal, ke
     assert r.json() == {"sms": "not_connected"} and len(texts) == 2, "nothing extra when SMS isn't connected"
 
 
+async def test_placed_texts_are_capped_per_phone_per_hour(client, principal, kernel_auth_header, texts):
+    hook = "/internal/webhooks/shop-order-sms"
+    for n in ("3001", "3002", "3003"):
+        assert (await client.post(hook, json=shop_event(principal, "placed", n), headers=kernel_auth_header)).json() == {"sms": "sent"}
+    fourth = await client.post(hook, json=shop_event(principal, "placed", "3004", phone="+254712345678"), headers=kernel_auth_header)
+    assert fourth.json() == {"sms": "skipped"} and len(texts) == 3, "the same phone, however it's written"
+    assert (await client.post(hook, json=shop_event(principal, "placed", "3005", phone="0722 000 111"), headers=kernel_auth_header)).json() == {"sms": "sent"}
+    assert (await client.post(hook, json=shop_event(principal, "paid", "3001"), headers=kernel_auth_header)).json() == {"sms": "sent"}
+
+
 async def test_daily_cap_and_a_failed_send_can_be_tried_again(client, principal, kernel_auth_header, texts):
     hook = "/internal/webhooks/shop-order-sms"
     texts.state["fail"] = True
