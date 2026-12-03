@@ -15,8 +15,8 @@ const TONE_CLASS: Record<NonNullable<BadgeProps["tone"]>, string> = {
  * know every app's status strings up front. */
 export function statusTone(value: string): BadgeProps["tone"] {
   const v = value.toLowerCase();
-  if (["won", "paid", "synced", "resolved", "closed", "done"].includes(v)) return "success";
-  if (["lost", "void", "overdue", "cancelled", "urgent"].includes(v)) return "danger";
+  if (["won", "paid", "synced", "resolved", "closed", "done", "confirmed", "approved", "acsc"].includes(v)) return "success";
+  if (["lost", "void", "overdue", "cancelled", "urgent", "rejected", "rjct"].includes(v)) return "danger";
   if (["new", "open", "draft"].includes(v)) return "accent";
   return "neutral";
 }

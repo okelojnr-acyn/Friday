@@ -159,3 +159,25 @@ async def test_a_flow_refusal_is_its_message_not_a_500(client, monkeypatch):
     )
     assert resp.status_code == 400
     assert "receive-only" in resp.json()["error"]
+
+
+async def test_networks_list_the_wallets_own_networks(client, monkeypatch):
+    class Flow(FakeProvider):
+        async def get_wallet_info(self):
+            return {"networks": [{"network": "mainnet", "displayName": "Ethereum", "supportedCurrencies": ["ETH", "USDC"]}]}
+
+    _connect(monkeypatch)
+    monkeypatch.setattr(main, "FlowProvider", Flow)
+    resp = await client.get("/wallets/networks")
+    assert resp.status_code == 200
+    assert resp.json() == [{"network": "mainnet", "display_name": "Ethereum", "currencies": ["ETH", "USDC"]}]
+
+
+async def test_a_blank_payout_reason_gets_a_default(client, monkeypatch):
+    _connect(monkeypatch)
+    resp = await client.post(
+        "/transactions/payout", json={"to_address": " 0xabc ", "currency": "USDC", "amount": "1", "network": "base"}
+    )
+    assert resp.status_code == 201
+    assert resp.json()["reason"] == "Payout from Friday"
+    assert resp.json()["to_address"] == "0xabc"

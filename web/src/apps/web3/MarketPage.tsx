@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../../lib/api";
-import { fetchMarketPrices, fetchTrending, type CoinPrice } from "../../lib/web3";
+import { fetchMarketPrices, fetchTrending, type CoinPrice, type TrendingCoin } from "../../lib/web3";
 import { getIntegration, setIntegration } from "../../lib/integrations";
 import { Card } from "../../ui/Card";
 import { Button } from "../../ui/Button";
@@ -14,7 +14,7 @@ import { Icon } from "../../ui/Icon";
  * watchlist is the only thing that touches Settings > Integrations. */
 export function MarketPage() {
   const [prices, setPrices] = useState<Record<string, CoinPrice> | null>(null);
-  const [trending, setTrending] = useState<{ item: { id: string; name: string } }[]>([]);
+  const [trending, setTrending] = useState<TrendingCoin[]>([]);
   const [watchlistInput, setWatchlistInput] = useState("");
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +66,7 @@ export function MarketPage() {
   }
 
   return (
-    <div className="page">
+    <div className="page web3-flow">
       <div className="page-header">
         <div>
           <h1 className="page-title">Market</h1>
@@ -106,11 +106,15 @@ export function MarketPage() {
           <div className="empty-state">No coins watched yet -- edit the watchlist above.</div>
         ) : (
           Object.entries(prices).map(([coin, price]) => (
-            <div key={coin} className="pos-totals-row">
-              <span style={{ textTransform: "capitalize" }}>{coin}</span>
-              <span>
+            <div key={coin} className="flow-network-row">
+              {price.image ? <img className="coin-logo" src={price.image} alt="" loading="lazy" /> : null}
+              <span className="flow-network-name" style={price.name ? undefined : { textTransform: "capitalize" }}>
+                {price.name ?? coin}
+                {price.symbol ? <span className="flow-muted"> {price.symbol}</span> : null}
+              </span>
+              <span style={{ marginLeft: "auto", fontVariantNumeric: "tabular-nums" }}>
                 ${price.usd.toLocaleString()}
-                {price.usd_24h_change !== undefined ? (
+                {price.usd_24h_change != null ? (
                   <span style={{ color: price.usd_24h_change >= 0 ? "var(--success)" : "var(--danger)", marginLeft: 8 }}>
                     {price.usd_24h_change >= 0 ? "+" : ""}
                     {price.usd_24h_change.toFixed(2)}%
@@ -129,11 +133,29 @@ export function MarketPage() {
         {trending.length === 0 ? (
           <div className="empty-state">Nothing to show right now.</div>
         ) : (
-          trending.slice(0, 8).map((t) => (
-            <div key={t.item.id} className="pos-totals-row">
-              <span>{t.item.name}</span>
-            </div>
-          ))
+          trending.slice(0, 8).map((t) => {
+            const change = t.item.data?.price_change_percentage_24h?.usd;
+            return (
+              <div key={t.item.id} className="flow-network-row">
+                {t.item.small || t.item.thumb ? (
+                  <img className="coin-logo" src={t.item.small || t.item.thumb} alt="" loading="lazy" />
+                ) : null}
+                <span className="flow-network-name">
+                  {t.item.name}
+                  {t.item.symbol ? <span className="flow-muted"> {t.item.symbol}</span> : null}
+                </span>
+                <span style={{ marginLeft: "auto", fontVariantNumeric: "tabular-nums" }}>
+                  {t.item.data?.price !== undefined ? `$${t.item.data.price.toLocaleString(undefined, { maximumSignificantDigits: 6 })}` : null}
+                  {change != null ? (
+                    <span style={{ color: change >= 0 ? "var(--success)" : "var(--danger)", marginLeft: 8 }}>
+                      {change >= 0 ? "+" : ""}
+                      {change.toFixed(2)}%
+                    </span>
+                  ) : null}
+                </span>
+              </div>
+            );
+          })
         )}
       </Card>
     </div>
