@@ -1,10 +1,10 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from friday_common import FieldSpec, Principal, ResourceSpec, create_app, get_current_principal, get_org_session, resource
 from friday_common.access import Scope, require, scope_for, spending_policy, whole_business
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .accounts import ensure_default_accounts, get_account_by_code
@@ -179,18 +179,34 @@ async def _get_journal_entry(session: AsyncSession, principal: Principal, entry_
 @journal_router.get("", response_model=list[JournalEntryOut])
 async def list_journal_entries(
     source_ref: str | None = None,
+    status: list[str] | None = Query(None),
+    limit: int = Query(0, ge=0, le=500),
+    after: uuid.UUID | None = None,
     principal: Principal = Depends(get_current_principal),
     scope: Scope = Depends(require("books.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """All entries, newest first; `?source_ref=` narrows to one reference
     (Guss checks "guss:<entry id>" before sending, so a retry never books
-    an entry twice)."""
+    an entry twice). `?status=` (repeatable) keeps those statuses (the rail's
+    badge). No `limit`: every entry (older clients). `limit`: one page, after
+    the entry `after`."""
     whole_business(scope)
-    query = select(JournalEntry).where(JournalEntry.org_id == _org(principal))
+    org = _org(principal)
+    query = select(JournalEntry).where(JournalEntry.org_id == org)
     if source_ref is not None:
         query = query.where(JournalEntry.source_ref == source_ref)
-    rows = await session.execute(query.order_by(JournalEntry.entry_date.desc()))
+    if status:
+        query = query.where(JournalEntry.status.in_(status))
+    if after:
+        last = await session.get(JournalEntry, after)
+        if last is None or last.org_id != org:
+            return []  # gone: stop paging rather than start over and repeat rows
+        query = query.where(tuple_(JournalEntry.entry_date, JournalEntry.id) < tuple_(last.entry_date, last.id))
+    query = query.order_by(JournalEntry.entry_date.desc(), JournalEntry.id.desc())
+    if limit:
+        query = query.limit(limit)
+    rows = await session.execute(query)
     return [JournalEntryOut.from_model(e) for e in rows.scalars().all()]
 
 

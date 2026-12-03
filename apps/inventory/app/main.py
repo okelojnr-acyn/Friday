@@ -791,21 +791,33 @@ async def transfer_stock(
 @moves_router.get("", response_model=list[StockMoveOut])
 async def list_stock_moves(
     reference: str | None = None,
+    limit: int = Query(0, ge=0, le=500),
+    after: uuid.UUID | None = None,
     principal: Principal = Depends(get_current_principal),
     scope: Scope = Depends(require("stock.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """All moves, newest first; `?reference=` narrows to one reference
     (Guss checks "guss:<entry id>" before recording, so a retry never
-    counts twice)."""
-    query = select(StockMove).where(StockMove.org_id == _org(principal))
+    counts twice). No `limit`: every move (older clients). `limit`: one
+    page, after the move `after`."""
+    org = _org(principal)
+    query = select(StockMove).where(StockMove.org_id == org)
     if reference is not None:
         query = query.where(StockMove.reference == reference)
     if not scope.everywhere:
         # Moves at their locations' warehouses only.
         locs = [uuid.UUID(x) for x in scope.locs if x != "*"]
         query = query.join(Warehouse, StockMove.warehouse_id == Warehouse.id).where(Warehouse.location_id.in_(locs))
-    rows = await session.execute(query.order_by(StockMove.created_at.desc()))
+    if after:
+        last = await session.get(StockMove, after)
+        if last is None or last.org_id != org:
+            return []  # gone: stop paging rather than start over and repeat rows
+        query = query.where(tuple_(StockMove.created_at, StockMove.id) < tuple_(last.created_at, last.id))
+    query = query.order_by(StockMove.created_at.desc(), StockMove.id.desc())
+    if limit:
+        query = query.limit(limit)
+    rows = await session.execute(query)
     return rows.scalars().all()
 
 

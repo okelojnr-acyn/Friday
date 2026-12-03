@@ -17,6 +17,28 @@ export function listRecords(app: string, resourceName: string, query = ""): Prom
   return api.cached<RecordRow[]>(resourceBasePath(app, resourceName) + (query ? `?${query}` : ""), SHORT);
 }
 
+/** Lists that grow with every sale come a page at a time (R2), newest first. */
+export const PAGE_SIZE = 200;
+const PAGED = new Set(["invoicing.invoice", "accounting.journal_entry", "inventory.stock_move"]);
+
+export function isPaged(app: string, resourceName: string): boolean {
+  return PAGED.has(`${app}.${resourceName}`);
+}
+
+/** The query for the page after the row `after` (none: the first page). */
+export function pageQuery(after?: string): string {
+  return `limit=${PAGE_SIZE}` + (after ? `&after=${encodeURIComponent(after)}` : "");
+}
+
+/** Adds a page to the rows shown. More may follow a full page. An older
+ * API ignores the paging and sends everything: more than a page, or on
+ * "Load more" the same rows again, so it stops there with no repeats. */
+export function appendPage(shown: RecordRow[], page: RecordRow[]): { rows: RecordRow[]; more: boolean } {
+  const have = new Set(shown.map((r) => r.id));
+  const fresh = page.filter((r) => !have.has(r.id));
+  return { rows: [...shown, ...fresh], more: page.length === PAGE_SIZE && fresh.length > 0 };
+}
+
 export async function createRecord(
   app: string,
   resourceName: string,

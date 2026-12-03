@@ -579,11 +579,15 @@ async def _new_request(session: AsyncSession, org: uuid.UUID, kind: str, unit: U
 
 @router.get("/requests")
 async def list_requests(
+    status: list[str] | None = Query(None),
     principal: Principal = Depends(get_current_principal),
     _scope: Scope = Depends(require(READ)),
     session: AsyncSession = Depends(get_org_session),
 ):
-    rows = await session.execute(select(Request).where(Request.org_id == _org(principal)).order_by(Request.created_at.desc()))
+    query = select(Request).where(Request.org_id == _org(principal))
+    if status:
+        query = query.where(Request.status.in_(status))
+    rows = await session.execute(query.order_by(Request.created_at.desc()))
     return [_request_out(r) for r in rows.scalars()]
 
 
