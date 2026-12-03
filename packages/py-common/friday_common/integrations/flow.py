@@ -1,6 +1,7 @@
-"""Flow adapter: the business's USDC wallet, through Flow's Partner API
-(`flow/api/src/routes/partners.ts`, mounted at `/api/v1/partners`, an
-`x-api-key` header). Same paths and 202-pending semantics as the legacy
+"""Flow adapter: the business's own wallet, through Flow's Business API
+(`/api/v1/business`, an `x-api-key` header with the key the business
+claims in Flow Business). Not the Partner API (`/api/v1/partners`): that
+one is for treasury Sender keys, and Flow refuses business keys' sends there. Same paths and 202-pending semantics as the legacy
 `acyn_wallet.py` (Flow's partner API was ported from it), which stays
 untouched; this is a copy, not a subclass, because Flow's `/balance`
 answers one currency at a time and its errors carry a message worth
@@ -9,7 +10,7 @@ showing.
 Flow custodies (Turnkey), reads chains (Alchemy) and runs fiat rails
 (Bridge) itself. Friday holds only the partner key: it never signs.
 
-Config: `api_key` (a Flow partner key, `pk_live_...`), optional
+Config: `api_key` (a Flow Business API key, `pk_live_...`), optional
 `base_url` (default Flow's production API).
 """
 
@@ -18,9 +19,9 @@ import httpx
 from .base import WalletProvider
 
 DEFAULT_BASE_URL = "https://api.truebell.io"
-PREFIX = "/api/v1/partners"
-# The treasury is a USDC treasury: one /balance call per network, so a
-# refresh stays well inside Flow's 60-requests-per-5-minutes partner limit.
+PREFIX = "/api/v1/business"
+# Each network's USDC and native coin: two /balance calls per network keeps a
+# refresh well inside Flow's 60-requests-per-5-minutes limit.
 TREASURY_CURRENCY = "USDC"
 
 
@@ -41,6 +42,7 @@ class FlowProvider(WalletProvider):
         # `or`: the settings form saves an untouched optional field as "".
         self.base_url = (config.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
         self._currencies: dict[str, list[str]] = {}
+        self._native: dict[str, str] = {}
 
     async def _call(self, method: str, path: str, **kwargs) -> dict:
         try:
@@ -61,24 +63,34 @@ class FlowProvider(WalletProvider):
     async def get_wallet_info(self) -> dict:
         info = await self._call("GET", "/wallet-info")
         self._currencies = {n["network"]: n.get("supportedCurrencies", []) for n in info.get("networks", [])}
+        self._native = {n["network"]: n.get("nativeSymbol", "") for n in info.get("networks", [])}
         return info
 
     async def get_balance(self, network: str | None = None, token: str | None = None) -> dict:
         """Acyn's shape (`{"network", "balances": [{currency, balance}]}`)
         so apps/web3's refresh reads both alike. No token: the network's
-        USDC, when Flow lists USDC there."""
-        tokens = [token] if token else [c for c in self._currencies.get(network or "", []) if c == TREASURY_CURRENCY]
+        USDC (when Flow lists it) and native coin. The balance is the
+        wallet's real one (`walletBalance`); Flow's `balance` is only what
+        came in through the API, so it is the fallback when Flow can't read
+        the chain (non-EVM networks today)."""
+        listed = self._currencies.get(network or "", [])
+        wanted = {TREASURY_CURRENCY, self._native.get(network or "", "")}
+        tokens = [token] if token else [c for c in listed if c in wanted]
         balances = []
         for t in tokens:
             params = {k: v for k, v in {"network": network, "token": t}.items() if v}
             r = await self._call("GET", "/balance", params=params)
-            balances.append({"currency": r.get("currency", t), "balance": r.get("balance", "0"), "address": r.get("address", "")})
+            real = r.get("walletBalance")
+            balances.append(
+                {"currency": r.get("currency", t), "balance": real if real is not None else r.get("balance", "0"), "address": r.get("address", "")}
+            )
         return {"network": network, "balances": balances}
 
     async def request_payout(self, to_address: str, currency: str, amount: str, network: str, reason: str) -> dict:
-        """Never moves money here: Flow queues it for approval (202,
-        pending). Flow's org-scoped keys are receive-only for now, so
-        payouts need a treasury (Sender) key; Flow's 400 says so."""
+        """Flow sends it from the business's wallet at once when the owner
+        turned on automatic payouts in Flow Business and it fits the
+        limits (202, pending until on chain); otherwise Flow's 422 says
+        why. Stablecoins only (USDC, USDT, EURC, PYUSD)."""
         body = {"toAddress": to_address, "currency": currency, "amount": amount, "network": network, "reason": reason}
         return await self._call("POST", "/send", json=body)
 

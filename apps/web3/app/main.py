@@ -93,6 +93,24 @@ async def wallet_provider(principal: Principal = Depends(get_current_principal))
         return {"provider": None}
 
 
+@wallets_router.get("/networks")
+async def wallet_networks(
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("books.read")),
+):
+    """The networks and currencies the wallet supports, for the Send and
+    Receive pickers (Flow's own list: Ethereum shows as "mainnet")."""
+    info = await (await _provider(principal)).get_wallet_info()
+    return [
+        {
+            "network": n["network"],
+            "display_name": n.get("displayName") or n["network"],
+            "currencies": n.get("supportedCurrencies", []),
+        }
+        for n in info.get("networks", [])
+    ]
+
+
 @wallets_router.get("", response_model=list[WalletOut])
 async def list_wallets(
     principal: Principal = Depends(get_current_principal),
@@ -167,8 +185,10 @@ async def request_payout(
     session: AsyncSession = Depends(get_org_session),
 ):
     provider = await _provider(principal)
+    # Flow wants a reason on every payout; a blank one would be a 400 there.
+    reason = body.reason.strip() or "Payout from Friday"
     result = await provider.request_payout(
-        to_address=body.to_address, currency=body.currency, amount=body.amount, network=body.network, reason=body.reason
+        to_address=body.to_address.strip(), currency=body.currency, amount=body.amount, network=body.network, reason=reason
     )
     now = datetime.now(UTC)
     txn = Transaction(
@@ -180,7 +200,7 @@ async def request_payout(
         currency=result.get("currency", body.currency),
         network=result.get("network", body.network),
         to_address=result.get("toAddress", body.to_address),
-        reason=result.get("reason", body.reason),
+        reason=result.get("reason", reason),
         created_at=now,
         updated_at=now,
     )
