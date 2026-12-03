@@ -8,8 +8,8 @@ import { approveAtTill, listPosCashiers, posDeviceToken, type PosCashier } from 
 import { Icon } from "../../ui/Icon";
 import { Modal } from "../../ui/Modal";
 import { api } from "../../lib/api";
-import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
-import { printReceipt, type ReceiptEtims } from "./receipt";
+import { formatMoney, useOrgSettings, type OrgSettings } from "../../lib/orgSettings";
+import { printReceipt, type Receipt, type ReceiptEtims } from "./receipt";
 
 interface StoredReceipt {
   number: string;
@@ -52,41 +52,7 @@ export function ReturnsPanel({ onClose, shiftId }: ReturnsPanelProps) {
     setLoading(true);
     setError(null);
     try {
-      const r = await api.get<StoredReceipt>(`/api/invoicing/etims/receipt/${encodeURIComponent(sale.number)}`);
-      const tax = settings.tax;
-      printReceipt({
-        businessName: settings.name,
-        registerName: "Till",
-        cashier: r.cashier,
-        number: r.number,
-        at: new Date(r.issued_at),
-        lines: r.lines.map((l) => ({
-          description: l.description,
-          quantity: l.quantity,
-          totalCents: l.total_cents,
-          unitPriceCents: l.unit_price_cents,
-          unit: l.unit || undefined,
-          taxCode: l.tax_code || undefined,
-          discountBp: l.discount_bp || undefined,
-        })),
-        totalCents: r.total_cents,
-        taxCents: r.vat_cents,
-        taxLabel: "VAT",
-        vat: tax?.vat_registered === false ? undefined : r.vat.map((v) => ({ code: v.code, ratePct: v.rate_pct, taxableCents: v.taxable_cents, vatCents: v.vat_cents })),
-        payments: r.payments,
-        changeCents: 0,
-        currency: r.currency,
-        address: tax?.receipt_address,
-        phone: tax?.receipt_phone,
-        taxPin: tax?.receipt_show_pin ? tax.tax_pin : "",
-        showTax: tax ? tax.vat_registered && tax.receipt_show_breakdown : true,
-        footer: tax?.receipt_footer,
-        pricesIncludeVat: r.prices_include_vat,
-        buyerPin: r.buyer_pin || undefined,
-        buyerName: r.buyer_name || undefined,
-        etims: r.etims,
-        reprint: true,
-      });
+      printReceipt(await storedReceipt(sale.number, settings));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not load that receipt");
     } finally {
@@ -254,4 +220,44 @@ export function ReturnsPanel({ onClose, shiftId }: ReturnsPanelProps) {
       ) : null}
     </Modal>
   );
+}
+
+/** A copy of a past sale's receipt, with KRA's eTIMS details once filed
+ * (the reprint button, and a reprint Guss asks a till for). */
+export async function storedReceipt(number: string, settings: OrgSettings): Promise<Receipt> {
+  const r = await api.get<StoredReceipt>(`/api/invoicing/etims/receipt/${encodeURIComponent(number)}`);
+  const tax = settings.tax;
+  return {
+        businessName: settings.name,
+        registerName: "Till",
+        cashier: r.cashier,
+        number: r.number,
+        at: new Date(r.issued_at),
+        lines: r.lines.map((l) => ({
+          description: l.description,
+          quantity: l.quantity,
+          totalCents: l.total_cents,
+          unitPriceCents: l.unit_price_cents,
+          unit: l.unit || undefined,
+          taxCode: l.tax_code || undefined,
+          discountBp: l.discount_bp || undefined,
+        })),
+        totalCents: r.total_cents,
+        taxCents: r.vat_cents,
+        taxLabel: "VAT",
+        vat: tax?.vat_registered === false ? undefined : r.vat.map((v) => ({ code: v.code, ratePct: v.rate_pct, taxableCents: v.taxable_cents, vatCents: v.vat_cents })),
+        payments: r.payments,
+        changeCents: 0,
+        currency: r.currency,
+        address: tax?.receipt_address,
+        phone: tax?.receipt_phone,
+        taxPin: tax?.receipt_show_pin ? tax.tax_pin : "",
+        showTax: tax ? tax.vat_registered && tax.receipt_show_breakdown : true,
+        footer: tax?.receipt_footer,
+        pricesIncludeVat: r.prices_include_vat,
+        buyerPin: r.buyer_pin || undefined,
+        buyerName: r.buyer_name || undefined,
+        etims: r.etims,
+        reprint: true,
+  };
 }

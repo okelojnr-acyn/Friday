@@ -175,20 +175,33 @@ export function escposReceipt(r: Receipt, cols: number, kickDrawer: boolean): Ui
   return new Uint8Array(out);
 }
 
-/** Prints on the till's own receipt printer with no dialog. False when no
- * printer device is set up (the caller prints the usual way). */
-export async function printDirect(r: Receipt, kickDrawer: boolean): Promise<boolean> {
+async function sendToPrinter(bytes: Uint8Array): Promise<boolean> {
   const p = await portFor("printer");
   if (!p) return false;
   await openPort(p);
   const w = p.writable?.getWriter();
   if (!w) throw new Error("The receipt printer isn't ready.");
   try {
-    await w.write(escposReceipt(r, paperCols(), kickDrawer));
+    await w.write(bytes);
   } finally {
     w.releaseLock();
   }
   return true;
+}
+
+/** A plain note on the receipt printer (a job from Guss), then a cut. */
+export function escposText(text: string): Uint8Array {
+  const body = enc.encode(text.replace(/[^\x20-\x7e\n]/g, "?") + "\n\n\n");
+  return new Uint8Array([ESC, 0x40, ...body, GS, 0x56, 0x42, 0x00]);
+}
+export const printTextDirect = (text: string) => sendToPrinter(escposText(text));
+/** The drawer pulse through the receipt printer, printing nothing. */
+export const kickViaPrinter = () => sendToPrinter(new Uint8Array([ESC, 0x70, 0x00, 0x19, 0xfa]));
+
+/** Prints on the till's own receipt printer with no dialog. False when no
+ * printer device is set up (the caller prints the usual way). */
+export async function printDirect(r: Receipt, kickDrawer: boolean): Promise<boolean> {
+  return sendToPrinter(escposReceipt(r, paperCols(), kickDrawer));
 }
 
 /** Reads a weight in kg from a line like "ST,GS,+  1.250kg" or "0.850 kg". */

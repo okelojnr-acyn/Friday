@@ -77,6 +77,7 @@ from .paystack_pay import settle as settle_paystack
 from .paystack_pay import start_checkout as start_paystack_checkout
 from .paystack_pay import start_mpesa_prompt
 from .registers import router as registers_router
+from .till_jobs import router as till_jobs_router
 from .registers import at_place, shift_for_sale, till_location
 from .webhooks import external_router, settle_pesapal_sale
 from .webhooks import router as webhooks_router
@@ -2074,6 +2075,7 @@ app.include_router(shop_router)
 app.include_router(credit_router)
 app.include_router(paystack_router)
 app.include_router(registers_router)
+app.include_router(till_jobs_router)
 app.include_router(etims_router)
 app.include_router(pay_requests.router)
 app.include_router(statements.router)

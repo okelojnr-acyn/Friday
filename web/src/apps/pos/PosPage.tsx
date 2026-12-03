@@ -27,7 +27,14 @@ import { PosPayment, type OnlineMethod, type Tender } from "./PosPayment";
 import { OnlinePayment } from "./OnlinePayment";
 import { kePhoneDigits } from "./phone";
 import { printReceipt, type Receipt, type ReceiptEtims } from "./receipt";
-import { addDevice, connectedRoles, devicesSupported, onDevicesChange, paperCols, printDirect, readWeight, setPaperCols, type DeviceRole } from "./devices";
+import { addDevice, connectedRoles, devicesSupported, kickViaPrinter, onDevicesChange, paperCols, printDirect, printTextDirect, readWeight, setPaperCols, type DeviceRole } from "./devices";
+import { storedReceipt } from "./ReturnsPanel";
+
+interface TillJob {
+  id: string;
+  kind: "print_receipt" | "print_text" | "open_drawer";
+  payload: Record<string, unknown>;
+}
 import { BuyerPin, type Buyer } from "./BuyerPin";
 import { lineTotalCents, tillTotals } from "./tax";
 import { fmtQty, unitLabel, useUnits } from "../../lib/units";
@@ -267,6 +274,45 @@ export function PosPage({
     refresh();
     return onDevicesChange(refresh);
   }, []);
+  // Jobs for this till (Guss on Telegram can't reach the PC's devices; the
+  // till does it): reprint a receipt, print a note, open the drawer.
+  const jobCtx = useRef({ settings, flash });
+  jobCtx.current = { settings, flash };
+  useEffect(() => {
+    if (!register) return;
+    let busy = false;
+    const tick = async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const jobs = await api.get<TillJob[]>(`/api/invoicing/pos/registers/${register.id}/jobs`);
+        for (const j of jobs) {
+          let ok = true;
+          let error = "";
+          try {
+            if (j.kind === "print_receipt") {
+              await printAnyway(await storedReceipt(String(j.payload.number ?? ""), jobCtx.current.settings), false);
+            } else if (j.kind === "print_text") {
+              if (!(await printTextDirect(String(j.payload.text ?? "")))) throw new Error("no receipt printer connected to this till");
+            } else if (!(await openDrawer()) && !(await kickViaPrinter())) {
+              throw new Error("no drawer connected to this till");
+            }
+            jobCtx.current.flash(j.kind === "open_drawer" ? "Drawer opened from Guss" : "Printed from Guss");
+          } catch (e) {
+            ok = false;
+            error = e instanceof Error ? e.message : "failed";
+          }
+          await api.post(`/api/invoicing/pos/jobs/${j.id}/done`, { ok, error: error.slice(0, 300) }).catch(() => {});
+        }
+      } catch {
+        // offline, or a Friday without till jobs yet: try again next tick
+      } finally {
+        busy = false;
+      }
+    };
+    const t = setInterval(() => void tick(), 5000);
+    return () => clearInterval(t);
+  }, [register]);
   const sinceRef = useRef<string | null>(null);
   const productsRef = useRef<ShelfProduct[]>([]);
   productsRef.current = products;
