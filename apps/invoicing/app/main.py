@@ -616,6 +616,31 @@ async def paystack_pay_link(
     return PaystackCheckoutOut(invoice_id=inv.id, redirect_url=redirect_url)
 
 
+@invoices_router.post("/{invoice_id}/flow-link", status_code=201)
+async def flow_pay_link(
+    invoice_id: uuid.UUID,
+    principal: Principal = Depends(get_current_principal),
+    scope: Scope = Depends(require("invoices.write")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """A USDC pay link for the invoice's balance, through Flow: a public
+    page with a QR and the exact amount. Paid only when Flow says the coins
+    arrived (pay_requests.settle on its scheduled checks, or the page's
+    own check). A new link replaces the last one."""
+    inv = await _get_invoice(session, principal, invoice_id, scope=scope)
+    if inv.kind != "invoice":
+        raise HTTPException(400, "a quote can't be paid -- convert it to an invoice first")
+    if inv.status in ("void", "pending", "draft", "paid") or inv.balance_cents <= 0:
+        raise HTTPException(400, "this invoice can't take a payment link")
+    if inv.currency.upper() not in ("KES", "USD"):
+        raise HTTPException(400, "USDC links are for invoices in KES or USD")
+    await flow_pay.flow_provider(principal.org_id)  # not connected: a clean 400
+    if not await pay_requests.start(session, principal.org_id, inv, provider="flow", need_email=False):
+        raise HTTPException(400, "could not open a USDC link for this invoice")
+    await session.commit()
+    return {"invoice_id": str(inv.id), "url": inv.pay_request_url}
+
+
 async def bill_next(session: AsyncSession, template: Invoice, now: datetime) -> Invoice:
     """The template's next invoice (a copy of its lines), and the template
     moved on a period. A rent template (source "properties", apps/properties)
