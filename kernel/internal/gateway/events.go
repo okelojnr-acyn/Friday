@@ -65,6 +65,8 @@ var subscriptions = []subscription{
 	// Treasury payouts through Flow: booked out of 1050, reversed if refused.
 	{Event: "web3.payout.sent", App: "accounting", WebhookPath: "/internal/webhooks/web3-payout"},
 	{Event: "web3.payout.failed", App: "accounting", WebhookPath: "/internal/webhooks/web3-payout"},
+	// Money that arrived on its own, once the business says what it was.
+	{Event: "web3.deposit.booked", App: "accounting", WebhookPath: "/internal/webhooks/web3-deposit"},
 	{Event: "invoicing.till.paid_out", App: "accounting", WebhookPath: "/internal/webhooks/till-paid-out"},
 	{Event: "inventory.purchase.received", App: "accounting", WebhookPath: "/internal/webhooks/purchase-received"},
 	{Event: "inventory.purchase.paid", App: "accounting", WebhookPath: "/internal/webhooks/purchase-paid"},

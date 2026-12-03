@@ -5,8 +5,10 @@ import {
   createPaymentRequest,
   fetchPaymentRequest,
   fetchReceive,
+  PAYOUT_CATEGORIES,
   payoutState,
   requestPayout,
+  type PayoutCategory,
   type Rates,
   type BulkResult,
   type PaymentRequest,
@@ -247,6 +249,7 @@ export function SendModal({
   const [from, setFrom] = useState(options[0] ? sourceKey(options[0]) : "");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
+  const [category, setCategory] = useState<PayoutCategory>("supplier");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<Transaction | null>(null);
@@ -271,7 +274,7 @@ export function SendModal({
     setBusy(true);
     setError(null);
     try {
-      const t = await requestPayout({ to_address: to.trim(), currency: src.currency, amount: amount.trim(), network: src.network, reason });
+      const t = await requestPayout({ to_address: to.trim(), currency: src.currency, amount: amount.trim(), network: src.network, reason, category });
       setSent(t);
       onSent(t);
       setStep(4);
@@ -351,9 +354,20 @@ export function SendModal({
               </button>
             </span>
           </div>
-          <FieldWrap label="What for">
-            <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Supplier invoice 1042" />
-          </FieldWrap>
+          <div className="flow-form-row">
+            <FieldWrap label="It's for">
+              <Select value={category} onChange={(e) => setCategory(e.target.value as PayoutCategory)}>
+                {PAYOUT_CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </Select>
+            </FieldWrap>
+            <FieldWrap label="Note">
+              <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Invoice 1042" />
+            </FieldWrap>
+          </div>
           <Button variant="primary" disabled={!(value > 0) || tooMuch} onClick={() => setStep(3)}>
             Review
           </Button>
@@ -377,8 +391,11 @@ export function SendModal({
             <dd className="flow-mono">{to.trim()}</dd>
             <dt>Network</dt>
             <dd>{networkName(src.network)}</dd>
-            <dt>What for</dt>
-            <dd>{reason || "Payout from Friday"}</dd>
+            <dt>It&apos;s for</dt>
+            <dd>
+              {PAYOUT_CATEGORIES.find((c) => c.value === category)?.label}
+              {reason ? ` · ${reason}` : ""}
+            </dd>
           </dl>
           <p className="flow-note">
             Within your automatic payout limits it goes out at once; over them, Flow refuses it and says why. Payments on chain
@@ -429,6 +446,7 @@ const TEMPLATE = "address,amount,what for\n0x00000000000000000000000000000000000
 export function PayManyModal({ wallets, onDone, onClose }: { wallets: Wallet[]; onDone: (r: BulkResult) => void; onClose: () => void }) {
   const options = useMemo(() => sources(wallets), [wallets]);
   const [from, setFrom] = useState(options[0] ? sourceKey(options[0]) : "");
+  const [category, setCategory] = useState<PayoutCategory>("supplier");
   const [text, setText] = useState("");
   const [file, setFile] = useState("");
   const [busy, setBusy] = useState(false);
@@ -460,6 +478,7 @@ export function PayManyModal({ wallets, onDone, onClose }: { wallets: Wallet[]; 
       const r = await bulkPayouts({
         network: src.network,
         currency: src.currency,
+        category,
         rows: good.map(({ to_address, amount, reason }) => ({ to_address, amount, reason })),
       });
       setResult(r);
@@ -509,6 +528,15 @@ export function PayManyModal({ wallets, onDone, onClose }: { wallets: Wallet[]; 
                 ))}
               </Select>
             </div>
+          </FieldWrap>
+          <FieldWrap label="They're all for">
+            <Select value={category} onChange={(e) => setCategory(e.target.value as PayoutCategory)}>
+              {PAYOUT_CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
           </FieldWrap>
           <div className="flow-upload">
             <label className="btn btn-secondary btn-sm">

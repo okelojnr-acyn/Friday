@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import Transaction, Wallet
-from .schemas import BulkPayoutRequest, CreditTransferSubmit, PaymentRequestIn, PayoutRequest, TransactionOut, WalletOut
+from .schemas import BookDeposit, BulkPayoutRequest, CreditTransferSubmit, PaymentRequestIn, PayoutRequest, TransactionOut, WalletOut
 
 resource(
     ResourceSpec(
@@ -50,7 +50,7 @@ resource(
         views=("list",),
         search_fields=("external_id", "to_address"),
         fields=(
-            FieldSpec("kind", "Kind", "select", options=("payout", "credit_transfer"), required=True),
+            FieldSpec("kind", "Kind", "select", options=("payout", "credit_transfer", "deposit"), required=True),
             FieldSpec("status", "Status", "text"),
             FieldSpec("amount", "Amount", "text"),
             FieldSpec("currency", "Currency", "text"),
@@ -190,7 +190,7 @@ async def request_payout(
     # Flow wants a reason on every payout; a blank one gets a default in _payout.
     provider = await _provider(principal)
     rate = await _kes_rate(provider, body.currency)
-    return await _payout(session, principal, provider, body.to_address, body.currency, body.amount, body.network, body.reason, rate)
+    return await _payout(session, principal, provider, body.to_address, body.currency, body.amount, body.network, body.reason, rate, body.category)
 
 
 async def _kes_rate(provider, currency: str) -> float | None:
@@ -208,6 +208,7 @@ async def _kes_rate(provider, currency: str) -> float | None:
 async def _payout(
     session: AsyncSession, principal: Principal, provider, to_address: str, currency: str, amount: str, network: str, reason: str,
     kes_rate: float | None = None,
+    category: str = "expense",
 ) -> Transaction:
     """One payout through the wallet, recorded as a pending Transaction and
     sent to the books (web3.payout.sent: Dr 6900, Cr 1050 at kes_rate) in the
@@ -240,6 +241,7 @@ async def _payout(
                 "currency": txn.currency,
                 "kes_cents": round(float(txn.amount) * kes_rate * 100),
                 "reason": txn.reason,
+                "category": category,
             },
             session=session,
         )
@@ -263,7 +265,7 @@ async def bulk_payouts(
     out = []
     for i, row in enumerate(body.rows):
         try:
-            txn = await _payout(session, principal, provider, row.to_address, body.currency, row.amount, body.network, row.reason, rate)
+            txn = await _payout(session, principal, provider, row.to_address, body.currency, row.amount, body.network, row.reason, rate, body.category)
             out.append({"row": i, "ok": True, "transaction": TransactionOut.model_validate(txn).model_dump(mode="json")})
         except FlowError as exc:
             await session.rollback()
@@ -287,6 +289,85 @@ async def wallet_rates(principal: Principal = Depends(get_current_principal)):
     except FlowError:
         return {"rates": {}, "usdKes": None}
     return {"rates": {p["symbol"]: {"usd": p.get("usd"), "kes": p.get("kes")} for p in prices.get("prices", [])}, "usdKes": prices.get("usdKes")}
+
+
+async def _unsorted(session: AsyncSession, principal: Principal, provider, networks: list[str]) -> list[dict]:
+    """Deposits Flow recorded that no sale or invoice paid for (no
+    paymentRequestId) and that the business hasn't booked yet."""
+    booked = set(
+        (
+            await session.execute(
+                select(Transaction.external_id).where(Transaction.org_id == _org(principal), Transaction.kind == "deposit")
+            )
+        ).scalars()
+    )
+    out = []
+    for network in networks:
+        for d in await provider.get_history(network):
+            if d.get("paymentRequestId") or not d.get("txId") or d["txId"] in booked:
+                continue
+            out.append({"tx_id": d["txId"], "network": network, "amount": str(d.get("amount", "0")), "currency": d.get("currency", ""),
+                        "created_at": d.get("createdAt"), "tx_hash": d.get("txHash", "")})
+    return sorted(out, key=lambda d: d["created_at"] or "", reverse=True)[:50]
+
+
+@wallets_router.get("/incoming")
+async def incoming(
+    principal: Principal = Depends(get_current_principal),
+    scope: Scope = Depends(require("books.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Money that arrived on its own (not a till sale or an invoice), to be
+    booked: what Flow recorded, minus what paid a payment request, minus
+    what's already booked. Flow only; one history call per network you
+    hold coins on."""
+    whole_business(scope)
+    provider = await _provider(principal)
+    if getattr(provider, "key", "") != "flow":
+        return []
+    networks = sorted(
+        set((await session.execute(select(Wallet.network).where(Wallet.org_id == _org(principal)))).scalars())
+    )
+    return await _unsorted(session, principal, provider, networks)
+
+
+@wallets_router.post("/incoming/book", response_model=TransactionOut, status_code=201)
+async def book_deposit(
+    body: BookDeposit,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("pay.write")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Books one deposit as what the business says it was (a sale, a debt
+    paid, owner money, a donation): Dr 1050 USDC wallet, Cr that account,
+    at the KES value now. The amount is read from Flow again, never taken
+    from the request. Once per deposit."""
+    provider = await _provider(principal)
+    if getattr(provider, "key", "") != "flow":
+        raise HTTPException(400, "booking deposits needs Flow")
+    found = next((d for d in await _unsorted(session, principal, provider, [body.network]) if d["tx_id"] == body.tx_id), None)
+    if found is None:
+        raise HTTPException(404, "no such deposit to book (already booked, or it paid a sale or invoice)")
+    rate = await _kes_rate(provider, found["currency"])
+    now = datetime.now(UTC)
+    labels = {"sale": "Sale", "debt": "Customer paid a debt", "owner": "Owner put money in", "donation": "Donation"}
+    txn = Transaction(
+        org_id=_org(principal), kind="deposit", external_id=found["tx_id"], status="booked", amount=found["amount"],
+        currency=found["currency"], network=body.network, to_address="", reason=labels[body.category], created_at=now, updated_at=now,
+    )
+    session.add(txn)
+    await session.flush()
+    if rate:
+        await publish_event(
+            "web3.deposit.booked",
+            principal.org_id,
+            {"deposit_id": str(txn.id), "tx_id": found["tx_id"], "amount": found["amount"], "currency": found["currency"],
+             "kes_cents": round(float(found["amount"]) * rate * 100), "category": body.category},
+            session=session,
+        )
+    await session.commit()
+    await session.refresh(txn)
+    return txn
 
 
 @wallets_router.get("/receive")

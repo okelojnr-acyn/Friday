@@ -240,3 +240,31 @@ async def test_rates_come_from_flow_and_are_empty_without_it(client, monkeypatch
     assert (await client.get("/wallets/rates")).json() == {"rates": {}, "usdKes": None}
     monkeypatch.setattr(main, "FlowProvider", Flow)
     assert (await client.get("/wallets/rates")).json() == {"rates": {"USDC": {"usd": 1.0, "kes": 129.5}}, "usdKes": 129.5}
+
+
+async def test_incoming_lists_only_money_that_arrived_on_its_own_and_books_it_once(client, monkeypatch):
+    class Flow(FakeProvider):
+        key = "flow"
+
+        async def get_prices(self, symbols="USDC"):
+            return {"prices": [{"symbol": "USDC", "usd": 1.0, "kes": 129.4}], "usdKes": 129.4}
+
+        async def get_history(self, network):
+            return [
+                {"txId": "TX-SALE", "amount": "25.000417", "currency": "USDC", "createdAt": "2026-12-03T10:00:00Z", "paymentRequestId": "pr-1"},
+                {"txId": "TX-OWN", "amount": "500", "currency": "USDC", "createdAt": "2026-12-03T09:00:00Z", "paymentRequestId": None},
+            ]
+
+    _connect(monkeypatch)
+    monkeypatch.setattr(main, "FlowProvider", Flow)
+    await client.post("/wallets/refresh")
+    rows = (await client.get("/wallets/incoming")).json()
+    assert [r["tx_id"] for r in rows] == ["TX-OWN"]  # the till/invoice payment is already in the books
+
+    r = await client.post("/wallets/incoming/book", json={"tx_id": "TX-OWN", "network": "base-sepolia", "category": "owner"})
+    assert r.status_code == 201 and r.json()["kind"] == "deposit" and r.json()["amount"] == "500"
+    assert (await client.get("/wallets/incoming")).json() == []
+    again = await client.post("/wallets/incoming/book", json={"tx_id": "TX-OWN", "network": "base-sepolia", "category": "owner"})
+    assert again.status_code == 404
+    paid_sale = await client.post("/wallets/incoming/book", json={"tx_id": "TX-SALE", "network": "base-sepolia", "category": "sale"})
+    assert paid_sale.status_code == 404

@@ -14,7 +14,7 @@ export interface Wallet {
 export interface Transaction {
   id: string;
   org_id: string;
-  kind: "payout" | "credit_transfer";
+  kind: "payout" | "credit_transfer" | "deposit";
   external_id: string;
   status: string;
   amount: string;
@@ -32,7 +32,19 @@ export interface PayoutRequest {
   amount: string;
   network: string;
   reason: string;
+  /** What it was for; the books use the matching account. An older Web3 app ignores it. */
+  category?: PayoutCategory;
 }
+
+/** What a payout was for -> its account in the books. */
+export type PayoutCategory = "supplier" | "wages" | "staff" | "owner" | "expense";
+export const PAYOUT_CATEGORIES: { value: PayoutCategory; label: string }[] = [
+  { value: "supplier", label: "Paying a supplier" },
+  { value: "wages", label: "Wages" },
+  { value: "staff", label: "Paying staff back" },
+  { value: "owner", label: "Owner taking money out" },
+  { value: "expense", label: "Shop expense" },
+];
 
 /** Which wallet the Treasury uses. An older Web3 app answers 404. */
 export const fetchWalletProvider = () => api.get<{ provider: "flow" | "acyn_wallet" | null }>("/api/web3/wallets/provider");
@@ -101,7 +113,12 @@ export interface BulkResult {
   sent: number;
   failed: number;
 }
-export const bulkPayouts = (body: { network: string; currency: string; rows: { to_address: string; amount: string; reason: string }[] }) =>
+export const bulkPayouts = (body: {
+  network: string;
+  currency: string;
+  category?: PayoutCategory;
+  rows: { to_address: string; amount: string; reason: string }[];
+}) =>
   api.post<BulkResult>("/api/web3/transactions/payouts/bulk", body);
 
 /** USD and KES per coin (Flow); empty without Flow or on an older Web3 app. */
@@ -119,3 +136,22 @@ export function payoutState(status: string): { label: string; tone: "ok" | "wait
   return { label: "Pending", tone: "wait" };
 }
 
+
+/** Money that arrived on its own (not a till sale or an invoice), waiting to be booked. */
+export interface IncomingDeposit {
+  tx_id: string;
+  network: string;
+  amount: string;
+  currency: string;
+  created_at: string | null;
+}
+export type DepositCategory = "sale" | "debt" | "owner" | "donation";
+export const DEPOSIT_CATEGORIES: { value: DepositCategory; label: string }[] = [
+  { value: "sale", label: "A sale" },
+  { value: "debt", label: "A customer paid what they owed" },
+  { value: "owner", label: "Owner put money in" },
+  { value: "donation", label: "A donation" },
+];
+export const fetchIncoming = () => api.get<IncomingDeposit[]>("/api/web3/wallets/incoming");
+export const bookDeposit = (body: { tx_id: string; network: string; category: DepositCategory }) =>
+  api.post<Transaction>("/api/web3/wallets/incoming/book", body);

@@ -3,6 +3,9 @@ import { ApiError } from "../../lib/api";
 import { getIntegration, setIntegration } from "../../lib/integrations";
 import { apiReady } from "../../shell/integrations";
 import {
+  DEPOSIT_CATEGORIES,
+  bookDeposit,
+  fetchIncoming,
   fetchRates,
   fetchTransactions,
   fetchWalletNetworks,
@@ -12,6 +15,8 @@ import {
   refreshWallets,
   payoutState,
   type Rates,
+  type DepositCategory,
+  type IncomingDeposit,
   type Transaction,
   type Wallet,
   type WalletNetwork,
@@ -57,6 +62,10 @@ export function TreasuryPage() {
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [checking, setChecking] = useState(false);
+  // Money that arrived on its own, waiting to be booked (Flow only).
+  const [incoming, setIncoming] = useState<IncomingDeposit[]>([]);
+  const [sortAs, setSortAs] = useState<Record<string, DepositCategory>>({});
+  const [booking, setBooking] = useState<string | null>(null);
   const [hidden, setHidden] = useState(() => {
     try {
       return localStorage.getItem(HIDE_KEY) === "1";
@@ -84,7 +93,23 @@ export function TreasuryPage() {
     // Older Web3 apps lack these: the page falls back to cached balances, no KES line.
     fetchWalletNetworks().then(setNetworks).catch(() => setNetworks([]));
     fetchRates().then(setRates).catch(() => undefined);
+    fetchIncoming().then(setIncoming).catch(() => setIncoming([]));
   }, [connected]);
+
+  async function book(d: IncomingDeposit) {
+    setBooking(d.tx_id);
+    setError(null);
+    try {
+      const t = await bookDeposit({ tx_id: d.tx_id, network: d.network, category: sortAs[d.tx_id] ?? "sale" });
+      setIncoming((cur) => cur.filter((x) => x.tx_id !== d.tx_id));
+      setTransactions((cur) => [t, ...(cur ?? [])]);
+      setNotice(`Booked ${d.amount} ${d.currency} as ${t.reason.toLowerCase()}.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not book it");
+    } finally {
+      setBooking(null);
+    }
+  }
 
   function toggleHidden() {
     setHidden((h) => {
@@ -293,6 +318,11 @@ export function TreasuryPage() {
                 </button>
                 <button role="tab" aria-selected={tab === "activity"} className={tab === "activity" ? "is-on" : ""} onClick={() => setTab("activity")}>
                   Activity
+                  {incoming.length ? (
+                    <span className="flow-count" aria-label={`${incoming.length} to sort`}>
+                      {incoming.length}
+                    </span>
+                  ) : null}
                 </button>
               </div>
               {tab === "activity" && activity.length ? (
@@ -379,7 +409,7 @@ export function TreasuryPage() {
               <div className="flow-empty" aria-busy="true">
                 Loading activity…
               </div>
-            ) : activity.length === 0 ? (
+            ) : activity.length === 0 && incoming.length === 0 ? (
               <div className="flow-empty">
                 <p>No payouts yet.</p>
                 <Button size="sm" variant="primary" onClick={() => setOpen("send")} disabled={!assets.length}>
@@ -387,13 +417,57 @@ export function TreasuryPage() {
                 </Button>
               </div>
             ) : (
+              <>
+              {incoming.length ? (
+                <section className="flow-sort" aria-label="Money to sort">
+                  <p className="flow-sort-head">
+                    <strong>To sort ({incoming.length})</strong> Money that arrived without a sale or invoice. Say what it
+                    was, so your books take it.
+                  </p>
+                  <ul className="flow-list">
+                    {incoming.map((d) => (
+                      <li key={d.tx_id}>
+                        <div className="flow-row flow-row-wrap">
+                          <TokenIcon symbol={d.currency} network={d.network} />
+                          <span className="flow-row-main">
+                            <span className="flow-row-title is-in">
+                              +{d.amount} {d.currency}
+                            </span>
+                            <span className="flow-row-sub">
+                              Received · {networkName(d.network)}
+                              {d.created_at ? ` · ${when(d.created_at)}` : ""}
+                            </span>
+                          </span>
+                          <span className="flow-sort-act">
+                            <select
+                              aria-label={`What +${d.amount} ${d.currency} was`}
+                              value={sortAs[d.tx_id] ?? "sale"}
+                              onChange={(e) => setSortAs((cur) => ({ ...cur, [d.tx_id]: e.target.value as DepositCategory }))}
+                            >
+                              {DEPOSIT_CATEGORIES.map((c) => (
+                                <option key={c.value} value={c.value}>
+                                  {c.label}
+                                </option>
+                              ))}
+                            </select>
+                            <Button size="sm" variant="primary" onClick={() => book(d)} disabled={booking === d.tx_id}>
+                              {booking === d.tx_id ? "Booking…" : "Book"}
+                            </Button>
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
               <ul className="flow-list">
                 {activity.map((t) => {
-                  const st = payoutState(t.status);
+                  const incomingRow = t.kind === "deposit";
+                  const st = incomingRow ? { label: "Booked", tone: "ok" as const } : payoutState(t.status);
                   return (
                     <li key={t.id}>
                       <div className="flow-row">
-                        {selecting ? (
+                        {selecting && !incomingRow ? (
                           <Checkbox
                             checked={picked.has(t.id)}
                             onChange={(e) =>
@@ -411,13 +485,14 @@ export function TreasuryPage() {
                         <span className="flow-row-main">
                           <span className="flow-row-title">{t.reason || `Sent to ${short(t.to_address)}`}</span>
                           <span className="flow-row-sub">
-                            {t.reason ? `To ${short(t.to_address)} · ` : ""}
+                            {incomingRow ? "Received · " : t.reason ? `To ${short(t.to_address)} · ` : ""}
                             {networkName(t.network)} · {when(t.created_at)}
                           </span>
                         </span>
                         <span className="flow-row-end">
-                          <span className="flow-row-title">
-                            −{t.amount} {t.currency}
+                          <span className={`flow-row-title${incomingRow ? " is-in" : ""}`}>
+                            {incomingRow ? "+" : "−"}
+                            {t.amount} {t.currency}
                           </span>
                           <span className={`flow-state is-${st.tone}`}>
                             {st.label}
@@ -433,6 +508,7 @@ export function TreasuryPage() {
                   );
                 })}
               </ul>
+              </>
             )}
           </Card>
 

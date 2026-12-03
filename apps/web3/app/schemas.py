@@ -1,7 +1,15 @@
 import uuid
 from datetime import datetime
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+# What a payout was for: accounting books it to the matching account
+# (supplier 2000, wages 6000, staff 2150, owner 3000, expense 6900).
+PayoutCategory = Literal["supplier", "wages", "staff", "owner", "expense"]
+# What money that arrived on its own was: sale 4000, debt 1200, owner 3000, donation 4900.
+DepositCategory = Literal["sale", "debt", "owner", "donation"]
 
 
 class WalletOut(BaseModel):
@@ -23,6 +31,7 @@ class PayoutRequest(BaseModel):
     amount: str = Field(min_length=1)
     network: str = Field(min_length=1)
     reason: str = ""
+    category: PayoutCategory = "expense"
 
 
 class CreditTransferSubmit(BaseModel):
@@ -61,6 +70,7 @@ class BulkPayoutRequest(BaseModel):
 
     network: str = Field(min_length=1)
     currency: str = Field(min_length=1)
+    category: PayoutCategory = "expense"
     rows: list[BulkPayoutRow] = Field(min_length=1, max_length=50)
 
 
@@ -69,3 +79,11 @@ class PaymentRequestIn(BaseModel):
     currency: str = Field(default="USDC", min_length=1)
     amount: str = Field(min_length=1, max_length=20)
     description: str = Field(default="", max_length=200)
+
+
+class BookDeposit(BaseModel):
+    """Say what money that arrived on its own was, so the books take it."""
+
+    tx_id: str = Field(min_length=1, max_length=80)
+    network: str = Field(min_length=1)
+    category: DepositCategory

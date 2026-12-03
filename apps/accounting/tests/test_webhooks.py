@@ -673,3 +673,33 @@ async def test_rent_paid_to_a_landlord_is_money_out_once(client, kernel_auth_hea
     by_account = {line["account_id"]: line for line in entries[0]["lines"]}
     assert by_account[await _account_id(client, "5200")]["debit_cents"] == 5_175_001
     assert by_account[await _account_id(client, "1020")]["credit_cents"] == 5_175_001
+
+
+async def test_a_wages_payout_books_salary_and_its_reversal_mirrors_it(client, kernel_auth_header, principal):
+    payout_id = str(uuid.uuid4())
+
+    async def deliver(event_type, payload, n):
+        body = {"id": f"evt-w-{payout_id}-{n}", "org_id": principal.org_id, "type": event_type, "payload": payload}
+        assert (await client.post("/internal/webhooks/web3-payout", headers=kernel_auth_header, json=body)).status_code == 204
+
+    await deliver("web3.payout.sent", {"payout_id": payout_id, "amount": "50", "currency": "USDC", "kes_cents": 647000, "category": "wages"}, 1)
+    [entry] = [e for e in await _journal_entries(client) if e["source_ref"] == payout_id]
+    lines = {line["account_id"]: line for line in entry["lines"]}
+    assert lines[await _account_id(client, "6000")]["debit_cents"] == 647000
+    await deliver("web3.payout.failed", {"payout_id": payout_id}, 2)
+    [rev] = [e for e in await _journal_entries(client) if e["source_ref"] == f"{payout_id}:reversed"]
+    lines = {line["account_id"]: line for line in rev["lines"]}
+    assert lines[await _account_id(client, "6000")]["credit_cents"] == 647000
+    assert lines[await _account_id(client, "1050")]["debit_cents"] == 647000
+
+
+async def test_money_that_arrived_on_its_own_is_booked_once_as_what_the_business_says(client, kernel_auth_header, principal):
+    body = {"id": "evt-dep-1", "org_id": principal.org_id, "type": "web3.deposit.booked",
+            "payload": {"deposit_id": "d1", "tx_id": "TX-OWNER-1", "amount": "100", "currency": "USDC", "kes_cents": 1294000, "category": "owner"}}
+    for n in range(2):
+        body["id"] = f"evt-dep-{n}"  # even a new event id for the same deposit posts once
+        assert (await client.post("/internal/webhooks/web3-deposit", headers=kernel_auth_header, json=body)).status_code == 204
+    [entry] = [e for e in await _journal_entries(client) if e["source_ref"] == "deposit:TX-OWNER-1"]
+    lines = {line["account_id"]: line for line in entry["lines"]}
+    assert lines[await _account_id(client, "1050")]["debit_cents"] == 1294000
+    assert lines[await _account_id(client, "3000")]["credit_cents"] == 1294000

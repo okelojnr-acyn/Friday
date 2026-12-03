@@ -16,11 +16,11 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends
 from friday_common import first_delivery, get_session, require_kernel_token, set_org_context
 from friday_common.clock import business_tz, local_date
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .accounts import ensure_default_accounts, get_account_by_code
-from .models import JournalEntry, JournalLine
+from .models import Account, JournalEntry, JournalLine
 
 webhooks_router = APIRouter(prefix="/internal/webhooks", tags=["webhooks"])
 
@@ -418,47 +418,19 @@ async def claim_paid(body: dict, session: AsyncSession = Depends(get_session)):
     await session.commit()
 
 
-@webhooks_router.post("/web3-payout", dependencies=[Depends(require_kernel_token)], status_code=204)
-async def web3_payout(body: dict, session: AsyncSession = Depends(get_session)):
-    """Subscribed to web3.payout.sent and web3.payout.failed (Treasury Send
-    and Pay many through Flow). Sent: Dr 6900 Shop expenses, Cr 1050 USDC
-    wallet (Flow), at the value in the business's currency when it was sent
-    (kes_cents). Failed (Flow refused it after all): the same entry reversed.
-    Each once per payout."""
-    payload = body.get("payload", {})
-    org_id = uuid.UUID(body["org_id"])
-    await set_org_context(session, str(org_id))
-    if not await first_delivery(session, body):
-        return
-    failed = body.get("type") == "web3.payout.failed"
-    payout_id = payload.get("payout_id") or ""
-    ref = f"{payout_id}:reversed" if failed else payout_id
-    if not payout_id or await _already_posted(session, org_id, "web3", ref):
-        return
-    if failed:
-        # Reverse exactly what was booked (the rate may have moved since);
-        # nothing booked, nothing to reverse.
-        booked = await session.execute(
-            select(func.coalesce(func.sum(JournalLine.debit_cents), 0))
-            .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
-            .where(JournalEntry.org_id == org_id, JournalEntry.source == "web3", JournalEntry.source_ref == payout_id)
-        )
-        amount_cents = int(booked.scalar_one())
-    else:
-        amount_cents = int(payload.get("kes_cents") or 0)
-    if amount_cents <= 0:
-        return
-    await ensure_default_accounts(session, org_id, commit=False)
-    expense = await get_account_by_code(session, org_id, "6900")
-    wallet = await get_account_by_code(session, org_id, "1050")
-    debit, credit = (wallet, expense) if failed else (expense, wallet)
+# What a Treasury payout was for -> the account it is booked to.
+PAYOUT_ACCOUNT = {"supplier": "2000", "wages": "6000", "staff": "2150", "owner": "3000", "expense": "6900"}
+# What money that arrived on its own was -> the account it is credited to.
+DEPOSIT_ACCOUNT = {"sale": "4000", "debt": "1200", "owner": "3000", "donation": "4900"}
+
+
+async def _post_two_lines(session: AsyncSession, org_id: uuid.UUID, ref: str, memo: str, debit, credit, amount_cents: int) -> None:
     now = datetime.now(UTC)
-    what = payload.get("reason") or "payout"
     entry = JournalEntry(
         org_id=org_id,
         number=_new_entry_number(now),
         entry_date=local_date(now, await business_tz(str(org_id))),
-        memo=f"{'Refused, reversed: ' if failed else ''}USDC payout {payload.get('amount', '')} {payload.get('currency', '')}: {what}"[:500],
+        memo=memo[:500],
         source="web3",
         source_ref=ref,
         status="posted",
@@ -469,6 +441,78 @@ async def web3_payout(body: dict, session: AsyncSession = Depends(get_session)):
     await session.flush()
     session.add(JournalLine(org_id=org_id, journal_entry_id=entry.id, account_id=debit.id, debit_cents=amount_cents, credit_cents=0, description=debit.name))
     session.add(JournalLine(org_id=org_id, journal_entry_id=entry.id, account_id=credit.id, debit_cents=0, credit_cents=amount_cents, description=credit.name))
+
+
+@webhooks_router.post("/web3-payout", dependencies=[Depends(require_kernel_token)], status_code=204)
+async def web3_payout(body: dict, session: AsyncSession = Depends(get_session)):
+    """Subscribed to web3.payout.sent and web3.payout.failed (Treasury Send
+    and Pay many through Flow). Sent: Dr the account for what it was for
+    (supplier 2000, wages 6000, staff 2150, owner 3000, else 6900 Shop
+    expenses), Cr 1050 USDC wallet (Flow), at the value in the business's
+    currency when it was sent (kes_cents). Failed (Flow refused it after
+    all): the booked lines mirrored, whatever account they hit. Each once."""
+    payload = body.get("payload", {})
+    org_id = uuid.UUID(body["org_id"])
+    await set_org_context(session, str(org_id))
+    if not await first_delivery(session, body):
+        return
+    failed = body.get("type") == "web3.payout.failed"
+    payout_id = payload.get("payout_id") or ""
+    ref = f"{payout_id}:reversed" if failed else payout_id
+    if not payout_id or await _already_posted(session, org_id, "web3", ref):
+        return
+    await ensure_default_accounts(session, org_id, commit=False)
+    what = payload.get("reason") or "payout"
+    if failed:
+        # Mirror exactly what was booked (the rate may have moved since);
+        # nothing booked, nothing to reverse.
+        rows = (
+            await session.execute(
+                select(JournalLine)
+                .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+                .where(JournalEntry.org_id == org_id, JournalEntry.source == "web3", JournalEntry.source_ref == payout_id)
+            )
+        ).scalars().all()
+        debit_line = next((l for l in rows if l.debit_cents > 0), None)
+        credit_line = next((l for l in rows if l.credit_cents > 0), None)
+        if not debit_line or not credit_line:
+            return
+        debit = await session.get(Account, credit_line.account_id)
+        credit = await session.get(Account, debit_line.account_id)
+        await _post_two_lines(session, org_id, ref, f"Refused, reversed: USDC payout: {what}", debit, credit, debit_line.debit_cents)
+    else:
+        amount_cents = int(payload.get("kes_cents") or 0)
+        if amount_cents <= 0:
+            return
+        debit = await get_account_by_code(session, org_id, PAYOUT_ACCOUNT.get(payload.get("category") or "", "6900"))
+        wallet = await get_account_by_code(session, org_id, "1050")
+        memo = f"USDC payout {payload.get('amount', '')} {payload.get('currency', '')}: {what}"
+        await _post_two_lines(session, org_id, ref, memo, debit, wallet, amount_cents)
+    await session.commit()
+
+
+@webhooks_router.post("/web3-deposit", dependencies=[Depends(require_kernel_token)], status_code=204)
+async def web3_deposit(body: dict, session: AsyncSession = Depends(get_session)):
+    """Subscribed to web3.deposit.booked: money that arrived in the Flow
+    wallet on its own, once the business says what it was. Dr 1050 USDC
+    wallet, Cr sale 4000 / debt 1200 / owner 3000 / donation 4900, at its
+    value when booked. Once per deposit (its Flow tx id)."""
+    payload = body.get("payload", {})
+    org_id = uuid.UUID(body["org_id"])
+    await set_org_context(session, str(org_id))
+    if not await first_delivery(session, body):
+        return
+    tx_id = payload.get("tx_id") or ""
+    ref = f"deposit:{tx_id}"
+    amount_cents = int(payload.get("kes_cents") or 0)
+    code = DEPOSIT_ACCOUNT.get(payload.get("category") or "")
+    if not tx_id or not code or amount_cents <= 0 or await _already_posted(session, org_id, "web3", ref):
+        return
+    await ensure_default_accounts(session, org_id, commit=False)
+    wallet = await get_account_by_code(session, org_id, "1050")
+    credit = await get_account_by_code(session, org_id, code)
+    memo = f"USDC received {payload.get('amount', '')} {payload.get('currency', '')}: {credit.name}"
+    await _post_two_lines(session, org_id, ref, memo, wallet, credit, amount_cents)
     await session.commit()
 
 

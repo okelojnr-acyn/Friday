@@ -133,3 +133,9 @@ class FlowProvider(WalletProvider):
     async def get_prices(self, symbols: str = "USDC") -> dict:
         """USD from CoinGecko; KES derived from its exchange rates (`usdKes`), as Flow labels it."""
         return await self._call("GET", "/prices", params={"symbols": symbols})
+
+    async def get_history(self, network: str) -> list[dict]:
+        """Deposits Flow recorded to this wallet on `network` (newest first):
+        txId, amount, currency, createdAt, and paymentRequestId when one
+        paid a payment request (a till sale, an invoice)."""
+        return (await self._call("GET", "/balance/history", params={"network": network})).get("transfers", [])
