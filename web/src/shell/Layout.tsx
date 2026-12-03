@@ -5,6 +5,7 @@ import { Navigate, Outlet } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { GussWidget } from "../ui/GussWidget";
 import { NewVersionBanner } from "../ui/NewVersionBanner";
+import { ConnectionBanner, useReconnects } from "../ui/ConnectionBanner";
 import { TopBar } from "../ui/TopBar";
 import { PageErrorBoundary } from "../ui/PageErrorBoundary";
 
@@ -29,12 +30,16 @@ export function RequireAuth() {
 
 function Layout() {
   const { session, logout } = useAuth();
+  // Friday came back after being unreachable: the page re-reads its data
+  // (a fresh mount), instead of sitting on the error until a reload.
+  const reconnects = useReconnects();
   if (!session) return null;
   return (
     <div>
       <DemoBanner />
       <TopBar email={session.email} role={session.role} onLogout={logout} />
-      <PageErrorBoundary>
+      <ConnectionBanner />
+      <PageErrorBoundary key={reconnects}>
         <Outlet />
       </PageErrorBoundary>
       <GussWidget />

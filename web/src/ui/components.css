@@ -3634,3 +3634,13 @@ button.flow-row:focus-visible { outline: 2px solid var(--accent); outline-offset
   .flow-sublist { padding-left: 14px; }
   .flow-row { padding: 12px; }
 }
+
+/* Friday unreachable: one calm bar at the top, retrying by itself (ConnectionBanner). */
+.conn-banner { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 auto 12px; max-width: 1100px; padding: 10px 14px; border-radius: var(--radius-sm); background: #fff4e0; color: #6b3d00; font-size: 14px; box-shadow: var(--shadow-card); }
+.conn-banner strong { font-weight: 700; }
+.conn-banner button { margin-left: auto; border: 1px solid currentColor; background: transparent; color: inherit; border-radius: var(--radius-pill); padding: 4px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.conn-banner button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.conn-banner.is-back { background: #e5f5ec; color: #1e6b43; }
+.conn-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: conn-pulse 1.4s ease-in-out infinite; flex-shrink: 0; }
+@keyframes conn-pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .conn-dot { animation: none; } }

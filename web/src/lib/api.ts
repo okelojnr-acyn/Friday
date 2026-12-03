@@ -6,6 +6,20 @@ import type { Session } from "./types";
 // kernel/internal/gateway/proxy.go, which strips the "/api/{app}" prefix
 // and forwards the bearer token through unchanged.
 import { KERNEL_URL } from "./runtimeConfig";
+import { reportReachable, reportUnreachable } from "./connection";
+
+// Reads that get no answer try again quietly, so a short restart (an
+// Update, a deploy) is invisible. Writes never retry: no double sale.
+const READ_RETRY_MS = [600, 1800];
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** What people see when Friday can't be reached: what happened and that it heals itself. */
+export function unreachableMessage(): string {
+  // Short: the connection banner at the top explains; the page only says it heals.
+  return navigator.onLine === false
+    ? "Not loaded: you're offline. This page reloads by itself when you're back online."
+    : "Not loaded yet: Friday isn't answering. This page reloads by itself when it's back.";
+}
 
 export class ApiError extends Error {
   status: number;
@@ -38,17 +52,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   headers.set("Content-Type", "application/json");
   if (session) headers.set("Authorization", `Bearer ${session.token}`);
 
-  let res: Response;
-  try {
-    res = await fetch(`${KERNEL_URL}${path}`, { ...init, headers });
-  } catch {
-    // fetch() only rejects when the browser got no usable response at
-    // all -- offline, DNS, or a CORS rejection (2026-11-10: crm/invoicing
-    // sent a stale Access-Control-Allow-Origin and every page fell back
-    // to a generic "Could not load ..." with nothing to go on). Status 0
-    // so callers' `instanceof ApiError` paths show this instead.
-    throw new ApiError(0, `Can't reach the Friday server (${path.split("?")[0]}) — network or CORS problem`);
+  // fetch() only rejects when the browser got no usable response at all:
+  // offline, DNS, the server down or mid-restart, or a CORS rejection
+  // (2026-11-10: a stale Access-Control-Allow-Origin; 2026-12-03: routing
+  // pointed at a removed container after an Update). Status 0 so callers'
+  // `instanceof ApiError` paths show it; the connection banner retries.
+  const method = (init?.method ?? "GET").toUpperCase();
+  const retries = method === "GET" ? READ_RETRY_MS : [];
+  let res!: Response;
+  for (let i = 0; ; i++) {
+    try {
+      res = await fetch(`${KERNEL_URL}${path}`, { ...init, headers });
+      break;
+    } catch {
+      if (i >= retries.length) {
+        reportUnreachable();
+        throw new ApiError(0, unreachableMessage(), { unreachable: true, path: path.split("?")[0] });
+      }
+      await wait(retries[i]!);
+    }
   }
+  reportReachable();
 
   if (res.status === 401 && session && path !== "/auth/refresh") {
     const body = await res.clone().json().catch(() => ({}));
