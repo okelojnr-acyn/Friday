@@ -24,7 +24,7 @@ INVOICE_STATUSES = ("draft", "sent", "paid", "void")
 QUOTE_STATUSES = ("draft", "sent", "accepted", "declined")
 QUOTE_MANUAL_STATUSES = ("draft", "sent", "declined")
 DOCUMENT_KINDS = ("invoice", "quote")
-PAYMENT_METHODS = ("cash", "card", "pos", "bank_transfer", "refund", "pesapal", "other")
+PAYMENT_METHODS = ("cash", "card", "pos", "bank_transfer", "refund", "pesapal", "other", "flow")
 RECURRING_INTERVALS = ("", "weekly", "monthly", "yearly")
 POS_SHIFT_STATUSES = ("open", "closed")
 
@@ -78,6 +78,14 @@ class Invoice(Base):
     paystack_reference: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # The Pesapal order a till sale waits on (0026), for the till's poll.
     pesapal_tracking_id: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # "Pay with USDC" through Flow (0031): the payment request the sale waits
+    # on, the exact coin amount asked, its currency and network, and the
+    # local-currency-per-coin rate used (flow_pay.py).
+    flow_request_id: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    flow_amount: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    flow_currency: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    flow_network: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    flow_rate: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # Last time the till's poll asked Paystack (or Pesapal) about this sale (0019).
     paystack_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # The open pay request (0021, pay_requests.py): which provider, its id

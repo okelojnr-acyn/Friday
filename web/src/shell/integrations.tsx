@@ -243,16 +243,16 @@ export const PROVIDERS: ProviderDescriptor[] = [
     icon: "wallet",
     group: "Money & web3",
     blurb:
-      "Your business's USDC wallet. Friday shows its balances and asks Flow for payouts; Flow holds the funds, and every payout waits for approval there. Friday never holds wallet keys.",
+      "Your business's digital dollar wallet (USDC). Friday shows its balances, takes USDC at the till and on request links, and sends payouts from it, straight away within the limits your owner sets in Flow Business. Paste the Business API key you claim in Flow Business (API keys). Flow holds the funds; Friday never holds wallet keys.",
     powers: [
-      { app: "Treasury", does: "USDC balances, network by network" },
-      { app: "Treasury", does: "Send and payouts, each approved in Flow" },
-      { app: "People", does: "Staff crypto payouts: payroll, expense claims, salary advances" },
+      { app: "Treasury", does: "Balances on every network, Receive (address or an exact amount), Send and Pay many" },
+      { app: "Till", does: "USDC (Flow): the customer scans a QR; the sale confirms itself" },
+      { app: "People", does: "Staff payouts in USDC: payroll, expense claims, salary advances" },
     ],
     docAnchor: "flow",
     needsApi: "/api/web3/wallets/provider",
     fields: [
-      { key: "api_key", label: "Partner API key", secret: true, placeholder: "pk_live_…" },
+      { key: "api_key", label: "Business API key", secret: true, placeholder: "pk_live_…" },
       { key: "base_url", label: "API address (optional)", placeholder: "https://api.truebell.io" },
     ],
   },

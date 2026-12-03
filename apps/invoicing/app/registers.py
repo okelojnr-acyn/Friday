@@ -31,7 +31,7 @@ router = APIRouter(prefix="/pos", tags=["pos-registers"])
 
 # What a business or a till can offer (plan 15.3). The kernel's org
 # settings check the same list for the business's own choice.
-TILL_METHODS = ("cash", "mpesa", "card", "paystack", "pesapal")
+TILL_METHODS = ("cash", "mpesa", "card", "paystack", "pesapal", "flow")
 
 NO_TILLS = "no tills set up yet: an owner or admin adds them in Friday under Business settings > Tills"
 

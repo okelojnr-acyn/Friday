@@ -28,6 +28,9 @@ DEFAULT_ACCOUNTS = (
     ("1030", "Card and bank", "asset"),
     # Petty cash boxes (spending plan part C), apart from the till.
     ("1040", "Petty cash", "asset"),
+    # Stablecoins in the business's Flow wallet (USDC/USDT), booked in the
+    # business's currency at the rate on the day they arrived (2026-12-03).
+    ("1050", "USDC wallet (Flow)", "asset"),
     ("1200", "Accounts Receivable", "asset"),
     # Salary advances paid out, until payroll takes them back.
     ("1210", "Staff advances", "asset"),

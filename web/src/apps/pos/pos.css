@@ -1120,3 +1120,11 @@
   flex: none;
   order: 2;
 }
+
+/* Pay with USDC (Flow): a large QR on white, scannable in a bright shop,
+ * then the exact coin amount the customer must send. */
+.till-crypto { display: grid; justify-items: center; gap: 8px; margin: 4px 0 12px; }
+.till-qr { background: #fff; padding: 10px; border-radius: 14px; line-height: 0; }
+.till-qr svg { width: min(260px, 62vw); height: auto; display: block; }
+.till-crypto-amount { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.till-crypto-address { font-family: var(--font-mono, monospace); font-size: 13px; }

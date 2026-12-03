@@ -108,3 +108,28 @@ class FlowProvider(WalletProvider):
 
     async def get_credit_transfer_status(self, transfer_id: str) -> dict:
         return await self._call("GET", f"/credit-transfer/{transfer_id}")
+
+    # --- Payment requests (Flow's Business API, 2026-12-03) ---------------
+
+    async def create_payment_request(
+        self, network: str, currency: str, amount: str, reference: str, description: str = "", expires_in_minutes: int = 15
+    ) -> dict:
+        """"Pay exactly this to this address": Flow adds a tiny unique tag
+        to `amount` (2 decimals), so its `amount` is what the payer sends;
+        `paymentUri` is an EIP-681 link for a QR code. The same `reference`
+        returns the same request, so a retried call never asks twice."""
+        body = {"network": network, "currency": currency, "amount": amount, "reference": reference, "expiresInMinutes": expires_in_minutes}
+        if description:
+            body["description"] = description[:200]
+        return await self._call("POST", "/payment-requests", json=body)
+
+    async def get_payment_request(self, request_id: str) -> dict:
+        """status: pending, paid (paidTxId), expired or cancelled."""
+        return await self._call("GET", f"/payment-requests/{request_id}")
+
+    async def cancel_payment_request(self, request_id: str) -> dict:
+        return await self._call("POST", f"/payment-requests/{request_id}/cancel")
+
+    async def get_prices(self, symbols: str = "USDC") -> dict:
+        """USD from CoinGecko; KES derived from its exchange rates (`usdKes`), as Flow labels it."""
+        return await self._call("GET", "/prices", params={"symbols": symbols})

@@ -268,6 +268,12 @@ async def cancel_pending_sale(
         raise HTTPException(404, "sale not found")
     if inv.status != "pending":
         return {"invoice_id": str(inv.id), "status": inv.status, "returned_cents": 0}
+    if inv.flow_request_id and not inv.paystack_reference:
+        # USDC through Flow: checked with Flow, then cancelled there (flow_pay).
+        from .flow_pay import cancel_flow_sale
+
+        status = await cancel_flow_sale(session, principal.org_id, inv)
+        return {"invoice_id": str(inv.id), "status": status, "returned_cents": 0}
     if not inv.paystack_reference:
         raise HTTPException(409, "a Pesapal sale confirms itself; wait for it")
     try:
