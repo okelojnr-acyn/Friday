@@ -103,3 +103,19 @@ export interface BulkResult {
 }
 export const bulkPayouts = (body: { network: string; currency: string; rows: { to_address: string; amount: string; reason: string }[] }) =>
   api.post<BulkResult>("/api/web3/transactions/payouts/bulk", body);
+
+/** USD and KES per coin (Flow); empty without Flow or on an older Web3 app. */
+export const fetchRates = () =>
+  api.get<{ rates: Record<string, { usd: number | null; kes: number | null }>; usdKes: number | null }>("/api/web3/wallets/rates");
+
+/** USD and KES per coin, from fetchRates. */
+export type Rates = Record<string, { usd: number | null; kes: number | null }>;
+
+/** Flow's words for a payout's state, in plain terms. */
+export function payoutState(status: string): { label: string; tone: "ok" | "wait" | "bad" } {
+  const s = status.toLowerCase();
+  if (["confirmed", "approved", "acsc", "paid"].includes(s)) return { label: "Sent", tone: "ok" };
+  if (["rejected", "failed", "rjct", "cancelled"].includes(s)) return { label: "Failed", tone: "bad" };
+  return { label: "Pending", tone: "wait" };
+}
+

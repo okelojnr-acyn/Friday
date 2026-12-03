@@ -62,6 +62,9 @@ var subscriptions = []subscription{
 	{Event: "minions.trip_advance.paid", App: "accounting", WebhookPath: "/internal/webhooks/advance-paid"},
 	{Event: "minions.trip.settled", App: "accounting", WebhookPath: "/internal/webhooks/trip-settled"},
 	{Event: "minions.petty_cash.moved", App: "accounting", WebhookPath: "/internal/webhooks/petty-cash-moved"},
+	// Treasury payouts through Flow: booked out of 1050, reversed if refused.
+	{Event: "web3.payout.sent", App: "accounting", WebhookPath: "/internal/webhooks/web3-payout"},
+	{Event: "web3.payout.failed", App: "accounting", WebhookPath: "/internal/webhooks/web3-payout"},
 	{Event: "invoicing.till.paid_out", App: "accounting", WebhookPath: "/internal/webhooks/till-paid-out"},
 	{Event: "inventory.purchase.received", App: "accounting", WebhookPath: "/internal/webhooks/purchase-received"},
 	{Event: "inventory.purchase.paid", App: "accounting", WebhookPath: "/internal/webhooks/purchase-paid"},

@@ -5,7 +5,9 @@ import {
   createPaymentRequest,
   fetchPaymentRequest,
   fetchReceive,
+  payoutState,
   requestPayout,
+  type Rates,
   type BulkResult,
   type PaymentRequest,
   type Transaction,
@@ -14,27 +16,15 @@ import {
 import { Modal } from "../../ui/Modal";
 import { Button } from "../../ui/Button";
 import { FieldWrap, Input, Select, Textarea } from "../../ui/Field";
-import { Badge, statusTone } from "../../ui/Badge";
-import { NetworkIcon, networkName } from "./NetworkIcon";
+import { NetworkIcon, TokenIcon, networkName } from "./NetworkIcon";
 
 // What Flow pays out and takes in; all are worth about a dollar (EURC a euro).
 export const STABLECOINS = ["USDC", "USDT", "EURC", "PYUSD"];
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const EVM = new Set(["mainnet", "base", "polygon", "arbitrum", "optimism", "avalanche", "celo", "worldchain", "linea", "bsc", "stable"]);
 
 function errorText(err: unknown, fallback: string) {
   return err instanceof ApiError ? err.message : fallback;
-}
-
-function NetworkChips({ networks, value, onChange }: { networks: string[]; value: string; onChange: (n: string) => void }) {
-  return (
-    <div className="flow-chips" role="radiogroup" aria-label="Network">
-      {networks.map((n) => (
-        <button key={n} type="button" role="radio" aria-checked={n === value} className={n === value ? "flow-chip is-on" : "flow-chip"} onClick={() => onChange(n)}>
-          <NetworkIcon network={n} size={16} /> {networkName(n)}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 function Qr({ svg, label }: { svg: string; label: string }) {
@@ -51,10 +41,37 @@ async function copyText(text: string) {
   }
 }
 
-/** Receive, as in Flow: your address with a QR, or ask for an exact amount. */
+/** Where a payout can come from: each coin on each network you hold, the biggest first. */
+function sources(wallets: Wallet[]) {
+  return wallets
+    .filter((w) => STABLECOINS.includes(w.currency) && Number(w.balance) > 0)
+    .sort((a, b) => Number(b.balance) - Number(a.balance));
+}
+const sourceKey = (w: Wallet) => `${w.currency}@${w.network}`;
+
+function NetworkSelect({ networks, value, onChange, label }: { networks: string[]; value: string; onChange: (n: string) => void; label: string }) {
+  return (
+    <FieldWrap label={label}>
+      <div className="flow-select-icon">
+        <NetworkIcon network={value} size={18} />
+        <Select value={value} onChange={(e) => onChange(e.target.value)}>
+          {networks.map((n) => (
+            <option key={n} value={n}>
+              {networkName(n)}
+            </option>
+          ))}
+        </Select>
+      </div>
+    </FieldWrap>
+  );
+}
+
+/** Receive, as in MetaMask and Flow: the QR and address first. One EVM
+ * address works on every EVM network, so the network is a small choice
+ * under it, there for the warning. Or ask for an exact amount. */
 export function ReceiveModal({ networks, isFlow, onClose }: { networks: string[]; isFlow: boolean; onClose: () => void }) {
   const [tab, setTab] = useState<"address" | "amount">("address");
-  const [network, setNetwork] = useState(networks[0] ?? "");
+  const [network, setNetwork] = useState(networks.includes("base") ? "base" : networks[0] ?? "");
   const [addr, setAddr] = useState<{ address: string; qr_svg: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState("");
@@ -67,11 +84,10 @@ export function ReceiveModal({ networks, isFlow, onClose }: { networks: string[]
 
   useEffect(() => {
     if (tab !== "address" || !network) return;
-    setAddr(null);
     setError(null);
     fetchReceive(network)
       .then(setAddr)
-      .catch((err) => setError(errorText(err, "Could not load the address")));
+      .catch((err) => (setAddr(null), setError(errorText(err, "Could not load the address"))));
   }, [tab, network]);
 
   // Live: the request flips to Paid by itself once the coins arrive.
@@ -110,6 +126,7 @@ export function ReceiveModal({ networks, isFlow, onClose }: { networks: string[]
     if (await copyText(text)) setCopied("Copied");
   }
 
+  const evm = EVM.has(network);
   const shareText = request
     ? `Please pay exactly ${request.amount} ${request.currency} on ${networkName(request.network)} to ${request.address}${note ? ` for ${note}` : ""}.`
     : "";
@@ -131,30 +148,37 @@ export function ReceiveModal({ networks, isFlow, onClose }: { networks: string[]
           Ask for an amount
         </button>
       </div>
-      <NetworkChips networks={networks} value={network} onChange={(n) => (setNetwork(n), setRequest(null))} />
-      {error ? <div className="error-banner" role="alert" style={{ marginTop: 12 }}>{error}</div> : null}
+      {error ? <div className="error-banner" role="alert" style={{ marginBottom: 12 }}>{error}</div> : null}
 
       {tab === "address" ? (
-        addr ? (
+        <>
           <div className="flow-receive">
-            <Qr svg={addr.qr_svg} label={`QR code of your ${networkName(network)} address`} />
-            <code className="flow-address">{addr.address}</code>
-            <div style={{ display: "flex", gap: 8 }}>
-              <Button size="sm" variant="secondary" onClick={async () => setCopied((await copyText(addr.address)) ? "Address copied" : "")}>
-                {copied || "Copy address"}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => share(addr.address)}>
-                Share
-              </Button>
-            </div>
-            <p className="field-label">
-              Anyone can pay you here from another wallet or an exchange. Only send coins on {networkName(network)}: coins
-              sent on another network to this address can be lost.
-            </p>
+            {addr ? <Qr svg={addr.qr_svg} label={`QR code of your ${networkName(network)} address`} /> : <div className="flow-qr-wait" aria-busy="true" />}
+            <code className="flow-address">{addr?.address ?? "…"}</code>
           </div>
-        ) : !error ? (
-          <div className="spinner">Loading…</div>
-        ) : null
+          <div className="flow-actions-row">
+            <Button variant="primary" disabled={!addr} onClick={async () => setCopied((await copyText(addr!.address)) ? "Address copied" : "")}>
+              {copied || "Copy address"}
+            </Button>
+            <Button variant="secondary" disabled={!addr} onClick={() => share(addr!.address)}>
+              Share
+            </Button>
+          </div>
+          <NetworkSelect networks={networks} value={network} onChange={(n) => (setNetwork(n), setCopied(""))} label="They pay on" />
+          {evm ? (
+            <p className="flow-note">
+              <span className="flow-net-strip" aria-hidden="true">
+                {networks.filter((n) => EVM.has(n)).map((n) => (
+                  <NetworkIcon key={n} network={n} size={16} />
+                ))}
+              </span>
+              The same address works on {networks.filter((n) => EVM.has(n)).map(networkName).join(", ")}. Ask them which one
+              they send on, so you know where to look.
+            </p>
+          ) : (
+            <p className="flow-note">This address is only for {networkName(network)}: coins sent here on another network can be lost.</p>
+          )}
+        </>
       ) : request ? (
         <div className="flow-receive">
           {request.status === "paid" ? (
@@ -167,72 +191,87 @@ export function ReceiveModal({ networks, isFlow, onClose }: { networks: string[]
               <div className="flow-big">
                 {request.amount} {request.currency}
               </div>
-              <p className="field-label">
-                Ask them to send exactly this amount: the last digits tell Flow the payment is yours. The request stays open
-                24 hours; this updates by itself.
+              <p className="flow-note" style={{ textAlign: "center" }}>
+                on {networkName(request.network)}. Ask them to send exactly this amount: the last digits tell Flow the payment
+                is yours. Open for 24 hours; this updates by itself.
               </p>
-              <Button size="sm" variant="secondary" onClick={() => share(shareText)}>
+              <Button variant="primary" onClick={() => share(shareText)}>
                 {copied || "Share the request"}
               </Button>
             </>
           )}
         </div>
       ) : (
-        <div className="flow-send" style={{ marginTop: 12 }}>
-          <FieldWrap label="Coin">
-            <Select value={coin} onChange={(e) => setCoin(e.target.value)}>
-              {STABLECOINS.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </Select>
-          </FieldWrap>
-          <FieldWrap label="Amount">
-            <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="25.00" />
-          </FieldWrap>
+        <div className="flow-form">
+          <NetworkSelect networks={networks.filter((n) => EVM.has(n))} value={network} onChange={setNetwork} label="Network" />
+          <div className="flow-form-row">
+            <FieldWrap label="Coin">
+              <Select value={coin} onChange={(e) => setCoin(e.target.value)}>
+                {STABLECOINS.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </Select>
+            </FieldWrap>
+            <FieldWrap label="Amount">
+              <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="25.00" />
+            </FieldWrap>
+          </div>
           <FieldWrap label="What for (optional)">
             <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Invoice 1042" />
           </FieldWrap>
-          <div style={{ alignSelf: "end" }}>
-            <Button variant="primary" onClick={ask} disabled={busy}>
-              {busy ? "Creating…" : "Create request"}
-            </Button>
-          </div>
+          <Button variant="primary" onClick={ask} disabled={busy}>
+            {busy ? "Creating…" : "Create request"}
+          </Button>
         </div>
       )}
     </Modal>
   );
 }
 
-/** Send, in Flow's steps: who and where, how much, review, then the result. */
+/** Send, in MetaMask's order: who to, which coin and network (from what
+ * you hold, the biggest first), how much, review, done. */
 export function SendModal({
-  networks,
   wallets,
+  rates,
   onSent,
   onClose,
 }: {
-  networks: string[];
   wallets: Wallet[];
+  rates: Rates;
   onSent: (t: Transaction) => void;
   onClose: () => void;
 }) {
+  const options = useMemo(() => sources(wallets), [wallets]);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [network, setNetwork] = useState(networks[0] ?? "");
   const [to, setTo] = useState("");
-  const [coin, setCoin] = useState("USDC");
+  const [from, setFrom] = useState(options[0] ? sourceKey(options[0]) : "");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<Transaction | null>(null);
 
-  const balance = wallets.find((w) => w.network === network && w.currency === coin)?.balance;
+  const src = options.find((w) => sourceKey(w) === from);
+  const balance = Number(src?.balance ?? 0);
+  const value = Number(amount);
   const validTo = EVM_ADDRESS.test(to.trim());
+  const kes = src && rates[src.currency]?.kes ? value * (rates[src.currency]!.kes as number) : null;
+  const tooMuch = value > balance;
+
+  async function paste() {
+    try {
+      setTo((await navigator.clipboard.readText()).trim());
+    } catch {
+      setError("Couldn't read the clipboard: paste the address into the box.");
+    }
+  }
 
   async function confirm() {
+    if (!src) return;
     setBusy(true);
     setError(null);
     try {
-      const t = await requestPayout({ to_address: to.trim(), currency: coin, amount: amount.trim(), network, reason });
+      const t = await requestPayout({ to_address: to.trim(), currency: src.currency, amount: amount.trim(), network: src.network, reason });
       setSent(t);
       onSent(t);
       setStep(4);
@@ -247,7 +286,7 @@ export function SendModal({
     <Modal title="Send" onClose={onClose}>
       <ol className="flow-steps" aria-label="Steps">
         {["To", "Amount", "Review", "Done"].map((s, i) => (
-          <li key={s} className={i + 1 === step ? "is-now" : i + 1 < step ? "is-done" : ""}>
+          <li key={s} className={i + 1 === step ? "is-now" : i + 1 < step ? "is-done" : ""} aria-current={i + 1 === step ? "step" : undefined}>
             {s}
           </li>
         ))}
@@ -255,100 +294,109 @@ export function SendModal({
       {error ? <div className="error-banner" role="alert" style={{ marginBottom: 12 }}>{error}</div> : null}
 
       {step === 1 ? (
-        <>
-          <NetworkChips networks={networks} value={network} onChange={setNetwork} />
-          <FieldWrap label="Their address">
-            <Input
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-              placeholder="0x…"
-              spellCheck={false}
-              autoComplete="off"
-              style={{ fontFamily: "monospace" }}
-              aria-invalid={to !== "" && !validTo}
-            />
+        <div className="flow-form">
+          <FieldWrap label="Send to (wallet address)">
+            <div className="flow-input-action">
+              <Input
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+                placeholder="0x…"
+                spellCheck={false}
+                autoComplete="off"
+                autoFocus
+                style={{ fontFamily: "var(--font-mono, monospace)" }}
+                aria-invalid={to !== "" && !validTo}
+              />
+              <button type="button" className="flow-link" onClick={paste}>
+                Paste
+              </button>
+            </div>
           </FieldWrap>
-          {to && !validTo ? <p className="field-label" style={{ color: "var(--danger)" }}>That doesn&apos;t look like a wallet address (0x and 40 characters).</p> : null}
-          <p className="field-label">Check they use {networkName(network)}: coins sent on the wrong network can be lost.</p>
+          {to && !validTo ? <p className="flow-note is-bad">That isn&apos;t a wallet address (0x and 40 characters).</p> : null}
           <Button variant="primary" disabled={!validTo} onClick={() => setStep(2)}>
             Next
           </Button>
-        </>
+        </div>
       ) : step === 2 ? (
-        <>
-          <div className="flow-send">
-            <FieldWrap label="Coin">
-              <Select value={coin} onChange={(e) => setCoin(e.target.value)}>
-                {STABLECOINS.map((c) => (
-                  <option key={c}>{c}</option>
+        <div className="flow-form">
+          <FieldWrap label="From">
+            <div className="flow-select-icon">
+              {src ? <TokenIcon symbol={src.currency} network={src.network} size={22} /> : null}
+              <Select value={from} onChange={(e) => (setFrom(e.target.value), setAmount(""))}>
+                {options.map((w) => (
+                  <option key={sourceKey(w)} value={sourceKey(w)}>
+                    {w.currency} on {networkName(w.network)} · {w.balance} available
+                  </option>
                 ))}
               </Select>
-            </FieldWrap>
-            <FieldWrap label={balance ? `Amount (you have ${balance})` : "Amount"}>
-              <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
-            </FieldWrap>
-          </div>
-          {balance && Number(balance) > 0 ? (
-            <div style={{ display: "flex", gap: 6, margin: "8px 0" }}>
-              {[
-                ["25%", 0.25],
-                ["50%", 0.5],
-                ["Max", 1],
-              ].map(([label, f]) => (
-                <button key={label as string} type="button" className="flow-chip" onClick={() => setAmount(f === 1 ? balance : (Math.floor(Number(balance) * (f as number) * 100) / 100).toFixed(2))}>
-                  {label}
-                </button>
-              ))}
             </div>
-          ) : null}
+          </FieldWrap>
+          <div className="flow-amount">
+            <input
+              inputMode="decimal"
+              aria-label={`Amount in ${src?.currency ?? ""}`}
+              value={amount}
+              onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+              placeholder="0.00"
+              autoFocus
+            />
+            <span>{src?.currency}</span>
+          </div>
+          <div className="flow-amount-sub">
+            {kes ? <span>≈ KES {kes.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span> : <span />}
+            <span>
+              {tooMuch ? <span className="is-bad">More than you have · </span> : null}
+              <button type="button" className="flow-link" onClick={() => setAmount(src?.balance ?? "")}>
+                Max {src?.balance}
+              </button>
+            </span>
+          </div>
           <FieldWrap label="What for">
             <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Supplier invoice 1042" />
           </FieldWrap>
-          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <Button variant="ghost" onClick={() => setStep(1)}>
-              Back
-            </Button>
-            <Button variant="primary" disabled={!(Number(amount) > 0)} onClick={() => setStep(3)}>
-              Review
-            </Button>
+          <Button variant="primary" disabled={!(value > 0) || tooMuch} onClick={() => setStep(3)}>
+            Review
+          </Button>
+          <Button variant="ghost" onClick={() => setStep(1)}>
+            Back
+          </Button>
+        </div>
+      ) : step === 3 && src ? (
+        <div className="flow-form">
+          <div className="flow-review-amount">
+            <TokenIcon symbol={src.currency} network={src.network} size={40} />
+            <div>
+              <div className="flow-big">
+                {amount} {src.currency}
+              </div>
+              {kes ? <div className="flow-note">≈ KES {kes.toLocaleString(undefined, { maximumFractionDigits: 0 })}</div> : null}
+            </div>
           </div>
-        </>
-      ) : step === 3 ? (
-        <>
           <dl className="flow-review">
             <dt>To</dt>
-            <dd style={{ fontFamily: "monospace", overflowWrap: "anywhere" }}>{to.trim()}</dd>
+            <dd className="flow-mono">{to.trim()}</dd>
             <dt>Network</dt>
-            <dd style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <NetworkIcon network={network} size={16} /> {networkName(network)}
-            </dd>
-            <dt>Amount</dt>
-            <dd className="flow-big" style={{ fontSize: 22 }}>
-              {amount} {coin}
-            </dd>
+            <dd>{networkName(src.network)}</dd>
             <dt>What for</dt>
             <dd>{reason || "Payout from Friday"}</dd>
           </dl>
-          <p className="field-label">
-            Within your automatic payout limits it goes out at once. Over them, Flow refuses it and says why. Payments on
-            chain can&apos;t be reversed.
+          <p className="flow-note">
+            Within your automatic payout limits it goes out at once; over them, Flow refuses it and says why. Payments on chain
+            can&apos;t be reversed: check the address.
           </p>
-          <div style={{ display: "flex", gap: 8 }}>
-            <Button variant="ghost" onClick={() => setStep(2)}>
-              Back
-            </Button>
-            <Button variant="primary" onClick={confirm} disabled={busy}>
-              {busy ? "Sending…" : `Send ${amount} ${coin}`}
-            </Button>
-          </div>
-        </>
+          <Button variant="primary" onClick={confirm} disabled={busy}>
+            {busy ? "Sending…" : `Send ${amount} ${src.currency}`}
+          </Button>
+          <Button variant="ghost" onClick={() => setStep(2)}>
+            Back
+          </Button>
+        </div>
       ) : sent ? (
         <div className="flow-receive">
           <div className="flow-paid" role="status">
             Sent to Flow: {sent.amount} {sent.currency}
           </div>
-          <Badge tone={statusTone(sent.status)}>{sent.status}</Badge>
-          <p className="field-label">It shows as confirmed in Recent activity once it is on chain.</p>
+          <p className="flow-note">Status: {payoutState(sent.status).label}. It shows as Sent in Activity once it is on chain.</p>
           <Button variant="primary" onClick={onClose}>
             Done
           </Button>
@@ -375,27 +423,45 @@ export function parseRows(text: string): Row[] {
     });
 }
 
+const TEMPLATE = "address,amount,what for\n0x0000000000000000000000000000000000000000,120.00,Supplier invoice 1042\n";
+
 /** Pay many at once (suppliers, staff): paste or upload, check, send. */
-export function PayManyModal({ networks, onDone, onClose }: { networks: string[]; onDone: (r: BulkResult) => void; onClose: () => void }) {
-  const [network, setNetwork] = useState(networks[0] ?? "");
-  const [coin, setCoin] = useState("USDC");
+export function PayManyModal({ wallets, onDone, onClose }: { wallets: Wallet[]; onDone: (r: BulkResult) => void; onClose: () => void }) {
+  const options = useMemo(() => sources(wallets), [wallets]);
+  const [from, setFrom] = useState(options[0] ? sourceKey(options[0]) : "");
   const [text, setText] = useState("");
+  const [file, setFile] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<BulkResult | null>(null);
+  const src = options.find((w) => sourceKey(w) === from);
   const rows = useMemo(() => parseRows(text), [text]);
   const good = rows.filter((r) => !r.problem);
   const total = good.reduce((s, r) => s + Number(r.amount), 0);
+  const tooMuch = !!src && total > Number(src.balance);
 
-  async function upload(file: File | undefined) {
-    if (file) setText(await file.text());
+  async function upload(f: File | undefined) {
+    if (!f) return;
+    setFile(f.name);
+    setText(await f.text());
+  }
+
+  function template() {
+    const url = URL.createObjectURL(new Blob([TEMPLATE], { type: "text/csv" }));
+    Object.assign(document.createElement("a"), { href: url, download: "pay-many-template.csv" }).click();
+    URL.revokeObjectURL(url);
   }
 
   async function send() {
+    if (!src) return;
     setBusy(true);
     setError(null);
     try {
-      const r = await bulkPayouts({ network, currency: coin, rows: good.map(({ to_address, amount, reason }) => ({ to_address, amount, reason })) });
+      const r = await bulkPayouts({
+        network: src.network,
+        currency: src.currency,
+        rows: good.map(({ to_address, amount, reason }) => ({ to_address, amount, reason })),
+      });
       setResult(r);
       onDone(r);
     } catch (err) {
@@ -409,7 +475,7 @@ export function PayManyModal({ networks, onDone, onClose }: { networks: string[]
     <Modal title="Pay many" onClose={onClose} wide>
       {error ? <div className="error-banner" role="alert" style={{ marginBottom: 12 }}>{error}</div> : null}
       {result ? (
-        <>
+        <div className="flow-form">
           <p className="flow-paid" role="status">
             {result.sent} sent{result.failed ? `, ${result.failed} refused` : ""}.
           </p>
@@ -417,11 +483,11 @@ export function PayManyModal({ networks, onDone, onClose }: { networks: string[]
             <tbody>
               {result.results.map((r) => (
                 <tr key={r.row}>
-                  <td style={{ fontFamily: "monospace" }}>{good[r.row]?.to_address.slice(0, 10)}…</td>
+                  <td className="flow-mono">{good[r.row]?.to_address.slice(0, 10)}…</td>
                   <td>
-                    {good[r.row]?.amount} {coin}
+                    {good[r.row]?.amount} {src?.currency}
                   </td>
-                  <td>{r.ok ? <Badge tone="success">Sent</Badge> : <span style={{ color: "var(--danger)" }}>{r.error}</span>}</td>
+                  <td>{r.ok ? "Sent to Flow" : <span className="is-bad">{r.error}</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -429,30 +495,39 @@ export function PayManyModal({ networks, onDone, onClose }: { networks: string[]
           <Button variant="primary" onClick={onClose}>
             Done
           </Button>
-        </>
+        </div>
       ) : (
-        <>
-          <NetworkChips networks={networks} value={network} onChange={setNetwork} />
-          <div className="flow-send" style={{ marginTop: 10 }}>
-            <FieldWrap label="Coin">
-              <Select value={coin} onChange={(e) => setCoin(e.target.value)}>
-                {STABLECOINS.map((c) => (
-                  <option key={c}>{c}</option>
+        <div className="flow-form">
+          <FieldWrap label="Pay from">
+            <div className="flow-select-icon">
+              {src ? <TokenIcon symbol={src.currency} network={src.network} size={22} /> : null}
+              <Select value={from} onChange={(e) => setFrom(e.target.value)}>
+                {options.map((w) => (
+                  <option key={sourceKey(w)} value={sourceKey(w)}>
+                    {w.currency} on {networkName(w.network)} · {w.balance} available
+                  </option>
                 ))}
               </Select>
-            </FieldWrap>
-            <FieldWrap label="Or upload a CSV">
-              <Input type="file" accept=".csv,text/csv,text/plain" onChange={(e) => upload(e.target.files?.[0])} />
-            </FieldWrap>
+            </div>
+          </FieldWrap>
+          <div className="flow-upload">
+            <label className="btn btn-secondary btn-sm">
+              Upload a CSV
+              <input type="file" accept=".csv,text/csv,text/plain" onChange={(e) => upload(e.target.files?.[0])} hidden />
+            </label>
+            <span className="flow-note">{file || "address, amount, what for"}</span>
+            <button type="button" className="flow-link" onClick={template}>
+              Download a template
+            </button>
           </div>
-          <FieldWrap label="One payout per line: address, amount, what for">
+          <FieldWrap label="Or paste one payout per line">
             <Textarea
-              rows={6}
+              rows={5}
               value={text}
               onChange={(e) => setText(e.target.value)}
               spellCheck={false}
               placeholder={"0x1234…abcd, 120, Supplier invoice 1042\n0x9876…ef01, 45.50, November wages"}
-              style={{ fontFamily: "monospace" }}
+              style={{ fontFamily: "var(--font-mono, monospace)" }}
             />
           </FieldWrap>
           {rows.length ? (
@@ -460,9 +535,9 @@ export function PayManyModal({ networks, onDone, onClose }: { networks: string[]
               <tbody>
                 {rows.map((r, i) => (
                   <tr key={i} className={r.problem ? "is-bad" : ""}>
-                    <td style={{ fontFamily: "monospace" }}>{r.to_address ? `${r.to_address.slice(0, 10)}…` : "—"}</td>
+                    <td className="flow-mono">{r.to_address ? `${r.to_address.slice(0, 10)}…` : "—"}</td>
                     <td>
-                      {r.amount} {coin}
+                      {r.amount} {src?.currency}
                     </td>
                     <td>{r.problem ?? r.reason}</td>
                   </tr>
@@ -470,15 +545,19 @@ export function PayManyModal({ networks, onDone, onClose }: { networks: string[]
               </tbody>
             </table>
           ) : null}
-          <p className="field-label">
-            Up to 50 at a time, on {networkName(network)}. Each one goes out on its own within your automatic payout limits;
-            one refused row never stops the rest.
+          <p className="flow-note">
+            Up to 50 at a time. Each one goes out on its own within your automatic payout limits; one refused row never stops
+            the rest.
+            {tooMuch ? <span className="is-bad"> The total is more than the {src?.balance} available.</span> : null}
           </p>
-          <Button variant="primary" disabled={!good.length || good.length > 50 || busy} onClick={send}>
-            {busy ? "Sending…" : `Send ${good.length} payout${good.length === 1 ? "" : "s"} · ${total.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${coin}`}
+          <Button variant="primary" disabled={!src || !good.length || good.length > 50 || tooMuch || busy} onClick={send}>
+            {busy
+              ? "Sending…"
+              : `Send ${good.length} payout${good.length === 1 ? "" : "s"} · ${total.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${src?.currency ?? ""}`}
           </Button>
-        </>
+        </div>
       )}
     </Modal>
   );
 }
+

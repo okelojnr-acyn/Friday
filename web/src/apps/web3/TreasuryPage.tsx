@@ -3,12 +3,15 @@ import { ApiError } from "../../lib/api";
 import { getIntegration, setIntegration } from "../../lib/integrations";
 import { apiReady } from "../../shell/integrations";
 import {
+  fetchRates,
   fetchTransactions,
   fetchWalletNetworks,
   fetchWalletProvider,
   fetchWallets,
   refreshTransactionStatus,
   refreshWallets,
+  payoutState,
+  type Rates,
   type Transaction,
   type Wallet,
   type WalletNetwork,
@@ -16,18 +19,23 @@ import {
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { Checkbox, Input } from "../../ui/Field";
-import { Badge, statusTone } from "../../ui/Badge";
 import { Icon } from "../../ui/Icon";
-import { NetworkIcon, byNetworkPriority, networkName } from "./NetworkIcon";
+import { NetworkIcon, TokenIcon, byNetworkPriority, networkName, tokenName } from "./NetworkIcon";
 import { PayManyModal, ReceiveModal, SendModal } from "./TreasuryActions";
 
 // Where the owner turns automatic payouts on and sets the limits.
 const FLOW_BUSINESS_PAYOUTS_URL = "https://business.truebell.io/api-keys/manage";
+const DOLLAR_COINS = ["USDC", "USDT", "PYUSD"];
+const HIDE_KEY = "friday.web3.hideBalance";
 
-/** Treasury, in Flow's colours: the business's own Flow wallet, through
- * Flow's Business API (the key the business claims in Flow Business).
- * Receive, Send and Pay many follow Flow's own app; the raw lists stay at
- * /web3/wallet and /web3/transaction. */
+const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+const money = (n: number, digits = 2) => n.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const when = (iso: string) => new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+
+/** Treasury, laid out like MetaMask and Flow's own app: one balance and four
+ * actions on top, then Assets and Activity as tabs, with the explanations
+ * folded away at the bottom. The business's own Flow wallet, through Flow's
+ * Business API; the raw lists stay at /web3/wallet and /web3/transaction. */
 export function TreasuryPage() {
   // Which wallet the Treasury uses: Flow, or the legacy Acyn Wallet.
   const [provider, setProvider] = useState<"flow" | "acyn_wallet" | null | undefined>(undefined);
@@ -36,15 +44,26 @@ export function TreasuryPage() {
   const [apiKey, setApiKey] = useState("");
   const [connecting, setConnecting] = useState(false);
 
-  const [wallets, setWallets] = useState<Wallet[]>([]);
+  const [wallets, setWallets] = useState<Wallet[] | null>(null);
   const [networks, setNetworks] = useState<WalletNetwork[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [rates, setRates] = useState<{ rates: Rates; usdKes: number | null }>({ rates: {}, usdKes: null });
+  const [transactions, setTransactions] = useState<Transaction[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<"receive" | "send" | "many" | null>(null);
+  const [tab, setTab] = useState<"assets" | "activity">("assets");
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [checking, setChecking] = useState(false);
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem(HIDE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     fetchWalletProvider()
@@ -61,26 +80,51 @@ export function TreasuryPage() {
   }, []);
 
   useEffect(() => {
-    // An older Web3 app has no /wallets/networks: fall back to cached balances.
-    if (connected) fetchWalletNetworks().then(setNetworks).catch(() => setNetworks([]));
+    if (!connected) return;
+    // Older Web3 apps lack these: the page falls back to cached balances, no KES line.
+    fetchWalletNetworks().then(setNetworks).catch(() => setNetworks([]));
+    fetchRates().then(setRates).catch(() => undefined);
   }, [connected]);
+
+  function toggleHidden() {
+    setHidden((h) => {
+      try {
+        localStorage.setItem(HIDE_KEY, h ? "0" : "1");
+      } catch {
+        // private window: the toggle still works for this visit
+      }
+      return !h;
+    });
+  }
 
   // Every network Flow lists, in Flow's priority order (Ethereum first).
   const networkList = useMemo(() => {
-    const labels = new Set([...networks.map((n) => n.network), ...wallets.map((w) => w.network)]);
+    const labels = new Set([...networks.map((n) => n.network), ...(wallets ?? []).map((w) => w.network)]);
     return [...labels].sort(byNetworkPriority);
   }, [networks, wallets]);
 
-  const balancesByNetwork = useMemo(() => {
-    const out = new Map<string, Wallet[]>();
-    for (const w of wallets) out.set(w.network, [...(out.get(w.network) ?? []), w]);
-    return [...out.entries()].sort(([a], [b]) => byNetworkPriority(a, b));
-  }, [wallets]);
+  // Coin first, as in MetaMask: each coin's total across networks, zero
+  // balances left out, the biggest dollar value first.
+  const assets = useMemo(() => {
+    const by = new Map<string, { symbol: string; total: number; rows: Wallet[] }>();
+    for (const w of wallets ?? []) {
+      const amount = Number(w.balance) || 0;
+      if (amount <= 0) continue;
+      const a = by.get(w.currency) ?? { symbol: w.currency, total: 0, rows: [] };
+      a.total += amount;
+      a.rows.push(w);
+      by.set(w.currency, a);
+    }
+    const usd = (a: { symbol: string; total: number }) => a.total * (rates.rates[a.symbol]?.usd ?? (DOLLAR_COINS.includes(a.symbol) ? 1 : 0));
+    return [...by.values()]
+      .map((a) => ({ ...a, usd: usd(a), rows: a.rows.sort((x, y) => byNetworkPriority(x.network, y.network)) }))
+      .sort((x, y) => y.usd - x.usd);
+  }, [wallets, rates]);
 
   // Dollar stablecoins only: adding EURC to dollars would be a made-up number.
-  const dollars = wallets
-    .filter((w) => ["USDC", "USDT", "PYUSD"].includes(w.currency.toUpperCase()))
-    .reduce((sum, w) => sum + (Number(w.balance) || 0), 0);
+  const dollars = assets.filter((a) => DOLLAR_COINS.includes(a.symbol)).reduce((s, a) => s + a.total, 0);
+  const kes = rates.usdKes ? dollars * rates.usdKes : null;
+  const veil = (text: string) => (hidden ? "••••" : text);
 
   async function connect() {
     if (!apiKey.trim()) return;
@@ -113,7 +157,16 @@ export function TreasuryPage() {
     }
   }
 
-  // Bulk: ask Flow about every picked payout (one at a time, kind to Flow).
+  async function checkOne(id: string) {
+    try {
+      const updated = await refreshTransactionStatus(id);
+      setTransactions((cur) => (cur ?? []).map((t) => (t.id === id ? updated : t)));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not check the status");
+    }
+  }
+
+  // Bulk: ask Flow about every picked payout, one at a time (kind to Flow).
   async function checkPicked() {
     setChecking(true);
     setError(null);
@@ -121,7 +174,7 @@ export function TreasuryPage() {
     for (const id of picked) {
       try {
         const updated = await refreshTransactionStatus(id);
-        setTransactions((cur) => cur.map((t) => (t.id === id ? updated : t)));
+        setTransactions((cur) => (cur ?? []).map((t) => (t.id === id ? updated : t)));
       } catch {
         failed++;
       }
@@ -129,13 +182,14 @@ export function TreasuryPage() {
     setChecking(false);
     setNotice(failed ? `Checked ${picked.size - failed}; ${failed} could not be checked.` : `Checked ${picked.size}.`);
     setPicked(new Set());
+    setSelecting(false);
   }
 
-  function exportPicked() {
-    const rows = transactions.filter((t) => picked.size === 0 || picked.has(t.id));
+  function exportCsv() {
+    const rows = (transactions ?? []).filter((t) => picked.size === 0 || picked.has(t.id));
     const csv = [
-      ["date", "kind", "status", "amount", "currency", "network", "to", "what for"],
-      ...rows.map((t) => [t.created_at, t.kind, t.status, t.amount, t.currency, networkName(t.network), t.to_address, t.reason]),
+      ["date", "status", "amount", "currency", "network", "to", "what for"],
+      ...rows.map((t) => [t.created_at, payoutState(t.status).label, t.amount, t.currency, networkName(t.network), t.to_address, t.reason]),
     ]
       .map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(","))
       .join("\n");
@@ -145,8 +199,7 @@ export function TreasuryPage() {
     URL.revokeObjectURL(url);
   }
 
-  const recent = transactions.slice(0, 25);
-  const allPicked = recent.length > 0 && recent.every((t) => picked.has(t.id));
+  const activity = (transactions ?? []).slice(0, 50);
   const walletName = provider === "acyn_wallet" ? "Acyn Wallet" : "Flow";
 
   return (
@@ -157,7 +210,7 @@ export function TreasuryPage() {
         </div>
         {connected ? (
           <Button size="sm" variant="secondary" onClick={doRefresh} disabled={refreshing}>
-            {refreshing ? "Refreshing…" : "Refresh balances"}
+            {refreshing ? "Refreshing…" : "Refresh"}
           </Button>
         ) : null}
       </div>
@@ -167,10 +220,8 @@ export function TreasuryPage() {
 
       {connected === false ? (
         <Card style={{ marginBottom: 16 }}>
-          <div className="field-label" style={{ marginBottom: 8 }}>
-            <Icon name="key" size={13} /> Connect Flow
-          </div>
-          <p className="field-label" style={{ marginBottom: 10 }}>
+          <h2 className="flow-card-title">Connect Flow</h2>
+          <p className="flow-muted-text">
             Flow is your business&apos;s digital dollar wallet. In Flow Business, open API keys, claim your key and paste it
             here. Friday then shows your balances, gives you an address to get paid on every network, and sends payouts
             from your wallet.
@@ -196,179 +247,249 @@ export function TreasuryPage() {
 
       {connected ? (
         <>
-          <section className="flow-hero" aria-label="Wallet">
-            <div className="flow-hero-label">Digital dollars in {walletName}</div>
-            <div className="flow-hero-total">
-              {dollars.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              <span> USD</span>
+          <section className="flow-hero" aria-label="Wallet balance">
+            <div className="flow-hero-top">
+              <span className="flow-hero-label">Digital dollars in {walletName}</span>
+              <button type="button" className="flow-eye" onClick={toggleHidden} aria-pressed={hidden}>
+                {hidden ? "Show balance" : "Hide balance"}
+              </button>
             </div>
-            <div className="flow-hero-sub">USDC, USDT and PYUSD across {balancesByNetwork.length || "your"} networks</div>
-            <div className="flow-actions">
+            <div className="flow-hero-total">{wallets === null ? "…" : veil(`$${money(dollars)}`)}</div>
+            <div className="flow-hero-sub">{kes !== null ? veil(`≈ KES ${money(kes, 0)}`) : "USDC, USDT and PYUSD"}</div>
+            <div className="flow-actions" role="group" aria-label="Wallet actions">
               <button type="button" onClick={() => setOpen("receive")}>
-                <Icon name="arrow-up-right" size={18} />
+                <span className="flow-action-icon">
+                  <Icon name="arrow-up-right" size={18} />
+                </span>
                 Receive
               </button>
-              <button type="button" onClick={() => setOpen("send")} disabled={!networkList.length}>
-                <Icon name="send" size={18} />
+              <button type="button" onClick={() => setOpen("send")} disabled={!assets.length}>
+                <span className="flow-action-icon">
+                  <Icon name="send" size={18} />
+                </span>
                 Send
               </button>
-              <button type="button" onClick={() => setOpen("many")} disabled={!networkList.length}>
-                <Icon name="users" size={18} />
+              <button type="button" onClick={() => setOpen("many")} disabled={!assets.length}>
+                <span className="flow-action-icon">
+                  <Icon name="users" size={18} />
+                </span>
                 Pay many
               </button>
-              <button type="button" disabled aria-describedby="cashout-soon">
-                <Icon name="credit-card" size={18} />
-                Cash out <span className="flow-soon">Soon</span>
+              <button type="button" disabled title="Cash out to M-Pesa or a bank: coming soon">
+                <span className="flow-action-icon">
+                  <Icon name="credit-card" size={18} />
+                </span>
+                Cash out
+                <span className="flow-soon">Soon</span>
               </button>
             </div>
           </section>
 
-          <div className="flow-grid">
-            <Card>
-              <div className="field-label" style={{ marginBottom: 10 }}>
-                <Icon name="wallet" size={13} /> Balances
+          <Card className="flow-panel">
+            <div className="flow-panel-head">
+              <div className="flow-tabs" role="tablist" aria-label="Wallet">
+                <button role="tab" aria-selected={tab === "assets"} className={tab === "assets" ? "is-on" : ""} onClick={() => setTab("assets")}>
+                  Assets
+                </button>
+                <button role="tab" aria-selected={tab === "activity"} className={tab === "activity" ? "is-on" : ""} onClick={() => setTab("activity")}>
+                  Activity
+                </button>
               </div>
-              {balancesByNetwork.length === 0 ? (
-                <div className="empty-state">No balances yet: press Refresh balances.</div>
-              ) : (
-                balancesByNetwork.map(([net, rows]) => (
-                  <div key={net} className="flow-network-row">
-                    <NetworkIcon network={net} size={22} />
-                    <span className="flow-network-name">{networkName(net)}</span>
-                    <span className="flow-network-amounts">
-                      {rows.map((w) => (
-                        <span key={w.id}>
-                          {w.balance} {w.currency}
-                        </span>
-                      ))}
-                    </span>
-                  </div>
-                ))
-              )}
-            </Card>
+              {tab === "activity" && activity.length ? (
+                <div className="flow-panel-tools">
+                  {selecting ? (
+                    <>
+                      <Button size="sm" variant="secondary" onClick={checkPicked} disabled={!picked.size || checking}>
+                        {checking ? "Checking…" : `Check status${picked.size ? ` (${picked.size})` : ""}`}
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={exportCsv} disabled={!picked.size}>
+                        Export
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => (setSelecting(false), setPicked(new Set()))}>
+                        Done
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button size="sm" variant="ghost" onClick={exportCsv}>
+                        Export CSV
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => setSelecting(true)}>
+                        Select
+                      </Button>
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </div>
 
-            <Card>
-              <div className="flow-row-head">
-                <span className="field-label">
-                  <Icon name="history" size={13} /> Recent activity
-                </span>
-                {picked.size ? (
-                  <span style={{ display: "flex", gap: 6 }}>
-                    <Button size="sm" variant="secondary" onClick={checkPicked} disabled={checking}>
-                      {checking ? "Checking…" : `Check ${picked.size}`}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={exportPicked}>
-                      Export
-                    </Button>
-                  </span>
-                ) : recent.length ? (
-                  <Button size="sm" variant="ghost" onClick={exportPicked}>
-                    Export CSV
+            {tab === "assets" ? (
+              wallets === null ? (
+                <div className="flow-empty" aria-busy="true">
+                  Loading balances…
+                </div>
+              ) : assets.length === 0 ? (
+                <div className="flow-empty">
+                  <p>No coins yet. Share your address to get paid in USDC.</p>
+                  <Button size="sm" variant="primary" onClick={() => setOpen("receive")}>
+                    Receive
                   </Button>
-                ) : null}
-              </div>
-              {recent.length === 0 ? (
-                <div className="empty-state">No payouts yet.</div>
+                </div>
               ) : (
-                <>
-                  <label className="flow-network-row" style={{ borderTop: 0 }}>
-                    <Checkbox
-                      checked={allPicked}
-                      onChange={(e) => setPicked(e.target.checked ? new Set(recent.map((t) => t.id)) : new Set())}
-                      aria-label="Select all"
-                    />
-                    <span className="field-label">Select all</span>
-                  </label>
-                  {recent.map((t) => (
-                    <label key={t.id} className="flow-network-row">
-                      <Checkbox
-                        checked={picked.has(t.id)}
-                        onChange={(e) =>
-                          setPicked((cur) => {
-                            const next = new Set(cur);
-                            if (e.target.checked) next.add(t.id);
-                            else next.delete(t.id);
-                            return next;
-                          })
-                        }
-                        aria-label={`Select ${t.amount} ${t.currency}`}
-                      />
-                      {t.network ? <NetworkIcon network={t.network} size={18} /> : null}
-                      <span className="flow-network-name">
-                        {t.amount} {t.currency}
-                        {t.reason ? <span className="flow-muted"> · {t.reason}</span> : null}
-                      </span>
-                      <span style={{ marginLeft: "auto" }}>
-                        <Badge tone={statusTone(t.status)}>{t.status}</Badge>
-                      </span>
-                    </label>
+                <ul className="flow-list">
+                  {assets.map((a) => (
+                    <li key={a.symbol}>
+                      <button
+                        type="button"
+                        className="flow-row"
+                        aria-expanded={expanded === a.symbol}
+                        onClick={() => setExpanded((e) => (e === a.symbol ? null : a.symbol))}
+                      >
+                        <TokenIcon symbol={a.symbol} />
+                        <span className="flow-row-main">
+                          <span className="flow-row-title">{tokenName(a.symbol)}</span>
+                          <span className="flow-row-sub">
+                            {a.rows.length === 1 ? `on ${networkName(a.rows[0]!.network)}` : `on ${a.rows.length} networks`}
+                          </span>
+                        </span>
+                        <span className="flow-row-end">
+                          <span className="flow-row-title">{veil(`${money(a.total, a.total < 1 ? 4 : 2)} ${a.symbol}`)}</span>
+                          <span className="flow-row-sub">{a.usd ? veil(`$${money(a.usd)}`) : " "}</span>
+                        </span>
+                        <span className="flow-chevron" aria-hidden="true">
+                          {expanded === a.symbol ? "−" : "+"}
+                        </span>
+                      </button>
+                      {expanded === a.symbol ? (
+                        <ul className="flow-sublist">
+                          {a.rows.map((w) => (
+                            <li key={w.id}>
+                              <NetworkIcon network={w.network} size={18} />
+                              <span>{networkName(w.network)}</span>
+                              <span className="flow-row-end">{veil(`${w.balance} ${w.currency}`)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </li>
                   ))}
-                </>
-              )}
-            </Card>
-          </div>
-
-          <div className="flow-grid">
-            <Card>
-              <div className="field-label" style={{ marginBottom: 8 }}>
-                <Icon name="shield-check" size={13} /> Automatic payouts
+                </ul>
+              )
+            ) : transactions === null ? (
+              <div className="flow-empty" aria-busy="true">
+                Loading activity…
               </div>
-              <p className="field-label" style={{ marginBottom: 10 }}>
+            ) : activity.length === 0 ? (
+              <div className="flow-empty">
+                <p>No payouts yet.</p>
+                <Button size="sm" variant="primary" onClick={() => setOpen("send")} disabled={!assets.length}>
+                  Send a payout
+                </Button>
+              </div>
+            ) : (
+              <ul className="flow-list">
+                {activity.map((t) => {
+                  const st = payoutState(t.status);
+                  return (
+                    <li key={t.id}>
+                      <div className="flow-row">
+                        {selecting ? (
+                          <Checkbox
+                            checked={picked.has(t.id)}
+                            onChange={(e) =>
+                              setPicked((cur) => {
+                                const next = new Set(cur);
+                                if (e.target.checked) next.add(t.id);
+                                else next.delete(t.id);
+                                return next;
+                              })
+                            }
+                            aria-label={`Select ${t.amount} ${t.currency} to ${short(t.to_address)}`}
+                          />
+                        ) : null}
+                        <TokenIcon symbol={t.currency} network={t.network} />
+                        <span className="flow-row-main">
+                          <span className="flow-row-title">{t.reason || `Sent to ${short(t.to_address)}`}</span>
+                          <span className="flow-row-sub">
+                            {t.reason ? `To ${short(t.to_address)} · ` : ""}
+                            {networkName(t.network)} · {when(t.created_at)}
+                          </span>
+                        </span>
+                        <span className="flow-row-end">
+                          <span className="flow-row-title">
+                            −{t.amount} {t.currency}
+                          </span>
+                          <span className={`flow-state is-${st.tone}`}>
+                            {st.label}
+                            {st.tone === "wait" && !selecting ? (
+                              <button type="button" className="flow-link" onClick={() => checkOne(t.id)}>
+                                Check
+                              </button>
+                            ) : null}
+                          </span>
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+
+          <section className="flow-learn" aria-label="How it works">
+            <details>
+              <summary>Automatic payouts</summary>
+              <p>
                 Payouts from Friday (suppliers, wages, expense claims) go out without opening Flow, inside the limits your
-                owner sets once in Flow Business: a maximum per payout and per day. Anything bigger is refused, not queued.
+                owner sets once in Flow Business: a maximum per payout and per day. Anything bigger is refused, not queued.{" "}
+                <a href={FLOW_BUSINESS_PAYOUTS_URL} target="_blank" rel="noreferrer">
+                  Set limits in Flow Business
+                </a>
               </p>
-              <a className="btn btn-secondary btn-sm" href={FLOW_BUSINESS_PAYOUTS_URL} target="_blank" rel="noreferrer">
-                Set limits in Flow Business
-              </a>
-            </Card>
-
-            <Card id="cashout-soon">
-              <div className="field-label" style={{ marginBottom: 8 }}>
-                <Icon name="credit-card" size={13} /> Cash out to M-Pesa or a bank <span className="flow-soon">Coming soon</span>
-              </div>
-              <p className="field-label" style={{ margin: 0 }}>
+            </details>
+            <details>
+              <summary>
+                Cash out to M-Pesa or a bank <span className="flow-soon">Coming soon</span>
+              </summary>
+              <p>
                 Turn digital dollars into shillings on M-Pesa or in your bank account, and pay staff and suppliers in
                 shillings straight from Friday. Until then, send to an exchange or wallet that pays out locally.
               </p>
-            </Card>
-          </div>
-
-          <Card style={{ marginBottom: 16 }}>
-            <div className="field-label" style={{ marginBottom: 8 }}>
-              <Icon name="ledger" size={13} /> How money moves
-            </div>
-            <div className="flow-explain">
-              <div>
-                <strong>Card and M-Pesa</strong>
-                <p>Paystack and Pesapal take card, M-Pesa and bank payments in shillings, into your own accounts.</p>
-              </div>
-              <div>
-                <strong>Digital dollars</strong>
-                <p>
-                  Flow takes USDC from anyone, anywhere: at the till (USDC (Flow)), on a request link, or to your address.
-                  It lands in this wallet, not a bank.
-                </p>
-              </div>
-              <div>
-                <strong>Tax and your books</strong>
-                <p>
-                  Sales stay in shillings, so VAT and KRA eTIMS work as for any sale (the payment shows as &quot;other&quot;).
-                  Coins received are booked to &quot;USDC wallet (Flow)&quot; at the day&apos;s rate.
-                </p>
-              </div>
-            </div>
-          </Card>
+            </details>
+            <details>
+              <summary>How money moves</summary>
+              <p>
+                Paystack and Pesapal take card, M-Pesa and bank payments in shillings, into your own accounts. Flow takes
+                digital dollars (USDC) from anyone, anywhere: at the till, on an invoice&apos;s USDC link, or to your address.
+                It lands in this wallet, not a bank.
+              </p>
+            </details>
+            <details>
+              <summary>Tax and your books</summary>
+              <p>
+                Sales stay in shillings, so VAT and KRA eTIMS work as for any sale (the payment shows as &quot;other&quot;).
+                Coins received are booked to &quot;USDC wallet (Flow)&quot; at the day&apos;s rate; payouts from here are
+                booked out of it as shop expenses, and a refused one is reversed.
+              </p>
+            </details>
+          </section>
 
           {open === "receive" ? <ReceiveModal networks={networkList} isFlow={isFlow} onClose={() => setOpen(null)} /> : null}
           {open === "send" ? (
-            <SendModal networks={networkList} wallets={wallets} onSent={(t) => setTransactions((cur) => [t, ...cur])} onClose={() => setOpen(null)} />
+            <SendModal
+              wallets={wallets ?? []}
+              rates={rates.rates}
+              onSent={(t) => (setTransactions((cur) => [t, ...(cur ?? [])]), setTab("activity"))}
+              onClose={() => setOpen(null)}
+            />
           ) : null}
           {open === "many" ? (
             <PayManyModal
-              networks={networkList}
-              onDone={(r) =>
-                setTransactions((cur) => [...r.results.flatMap((x) => (x.transaction ? [x.transaction] : [])), ...cur])
-              }
+              wallets={wallets ?? []}
+              onDone={(r) => {
+                setTransactions((cur) => [...r.results.flatMap((x) => (x.transaction ? [x.transaction] : [])), ...(cur ?? [])]);
+                setTab("activity");
+              }}
               onClose={() => setOpen(null)}
             />
           ) : null}

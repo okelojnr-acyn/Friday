@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends
 from friday_common import first_delivery, get_session, require_kernel_token, set_org_context
 from friday_common.clock import business_tz, local_date
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .accounts import ensure_default_accounts, get_account_by_code
@@ -40,6 +40,9 @@ MONEY_ACCOUNT = {
     "petty_cash": "1040",
     # Paid in USDC at the till through Flow: the coins sit in the Flow wallet.
     "flow": "1050",
+    # Staff paid in USDC (People: payroll, claims, advances) and Treasury
+    # payouts: out of the same wallet, never the cash drawer.
+    "crypto": "1050",
     # Staff payouts from the Paystack balance (Minions, Transfers).
     # shortcut: Paystack's transfer fee isn't booked (no bank-charges account yet); add one when a shop reconciles Paystack.
     "paystack": "1030",
@@ -412,6 +415,60 @@ async def claim_paid(body: dict, session: AsyncSession = Depends(get_session)):
     await session.flush()
     session.add(JournalLine(org_id=org_id, journal_entry_id=entry.id, account_id=debit.id, debit_cents=amount_cents, credit_cents=0, description=debit.name))
     session.add(JournalLine(org_id=org_id, journal_entry_id=entry.id, account_id=cash.id, debit_cents=0, credit_cents=amount_cents, description="Paid out"))
+    await session.commit()
+
+
+@webhooks_router.post("/web3-payout", dependencies=[Depends(require_kernel_token)], status_code=204)
+async def web3_payout(body: dict, session: AsyncSession = Depends(get_session)):
+    """Subscribed to web3.payout.sent and web3.payout.failed (Treasury Send
+    and Pay many through Flow). Sent: Dr 6900 Shop expenses, Cr 1050 USDC
+    wallet (Flow), at the value in the business's currency when it was sent
+    (kes_cents). Failed (Flow refused it after all): the same entry reversed.
+    Each once per payout."""
+    payload = body.get("payload", {})
+    org_id = uuid.UUID(body["org_id"])
+    await set_org_context(session, str(org_id))
+    if not await first_delivery(session, body):
+        return
+    failed = body.get("type") == "web3.payout.failed"
+    payout_id = payload.get("payout_id") or ""
+    ref = f"{payout_id}:reversed" if failed else payout_id
+    if not payout_id or await _already_posted(session, org_id, "web3", ref):
+        return
+    if failed:
+        # Reverse exactly what was booked (the rate may have moved since);
+        # nothing booked, nothing to reverse.
+        booked = await session.execute(
+            select(func.coalesce(func.sum(JournalLine.debit_cents), 0))
+            .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
+            .where(JournalEntry.org_id == org_id, JournalEntry.source == "web3", JournalEntry.source_ref == payout_id)
+        )
+        amount_cents = int(booked.scalar_one())
+    else:
+        amount_cents = int(payload.get("kes_cents") or 0)
+    if amount_cents <= 0:
+        return
+    await ensure_default_accounts(session, org_id, commit=False)
+    expense = await get_account_by_code(session, org_id, "6900")
+    wallet = await get_account_by_code(session, org_id, "1050")
+    debit, credit = (wallet, expense) if failed else (expense, wallet)
+    now = datetime.now(UTC)
+    what = payload.get("reason") or "payout"
+    entry = JournalEntry(
+        org_id=org_id,
+        number=_new_entry_number(now),
+        entry_date=local_date(now, await business_tz(str(org_id))),
+        memo=f"{'Refused, reversed: ' if failed else ''}USDC payout {payload.get('amount', '')} {payload.get('currency', '')}: {what}"[:500],
+        source="web3",
+        source_ref=ref,
+        status="posted",
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(entry)
+    await session.flush()
+    session.add(JournalLine(org_id=org_id, journal_entry_id=entry.id, account_id=debit.id, debit_cents=amount_cents, credit_cents=0, description=debit.name))
+    session.add(JournalLine(org_id=org_id, journal_entry_id=entry.id, account_id=credit.id, debit_cents=0, credit_cents=amount_cents, description=credit.name))
     await session.commit()
 
 

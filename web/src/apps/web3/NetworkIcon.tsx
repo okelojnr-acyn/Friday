@@ -67,3 +67,39 @@ export function NetworkIcon({ network, size = 20 }: { network: string; size?: nu
     />
   );
 }
+
+// Stablecoin marks in their issuers' colours (Circle blue, Tether green,
+// PayPal blue); a native coin shows its network's mark.
+const TOKEN: Record<string, { bg: string; glyph: string; name: string }> = {
+  USDC: { bg: "#2775CA", glyph: "$", name: "USD Coin" },
+  USDT: { bg: "#26A17B", glyph: "₮", name: "Tether" },
+  EURC: { bg: "#2775CA", glyph: "€", name: "Euro Coin" },
+  PYUSD: { bg: "#0070E0", glyph: "P", name: "PayPal USD" },
+};
+const NATIVE_NETWORK: Record<string, string> = { ETH: "mainnet", POL: "polygon", AVAX: "avalanche", CELO: "celo", SOL: "solana", TRX: "tron", BTC: "bitcoin", WLD: "worldchain" };
+
+export const tokenName = (symbol: string) => TOKEN[symbol]?.name ?? (symbol === "ETH" ? "Ether" : symbol);
+
+/** A coin's mark, with a small network badge when `network` is given (as MetaMask does). */
+export function TokenIcon({ symbol, network, size = 32 }: { symbol: string; network?: string; size?: number }) {
+  const t = TOKEN[symbol];
+  const mark = t ? (
+    <svg viewBox="0 0 32 32" width={size} height={size} role="img" aria-label={t.name} style={{ flexShrink: 0 }}>
+      <circle cx="16" cy="16" r="16" fill={t.bg} />
+      <text x="16" y="21.5" textAnchor="middle" fontSize="16" fontWeight="700" fill="#fff" fontFamily="Inter, system-ui, sans-serif">
+        {t.glyph}
+      </text>
+    </svg>
+  ) : (
+    <NetworkIcon network={NATIVE_NETWORK[symbol] ?? ""} size={size} />
+  );
+  if (!network) return mark;
+  return (
+    <span className="token-icon" style={{ width: size, height: size }}>
+      {mark}
+      <span className="token-icon-badge">
+        <NetworkIcon network={network} size={Math.round(size * 0.45)} />
+      </span>
+    </span>
+  );
+}

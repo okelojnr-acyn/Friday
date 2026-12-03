@@ -17,15 +17,26 @@ export function Modal({ title, onClose, children, footer, wide }: ModalProps) {
   useEffect(() => {
     if (!box.current?.contains(document.activeElement)) box.current?.focus();
   }, []);
+  // Escape closes the top-most modal wherever focus is: a step that swaps
+  // its buttons (Send: Next -> Amount) drops focus to the page, and a
+  // listener on the overlay then never heard the key.
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const open = document.querySelectorAll(".modal");
+      if (open[open.length - 1] !== box.current) return;
+      e.stopPropagation();
+      close.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   return (
     <div
       className="modal-overlay"
       onClick={onClose}
-      onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
-        e.stopPropagation();
-        onClose();
-      }}
     >
       <div
         ref={box}

@@ -475,6 +475,32 @@ async def test_a_claim_payout_clears_owed_to_staff_or_books_a_shop_expense(clien
     # Paid by M-Pesa: out of M-Pesa, not the drawer (HR plan phase 1).
     lines = await paid(False, "mpesa")
     assert lines[await _account_id(client, "1020")]["credit_cents"] == 250000
+    # Paid in USDC (People, through Flow): out of the USDC wallet, not the drawer.
+    lines = await paid(False, "crypto")
+    assert lines[await _account_id(client, "1050")]["credit_cents"] == 250000
+
+
+async def test_a_treasury_usdc_payout_is_booked_once_and_reversed_if_refused(client, kernel_auth_header, principal):
+    payout_id = str(uuid.uuid4())
+
+    async def deliver(event_type, payload, n):
+        body = {"id": f"evt-{payout_id}-{n}", "org_id": principal.org_id, "type": event_type, "payload": payload}
+        assert (await client.post("/internal/webhooks/web3-payout", headers=kernel_auth_header, json=body)).status_code == 204
+
+    sent = {"payout_id": payout_id, "amount": "100", "currency": "USDC", "kes_cents": 1295000, "reason": "Supplier 1042"}
+    await deliver("web3.payout.sent", sent, 1)
+    await deliver("web3.payout.sent", sent, 2)  # a repeat delivery posts once
+    [entry] = [e for e in await _journal_entries(client) if e["source_ref"] == payout_id]
+    lines = {line["account_id"]: line for line in entry["lines"]}
+    assert lines[await _account_id(client, "6900")]["debit_cents"] == 1295000
+    assert lines[await _account_id(client, "1050")]["credit_cents"] == 1295000
+
+    # Refused later, at another rate: the reversal mirrors what was booked.
+    await deliver("web3.payout.failed", {"payout_id": payout_id, "kes_cents": 1, "reason": "x"}, 3)
+    [rev] = [e for e in await _journal_entries(client) if e["source_ref"] == f"{payout_id}:reversed"]
+    lines = {line["account_id"]: line for line in rev["lines"]}
+    assert lines[await _account_id(client, "1050")]["debit_cents"] == 1295000
+    assert lines[await _account_id(client, "6900")]["credit_cents"] == 1295000
 
 
 async def test_stock_counted_in_and_out_reach_the_books_at_cost(client, kernel_auth_header, principal):
