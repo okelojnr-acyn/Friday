@@ -356,6 +356,18 @@ func EventCounts(pool *pgxpool.Pool) func(ctx context.Context) (pending, stuck i
 	}
 }
 
+// DeliveryLag reports deliveries whose next try is due now and how long
+// the oldest has waited, so a stalled delivery loop shows in /health.
+func DeliveryLag(pool *pgxpool.Pool) DeliveryLagFunc {
+	return func(ctx context.Context) (int, int, error) {
+		var due, oldest int
+		err := pool.QueryRow(ctx, `
+			SELECT count(*), COALESCE(extract(epoch FROM now() - min(next_attempt_at)), 0)::int
+			FROM core.event_deliveries WHERE delivered_at IS NULL AND next_attempt_at <= now()`).Scan(&due, &oldest)
+		return due, oldest, err
+	}
+}
+
 // Rows that only matter for a short while, cleared hourly so tables don't
 // grow with every sign-in (RELIABILITY-PLAN retention, owner 2026-11-23).
 // Sales, the books and tax records are never cleared here.

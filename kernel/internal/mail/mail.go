@@ -35,14 +35,19 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-// Send delivers a plain-text email, or -- if SMTP_HOST was never set --
-// logs it to stdout instead. This is what makes local dev and CI work
-// with zero mail-server setup: the OTP code just shows up in the
-// kernel's own log output. A real deployment sets SMTP_HOST (and
-// friends) and gets real delivery with no code change on either side.
+// Send delivers a plain-text email. If SMTP_HOST was never set it logs
+// that nothing was sent, and with FRIDAY_DEV=1 (local dev, infra
+// docker-compose) prints the whole email, so the OTP code shows up in
+// the kernel's own log with zero mail-server setup. Without FRIDAY_DEV
+// the body stays out of the log: on a real server, sign-in codes in
+// the kernel log would let anyone who can read it sign in.
 func (m *Mailer) Send(to, subject, body string) error {
 	if m.host == "" {
-		log.Printf("[mail:dev] to=%s subject=%q\n%s", to, subject, body)
+		if os.Getenv("FRIDAY_DEV") == "1" {
+			log.Printf("[mail:dev] to=%s subject=%q\n%s", to, subject, body)
+		} else {
+			log.Printf("[mail:dev] not sent to %s (SMTP_HOST unset)", to)
+		}
 		return nil
 	}
 	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n\r\n%s\r\n", m.from, to, subject, body)

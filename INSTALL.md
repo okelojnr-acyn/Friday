@@ -244,8 +244,9 @@ set to wherever `web/` actually ends up being served from.
 
 Also set `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_FROM` (see
 `.env.example`) before calling this deployed — with `SMTP_HOST` unset,
-the kernel's passwordless-login OTP codes just get logged to stdout
-instead of emailed, which is correct for local dev but means nobody can
+the kernel's passwordless-login OTP codes are not emailed (the log only
+says "not sent"; the code itself is logged only with `FRIDAY_DEV=1`, for
+local dev), which means nobody can
 actually log in to a real deployment until these are set. Any SMTP relay
 works, including Resend's own SMTP endpoint (`smtp.resend.com`, user
 `resend`, password is a Resend API key) — no vendor-specific code on

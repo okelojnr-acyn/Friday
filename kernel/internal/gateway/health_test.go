@@ -70,3 +70,16 @@ func TestHealthReportsUnreachableAppAndKernelDB(t *testing.T) {
 		t.Fatalf("got %d %+v", code, rep)
 	}
 }
+
+func TestHealthReportsDeliveryLag(t *testing.T) {
+	t.Cleanup(func() { WithDeliveryLag(nil) })
+	_, rep := runHealth(t, nil, fakePinger{})
+	if rep.Deliveries != nil {
+		t.Fatalf("no lag func: want no field, got %+v", rep.Deliveries)
+	}
+	WithDeliveryLag(func(context.Context) (int, int, error) { return 3, 720, nil })
+	_, rep = runHealth(t, nil, fakePinger{})
+	if rep.Deliveries == nil || rep.Deliveries.Due != 3 || rep.Deliveries.OldestDueSeconds != 720 {
+		t.Fatalf("got %+v", rep.Deliveries)
+	}
+}

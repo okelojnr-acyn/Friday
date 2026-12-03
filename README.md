@@ -47,7 +47,7 @@ Run these from the repo root unless noted.
 ```
 cd kernel
 go build ./... && go vet ./...
-go run ./cmd/kernel
+FRIDAY_DEV=1 go run ./cmd/kernel   # FRIDAY_DEV=1: sign-in codes print to the log when SMTP_HOST is unset
 ```
 
 **An app (Python/FastAPI)** — same shape for `apps/crm`, `apps/invoicing`,
