@@ -291,7 +291,7 @@ export function AppsIntegrationsPage() {
                   <p style={{ margin: 0 }}>Friday gives {current.provider.label} its webhook address itself; nothing to paste.</p>
                 ) : null}
                 {current.provider.etims ? (
-                  <EtimsSection canEdit={canManage} />
+                  <EtimsSection canEdit={canManage} digitaxOnly />
                 ) : (
                   <ProviderEditor
                     key={current.key}
