@@ -20,7 +20,7 @@ from friday_common import (
     get_settings,
     resource,
 )
-from friday_common.integrations import IntegrationConfigUnavailable, PesapalProvider, ResendProvider, StripeProvider
+from friday_common.integrations import FlowError, IntegrationConfigUnavailable, PesapalProvider, ResendProvider, StripeProvider
 from friday_common.public import paid_page, webhook_url
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import selectinload
@@ -70,6 +70,7 @@ from friday_common.etims.kernel import automation_on, get_etims_config
 from . import etims_digitax
 from .etims_routes import receipt_etims
 from .etims_routes import router as etims_router
+from . import flow_pay
 from .paystack_pay import manual_tenders, refund_share
 from .paystack_pay import router as paystack_router
 from .paystack_pay import settle as settle_paystack
@@ -1039,6 +1040,53 @@ async def pay_with_pesapal(
     return PayWithPesapalOut(invoice_id=invoice.id, redirect_url=intent["redirect_url"])
 
 
+@pos_router.post("/sales/pay-with-flow", status_code=201)
+async def pay_with_flow(
+    body: dict,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("pos.sell")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Pay with USDC (or USDT) through the business's own Flow wallet: the
+    sale waits as "pending" while the customer pays the exact amount shown
+    (QR code, or address and amount), and becomes paid only when Flow says
+    so (flow_pay.settle_flow_sale, from the till's status poll). The receipt
+    stays in the business's currency; the coin amount and rate are kept."""
+    now = datetime.now(UTC)
+    lines_in = body.get("lines", [])
+    if not lines_in:
+        raise HTTPException(422, "sale must have at least one line")
+    coin = str(body.get("coin") or "USDC").upper()
+    network = str(body.get("network") or flow_pay.DEFAULT_NETWORK)
+    await flow_pay.flow_provider(principal.org_id)  # not connected: a clean 400 before any sale exists
+
+    invoice = Invoice(
+        org_id=uuid.UUID(principal.org_id),
+        number=f"POS-{now:%Y%m%d}-{uuid.uuid4().hex[:6].upper()}",
+        status="pending",
+        currency=body.get("currency", "USD"),
+        source="pos",
+        source_ref=body.get("client_sale_id"),
+        cashier_user_id=principal.user_id,
+        cashier_email=principal.email,
+        issued_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(invoice)
+    await session.flush()
+    charged_cents = await _apply_pos_sale_lines(session, principal, invoice, lines_in, body)
+    await session.commit()
+    try:
+        view = await flow_pay.open_request(invoice, charged_cents, principal.org_id, coin, network)
+    except HTTPException:
+        invoice.status = "void"
+        await session.commit()
+        raise
+    await session.commit()
+    return {"invoice_id": str(invoice.id), "charged_cents": charged_cents, "currency": invoice.currency, **view}
+
+
 @pos_router.post("/sales/pay-with-paystack", response_model=PaystackCheckoutOut, status_code=201)
 async def pay_with_paystack(
     body: dict,
@@ -1276,6 +1324,13 @@ async def get_pos_sale_status(
             await settle_paystack(session, principal.org_id, str(invoice.id), reference)
         except httpx.HTTPError as exc:
             logger.warning("paystack verify %s failed: %s", reference, exc)
+        invoice = await session.get(Invoice, invoice_id, populate_existing=True)
+    elif invoice.status == "pending" and invoice.flow_request_id and await _claim_verify(session, invoice):
+        # Ask Flow whether the exact amount arrived in the wallet.
+        try:
+            await flow_pay.settle_flow_sale(session, principal.org_id, invoice)
+        except (FlowError, HTTPException) as exc:
+            logger.warning("flow status %s failed: %s", invoice.flow_request_id, exc)
         invoice = await session.get(Invoice, invoice_id, populate_existing=True)
     elif invoice.status == "pending" and invoice.pesapal_tracking_id and await _claim_verify(session, invoice):
         # Same for Pesapal, so a sale settles even if its IPN is late or lost.

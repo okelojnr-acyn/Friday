@@ -33,6 +33,8 @@ PAYMENT_METHODS = {
     "mpesa": "06",  # mobile money
     "pesapal": "06",
     "airtel": "06",
+    # USDC through Flow has no code of its own in eTIMS: "other means of payment".
+    "flow": "07",
 }
 PAYMENT_OTHER = "07"
 

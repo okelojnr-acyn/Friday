@@ -40,13 +40,32 @@ export const startPaystackPosPayment = (sale: unknown) =>
     sale,
   );
 
+/** Pay with USDC through the business's Flow wallet: the sale waits as
+ * pending; the till shows the QR and exact amount, and pollPosSaleStatus
+ * asks Flow until the coins arrive (apps/invoicing/app/flow_pay.py). */
+export interface FlowTill {
+  invoice_id: string;
+  charged_cents: number;
+  /** Exactly what the customer sends (Flow's tagged amount). */
+  amount: string;
+  currency: string;
+  network: string;
+  address: string;
+  expires_at: string;
+  qr_svg: string;
+  /** Local currency per coin used for this sale. */
+  rate: string;
+}
+export const startFlowPosPayment = (sale: unknown) =>
+  api.post<FlowTill>("/api/invoicing/pos/sales/pay-with-flow", sale);
+
 /** A Paystack page for an invoice's balance, to send to the customer. */
 export const paystackInvoiceLink = (invoiceId: string) =>
   api.post<{ invoice_id: string; redirect_url: string }>(`/api/invoicing/invoices/${invoiceId}/paystack-link`);
 
 /** Every method a business or till can offer (kernel org settings and
  * invoicing's registers.py keep the same list). */
-export const PAYMENT_METHODS = ["cash", "mpesa", "card", "paystack", "pesapal"];
+export const PAYMENT_METHODS = ["cash", "mpesa", "card", "paystack", "pesapal", "flow"];
 
 export const PAYMENT_METHOD_LABEL: Record<string, string> = {
   cash: "Cash",
@@ -54,6 +73,7 @@ export const PAYMENT_METHOD_LABEL: Record<string, string> = {
   card: "Card on your PDQ",
   paystack: "Paystack (card, M-Pesa, bank)",
   pesapal: "Pesapal",
+  flow: "USDC (Flow)",
 };
 
 /** What a till offers: its own list, else the business's, else all. */
