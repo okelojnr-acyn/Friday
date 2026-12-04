@@ -169,6 +169,7 @@ export function StoreSettingsPage() {
         <a href={WEBSITE_IN_FRIDAY_HOST} target="_blank" rel="noopener noreferrer">
           Change layout, pages and wording in Friday Host
         </a>
+        . The name, colours, fonts and logo are the same in both places: change them here or there, and the other follows within a few minutes.
       </p>
       {oldKernel ? <div className="error-banner">Update Friday in Friday Host to save store settings.</div> : null}
       {error ? (
@@ -345,7 +346,8 @@ export function StoreSettingsPage() {
             <div className="card" style={{ overflow: "hidden" }}>
               <iframe
                 key={reloadSite}
-                src={siteUrl}
+                // ?embed=1: the site lets this screen (and no other site) show it in a frame.
+                src={`${siteUrl.replace(/\/$/, "")}/?embed=1`}
                 title="Your website"
                 loading="lazy"
                 sandbox="allow-scripts allow-same-origin"
