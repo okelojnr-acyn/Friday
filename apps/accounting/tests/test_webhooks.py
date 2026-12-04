@@ -673,3 +673,35 @@ async def test_rent_paid_to_a_landlord_is_money_out_once(client, kernel_auth_hea
     by_account = {line["account_id"]: line for line in entries[0]["lines"]}
     assert by_account[await _account_id(client, "5200")]["debit_cents"] == 5_175_001
     assert by_account[await _account_id(client, "1020")]["credit_cents"] == 5_175_001
+
+
+async def test_books_split_per_store(client, kernel_auth_header, principal):
+    shop_a, shop_b = str(uuid.uuid4()), str(uuid.uuid4())
+    for number, loc, subtotal in (("INV-A", shop_a, 10000), ("INV-B", shop_b, 4000), ("INV-C", None, 500)):
+        resp = await client.post(
+            "/internal/webhooks/invoice-paid",
+            headers=kernel_auth_header,
+            json={
+                "org_id": principal.org_id,
+                "payload": {
+                    "invoice_id": str(uuid.uuid4()),
+                    "invoice_number": number,
+                    "location_id": loc,
+                    "subtotal_cents": subtotal,
+                    "tax_cents": 0,
+                    "paid_amount_cents": subtotal,
+                    "lines": [],
+                },
+            },
+        )
+        assert resp.status_code == 204
+    from datetime import date, timedelta
+
+    span = {"start_date": str(date.today() - timedelta(days=2)), "end_date": str(date.today() + timedelta(days=2))}
+    one = (await client.get("/reports/profit-and-loss", params={**span, "location_id": shop_a})).json()
+    assert one["total_income_cents"] == 10000
+    whole = (await client.get("/reports/profit-and-loss", params=span)).json()
+    assert whole["total_income_cents"] == 14500
+    rows = {r["location_id"]: r for r in (await client.get("/reports/by-location", params=span)).json()}
+    assert rows[shop_a]["income_cents"] == 10000 and rows[shop_b]["net_income_cents"] == 4000
+    assert rows[None]["income_cents"] == 500

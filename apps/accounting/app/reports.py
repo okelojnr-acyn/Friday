@@ -46,6 +46,7 @@ async def _account_amounts(
     types: tuple[str, ...],
     start_date: date | None,
     end_date: date | None,
+    location_id: uuid.UUID | None = None,
 ) -> list[tuple[uuid.UUID, str, str, str, int, int]]:
     """(account_id, code, name, type, total_debit_cents, total_credit_cents)
     for every account of the given type(s) with at least one posted line
@@ -62,6 +63,8 @@ async def _account_amounts(
         conditions.append(JournalEntry.entry_date >= start_date)
     if end_date is not None:
         conditions.append(JournalEntry.entry_date <= end_date)
+    if location_id is not None:
+        conditions.append(JournalEntry.location_id == location_id)
 
     rows = await session.execute(
         select(
@@ -109,6 +112,7 @@ async def vat_ledger(
 async def profit_and_loss(
     start_date: date = Query(...),
     end_date: date = Query(...),
+    location_id: uuid.UUID | None = Query(None, description="One store's books only"),
     principal: Principal = Depends(get_current_principal),
     scope: Scope = Depends(require("books.read")),
     session: AsyncSession = Depends(get_org_session),
@@ -116,7 +120,7 @@ async def profit_and_loss(
     whole_business(scope)
     org_id = _org(principal)
     await ensure_default_accounts(session, org_id)
-    rows = await _account_amounts(session, org_id, ("income", "expense"), start_date, end_date)
+    rows = await _account_amounts(session, org_id, ("income", "expense"), start_date, end_date, location_id)
 
     income: list[ReportLineOut] = []
     expenses: list[ReportLineOut] = []
@@ -141,6 +145,49 @@ async def profit_and_loss(
         total_expenses_cents=total_expenses,
         net_income_cents=total_income - total_expenses,
     )
+
+
+@reports_router.get("/by-location")
+async def by_location(
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    principal: Principal = Depends(get_current_principal),
+    scope: Scope = Depends(require("books.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Income, expenses and net per store, for head office. Entries with no
+    store (manual, Guss, an unplaced till) come back under location_id null."""
+    whole_business(scope)
+    org_id = _org(principal)
+    rows = await session.execute(
+        select(
+            JournalEntry.location_id,
+            Account.type,
+            func.coalesce(func.sum(JournalLine.debit_cents), 0),
+            func.coalesce(func.sum(JournalLine.credit_cents), 0),
+        )
+        .where(
+            JournalLine.org_id == org_id,
+            JournalLine.account_id == Account.id,
+            JournalLine.journal_entry_id == JournalEntry.id,
+            JournalEntry.status == "posted",
+            Account.type.in_(("income", "expense")),
+            JournalEntry.entry_date >= start_date,
+            JournalEntry.entry_date <= end_date,
+        )
+        .group_by(JournalEntry.location_id, Account.type)
+    )
+    out: dict[str | None, dict[str, int]] = {}
+    for loc, type_, debit, credit in rows.all():
+        row = out.setdefault(str(loc) if loc else None, {"income_cents": 0, "expenses_cents": 0})
+        if type_ == "income":
+            row["income_cents"] += credit - debit
+        else:
+            row["expenses_cents"] += debit - credit
+    return [
+        {"location_id": loc, **v, "net_income_cents": v["income_cents"] - v["expenses_cents"]}
+        for loc, v in sorted(out.items(), key=lambda kv: (kv[0] is None, kv[0] or ""))
+    ]
 
 
 @reports_router.get("/balance-sheet", response_model=BalanceSheetOut)
