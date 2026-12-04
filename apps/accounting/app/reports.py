@@ -16,7 +16,7 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from friday_common import Principal, get_current_principal, get_org_session
-from friday_common.access import Scope, require, whole_business
+from friday_common.access import Scope, require, require_place, whole_business
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -117,7 +117,11 @@ async def profit_and_loss(
     scope: Scope = Depends(require("books.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
-    whole_business(scope)
+    # One store's books are open to whoever covers that store; the whole business's are not.
+    if location_id is not None:
+        require_place(scope, location_id, "that store")
+    else:
+        whole_business(scope)
     org_id = _org(principal)
     await ensure_default_accounts(session, org_id)
     rows = await _account_amounts(session, org_id, ("income", "expense"), start_date, end_date, location_id)
@@ -156,8 +160,8 @@ async def by_location(
     session: AsyncSession = Depends(get_org_session),
 ):
     """Income, expenses and net per store, for head office. Entries with no
-    store (manual, Guss, an unplaced till) come back under location_id null."""
-    whole_business(scope)
+    store (manual, Guss, an unplaced till) come back under location_id null.
+    A branch manager sees only the stores they cover."""
     org_id = _org(principal)
     rows = await session.execute(
         select(
@@ -179,6 +183,8 @@ async def by_location(
     )
     out: dict[str | None, dict[str, int]] = {}
     for loc, type_, debit, credit in rows.all():
+        if not scope.everywhere and (loc is None or not scope.allows_location(str(loc))):
+            continue
         row = out.setdefault(str(loc) if loc else None, {"income_cents": 0, "expenses_cents": 0})
         if type_ == "income":
             row["income_cents"] += credit - debit
