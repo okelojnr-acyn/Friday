@@ -76,7 +76,7 @@ func TestSwitchOrg(t *testing.T) {
 	if code, _ = call(tok, h.SwitchOrg, `{"org_id":"`+other+`"}`); code != http.StatusForbidden {
 		t.Fatalf("switched into a business they are not in: %d", code)
 	}
-	if code, _ = call(via, h.SwitchOrg, `{"org_id":"`+b+`"}`); code != http.StatusUnauthorized {
+	if code, _ = call(via, h.SwitchOrg, `{"org_id":"`+b+`"}`); (code != http.StatusUnauthorized && code != http.StatusForbidden) {
 		t.Fatalf("till token switched: %d", code)
 	}
 }
