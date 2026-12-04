@@ -6,6 +6,9 @@ import { Icon } from "./Icon";
 import { Avatar } from "./Avatar";
 import { FridayMark } from "./FridayMark";
 import { initials } from "./resource/fieldFormat";
+import { api } from "../lib/api";
+import { saveSession } from "../lib/session";
+import type { Session } from "../lib/types";
 
 interface TopBarProps {
   email: string;
@@ -71,6 +74,23 @@ function UserMenu({ email, role, onLogout }: TopBarProps) {
     };
   }, [open]);
 
+  // Other businesses this person belongs to (kernel GET /auth/orgs).
+  const [orgs, setOrgs] = useState<{ org_id: string; name: string; role: string; current: boolean }[]>([]);
+  const [switching, setSwitching] = useState(false);
+  useEffect(() => {
+    if (open) api.get<typeof orgs>("/auth/orgs").then(setOrgs).catch(() => setOrgs([]));
+  }, [open]);
+  const switchTo = async (orgId: string) => {
+    setSwitching(true);
+    try {
+      const r = await api.post<{ token: string; org_id: string; role: Session["role"]; email: string }>("/auth/switch-org", { org_id: orgId });
+      saveSession({ token: r.token, orgId: r.org_id, role: r.role, email: r.email });
+      window.location.assign("/"); // a clean start: every screen re-reads for the other business
+    } catch {
+      setSwitching(false);
+    }
+  };
+
   const admin = role === "owner" || role === "admin";
   return (
     <div className="user-menu" ref={box}>
@@ -93,6 +113,24 @@ function UserMenu({ email, role, onLogout }: TopBarProps) {
             <strong>{email}</strong>
             <span>{ROLE_WORDS[role] ?? role}</span>
           </div>
+          {orgs.length > 1 ? (
+            <div role="group" aria-label="Switch business">
+              {orgs.map((o) => (
+                <button
+                  key={o.org_id}
+                  type="button"
+                  className="user-menu-item"
+                  disabled={o.current || switching}
+                  aria-current={o.current ? "true" : undefined}
+                  onClick={() => switchTo(o.org_id)}
+                >
+                  <Icon name="apps" size={16} />
+                  {o.name}
+                  {o.current ? " (here)" : ""}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <Link to="/account" className="user-menu-item">
             <Icon name="key" size={16} />
             Your account: passkeys & devices

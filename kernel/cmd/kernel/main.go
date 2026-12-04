@@ -188,6 +188,8 @@ func main() {
 	mux.Handle("POST /auth/sessions/sign-out", requireAuth(http.HandlerFunc(issuer.Sessions.SignOutThis)))
 	mux.Handle("GET /auth/me", requireAuth(http.HandlerFunc(authHandlers.Me)))
 	mux.HandleFunc("POST /auth/refresh", authHandlers.Refresh)
+	mux.Handle("GET /auth/orgs", requireAuth(http.HandlerFunc(authHandlers.MyOrgs)))
+	mux.Handle("POST /auth/switch-org", requireAuth(http.HandlerFunc(authHandlers.SwitchOrg)))
 	mux.Handle("POST /auth/sso", requireAuth(http.HandlerFunc(authHandlers.SsoExchange)))
 	// Cashier PIN (plan section 11): trusted tills, PINs, lockout.
 	mux.HandleFunc("GET /auth/pos/cashiers", authHandlers.PosCashiers)
