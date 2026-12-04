@@ -41,11 +41,12 @@ export function ActionStatus({
   );
 }
 
-export type ToastTone = "ok" | "error";
+export type ToastTone = "ok" | "warn" | "error";
 interface ToastItem {
   id: number;
   text: string;
   tone: ToastTone;
+  title?: string | undefined;
 }
 
 let items: ToastItem[] = [];
@@ -61,9 +62,9 @@ export function dismissToast(id: number) {
 /** A short note at the bottom of the screen, for an action whose button
  * is gone once it's done (a closed form) or scrolled away. Successes
  * clear themselves; errors stay until closed. */
-export function toast(text: string, tone: ToastTone = "ok") {
+export function toast(text: string, tone: ToastTone = "ok", title?: string) {
   const id = nextId++;
-  items = [...items.slice(-2), { id, text, tone }];
+  items = [...items.slice(-2), { id, text, tone, title }];
   emit();
   if (tone === "ok") setTimeout(() => dismissToast(id), 4000);
   return id;
@@ -82,7 +83,10 @@ export function Toaster() {
     <div className="toasts" role="status" aria-live="polite">
       {list.map((t) => (
         <div key={t.id} className={`toast toast-${t.tone}`}>
-          <span>{t.tone === "ok" ? `✓ ${t.text}` : t.text}</span>
+          <span>
+            {t.title ? <strong className="toast-title">{t.title}</strong> : null}
+            {t.tone === "ok" ? `✓ ${t.text}` : t.text}
+          </span>
           <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => dismissToast(t.id)}>
             ×
           </button>

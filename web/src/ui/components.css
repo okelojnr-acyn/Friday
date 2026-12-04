@@ -3783,6 +3783,19 @@ button.flow-row:focus-visible { outline: 2px solid var(--accent); outline-offset
   color: #8f2620;
   border: 1px solid rgba(179, 52, 44, 0.4);
 }
+.toast-warn {
+  background: #fff4dc;
+  color: #6b4a00;
+  border: 1px solid rgba(176, 120, 0, 0.4);
+}
+.toast-error,
+.toast-warn {
+  border-left-width: 4px;
+}
+.toast-title {
+  display: block;
+  font-weight: 600;
+}
 .toast-close {
   border: 0;
   background: transparent;

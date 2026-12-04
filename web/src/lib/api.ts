@@ -7,6 +7,7 @@ import type { Session } from "./types";
 // and forwards the bearer token through unchanged.
 import { KERNEL_URL } from "./runtimeConfig";
 import { reportReachable, reportUnreachable } from "./connection";
+import { friendlyError, notifyFailure } from "./friendlyError";
 
 // Reads that get no answer try again quietly, so a short restart (an
 // Update, a deploy) is invisible. Writes never retry: no double sale.
@@ -67,6 +68,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       if (i >= retries.length) {
         reportUnreachable();
+        // Reads have the banner; a write that was lost deserves a word.
+        if (method !== "GET") notifyFailure(0);
         throw new ApiError(0, unreachableMessage(), { unreachable: true, path: path.split("?")[0] });
       }
       await wait(retries[i]!);
@@ -94,7 +97,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // body wasn't JSON (or was empty) -- fall back to statusText
     }
-    throw new ApiError(res.status, message);
+    // Server faults get plain words; the raw text stays in data.raw.
+    const friendly = friendlyError(res.status);
+    notifyFailure(res.status);
+    throw new ApiError(res.status, friendly?.text ?? message, friendly ? { raw: message } : {});
   }
 
   if (res.status === 204) return undefined as T;
