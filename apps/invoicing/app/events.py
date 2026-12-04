@@ -117,6 +117,8 @@ async def publish_invoice_paid(
             "customer_id": str(inv.customer_id) if inv.customer_id else None,
             "source": inv.source,
             "channel": inv.channel,
+            # Which store: Accounting books per store from it.
+            "location_id": str(inv.location_id) if inv.location_id else None,
             "currency": inv.currency,
             "subtotal_cents": subtotal_cents,
             "tax_cents": tax_cents,

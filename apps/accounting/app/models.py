@@ -62,6 +62,8 @@ class JournalEntry(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
     # The owner who let a pending (large manual) entry post.
     approved_by: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The store the sale was made in (kernel core.locations id), when known.
+    location_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 

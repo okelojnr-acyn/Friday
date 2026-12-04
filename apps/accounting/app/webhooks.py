@@ -49,6 +49,14 @@ MONEY_ACCOUNT = {
 }
 
 
+def _location(payload: dict) -> uuid.UUID | None:
+    """The store an event says it happened in; anything unparsable is "not set"."""
+    try:
+        return uuid.UUID(str(payload["location_id"])) if payload.get("location_id") else None
+    except ValueError:
+        return None
+
+
 async def _already_posted(session: AsyncSession, org_id: uuid.UUID, source: str, source_ref: str) -> bool:
     """Webhook delivery is at-least-once (kernel/internal/gateway/events.go's
     forward() doesn't dedupe), so every auto-posting webhook here must be
@@ -124,6 +132,7 @@ async def invoice_paid(body: dict, session: AsyncSession = Depends(get_session))
         number=_new_entry_number(now),
         entry_date=local_date(now, await business_tz(str(org_id))),
         memo=f"Invoice {payload.get('invoice_number', '')} paid",
+        location_id=_location(payload),
         source="invoicing",
         source_ref=posting_ref,
         status="posted",
@@ -347,6 +356,7 @@ async def pos_sale_cogs(body: dict, session: AsyncSession = Depends(get_session)
         number=_new_entry_number(now),
         entry_date=local_date(now, await business_tz(str(org_id))),
         memo=f"Cost of goods sold for {invoice_number}",
+        location_id=_location(payload),
         source="pos",
         source_ref=invoice_number,
         status="posted",
