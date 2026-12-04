@@ -40,3 +40,25 @@ async def test_who_reads_and_writes_the_books(client, as_principal, principal):
     as_principal(branch)
     pnl = await client.get("/reports/profit-and-loss", params={"start_date": "2026-11-01", "end_date": "2026-11-30"})
     assert pnl.status_code == 403  # whole business
+
+
+async def test_branch_manager_sees_only_their_store_books(client, as_principal, principal, kernel_auth_header):
+    import uuid
+    from datetime import date, timedelta
+
+    mine, theirs = str(uuid.uuid4()), str(uuid.uuid4())
+    for number, loc in (("INV-M", mine), ("INV-T", theirs)):
+        resp = await client.post(
+            "/internal/webhooks/invoice-paid",
+            headers=kernel_auth_header,
+            json={"org_id": principal.org_id, "payload": {"invoice_id": str(uuid.uuid4()), "invoice_number": number,
+                  "location_id": loc, "subtotal_cents": 1000, "tax_cents": 0, "paid_amount_cents": 1000, "lines": []}},
+        )
+        assert resp.status_code == 204
+    span = {"start_date": str(date.today() - timedelta(days=2)), "end_date": str(date.today() + timedelta(days=2))}
+    as_principal(replace(principal, role="branch_manager", locs=(mine,)))
+    assert (await client.get("/reports/profit-and-loss", params=span)).status_code == 403
+    assert (await client.get("/reports/profit-and-loss", params={**span, "location_id": theirs})).status_code == 403
+    assert (await client.get("/reports/profit-and-loss", params={**span, "location_id": mine})).json()["total_income_cents"] == 1000
+    rows = (await client.get("/reports/by-location", params=span)).json()
+    assert [r["location_id"] for r in rows] == [mine]
