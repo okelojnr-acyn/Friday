@@ -1,6 +1,7 @@
 import { localDay } from "../../lib/localTime";
 import { AppHint } from "../../shell/AppFrame";
 import { useEffect, useState } from "react";
+import { listLocations, type Location } from "../../lib/people";
 import { ApiError } from "../../lib/api";
 import {
   fetchAccountLedger,
@@ -8,6 +9,8 @@ import {
   fetchBalanceSheet,
   fetchCashFlow,
   fetchProfitAndLoss,
+  fetchByLocation,
+  type StoreResult,
   type Account,
   type BalanceSheet,
   type CashFlow,
@@ -50,6 +53,9 @@ export function ReportsPage() {
   const [asOfDate, setAsOfDate] = useState(today());
 
   const [pnl, setPnl] = useState<ProfitAndLoss | null>(null);
+  const [stores, setStores] = useState<StoreResult[]>([]);
+  const [places, setPlaces] = useState<Location[]>([]);
+  const [storeId, setStoreId] = useState("");
   const [balanceSheet, setBalanceSheet] = useState<BalanceSheet | null>(null);
   const [cashFlow, setCashFlow] = useState<CashFlow | null>(null);
 
@@ -71,7 +77,14 @@ export function ReportsPage() {
     setLoading(true);
     setError(null);
     try {
-      setPnl(await fetchProfitAndLoss(startDate, endDate));
+      setPnl(await fetchProfitAndLoss(startDate, endDate, storeId));
+      // Stores need the newer Accounting; the older one simply has none to show.
+      const [byStore, locs] = await Promise.all([
+        fetchByLocation(startDate, endDate).catch(() => [] as StoreResult[]),
+        listLocations().catch(() => [] as Location[]),
+      ]);
+      setStores(byStore);
+      setPlaces(locs);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not load the P&L report");
     } finally {
@@ -177,6 +190,18 @@ export function ReportsPage() {
             <FieldWrap label="End date">
               <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
             </FieldWrap>
+            {tab === "pnl" && stores.length > 0 ? (
+              <FieldWrap label="Store">
+                <Select value={storeId} onChange={(e) => setStoreId(e.target.value)}>
+                  <option value="">All stores</option>
+                  {places.filter((p) => stores.some((s) => s.location_id === p.id)).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </FieldWrap>
+            ) : null}
             <Button onClick={tab === "pnl" ? runPnl : runCashFlow} disabled={loading}>
               {loading ? "Loading..." : "Run"}
             </Button>
@@ -215,6 +240,34 @@ export function ReportsPage() {
           </div>
         </Card>
       )}
+
+      {tab === "pnl" && stores.length > 1 ? (
+        <Card style={{ marginBottom: 16 }}>
+          <div className="field-label" style={{ marginBottom: 8 }}>
+            Result by store
+          </div>
+          <table className="table" style={{ width: "100%" }}>
+            <thead>
+              <tr>
+                <th style={{ textAlign: "left" }}>Store</th>
+                <th style={{ textAlign: "right" }}>Income</th>
+                <th style={{ textAlign: "right" }}>Expenses</th>
+                <th style={{ textAlign: "right" }}>Net</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stores.map((s) => (
+                <tr key={s.location_id ?? "none"}>
+                  <td>{places.find((p) => p.id === s.location_id)?.name ?? "No store (manual, Guss, unplaced till)"}</td>
+                  <td style={{ textAlign: "right" }}>{fmt(s.income_cents)}</td>
+                  <td style={{ textAlign: "right" }}>{fmt(s.expenses_cents)}</td>
+                  <td style={{ textAlign: "right" }}>{fmt(s.net_income_cents)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      ) : null}
 
       {tab === "pnl" && pnl ? (
         <Card>

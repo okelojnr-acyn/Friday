@@ -65,8 +65,21 @@ export interface LedgerLine {
 
 export const fetchAccounts = () => api.get<Account[]>("/api/accounting/accounts");
 
-export const fetchProfitAndLoss = (startDate: string, endDate: string) =>
-  api.get<ProfitAndLoss>(`/api/accounting/reports/profit-and-loss?start_date=${startDate}&end_date=${endDate}`);
+export const fetchProfitAndLoss = (startDate: string, endDate: string, locationId = "") =>
+  api.get<ProfitAndLoss>(
+    `/api/accounting/reports/profit-and-loss?start_date=${startDate}&end_date=${endDate}${locationId ? `&location_id=${locationId}` : ""}`,
+  );
+
+export interface StoreResult {
+  location_id: string | null;
+  income_cents: number;
+  expenses_cents: number;
+  net_income_cents: number;
+}
+
+/** Per-store results. An Accounting from before 2026-12-04 has no such report: callers treat a failure as "no stores". */
+export const fetchByLocation = (startDate: string, endDate: string) =>
+  api.get<StoreResult[]>(`/api/accounting/reports/by-location?start_date=${startDate}&end_date=${endDate}`);
 
 export const fetchBalanceSheet = (asOfDate: string) =>
   api.get<BalanceSheet>(`/api/accounting/reports/balance-sheet?as_of_date=${asOfDate}`);
