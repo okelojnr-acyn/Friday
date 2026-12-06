@@ -1,0 +1,19 @@
+# Friday
+
+> Friday is the business system for Kenyan shops and chains: POS, CRM, stock, invoicing, accounting, staff and stores. Guss records sales by chat on WhatsApp or Telegram into the same records. Product pages: https://fridayhost.dev/friday
+
+## Product pages
+
+- [Friday overview](https://fridayhost.dev/friday)
+- [POS](https://fridayhost.dev/friday/pos)
+- [CRM](https://fridayhost.dev/friday/crm)
+- [Inventory](https://fridayhost.dev/friday/inventory)
+- [Accounting](https://fridayhost.dev/friday/accounting)
+- [Guss](https://fridayhost.dev/guss)
+
+## This app
+
+- [Sign in](https://friday.fridayhost.dev/login)
+- [Create a business account](https://friday.fridayhost.dev/register)
+
+The dashboard is for signed-in businesses and is not indexed.
