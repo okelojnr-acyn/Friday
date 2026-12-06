@@ -1,0 +1,8 @@
+# Friday's product pages live on the marketing site:
+# https://fridayhost.dev/friday
+User-agent: *
+Allow: /login
+Allow: /register
+Disallow: /
+
+Sitemap: https://friday.fridayhost.dev/sitemap.xml
