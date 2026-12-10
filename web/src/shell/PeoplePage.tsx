@@ -6,10 +6,12 @@ import { useAuth } from "../lib/auth";
 import {
   accessRules,
   createInvite,
+  getLimits,
   listInvites,
   listLocations,
   listPeople,
   PERM_LABEL,
+  PLAN_LIMIT_REASON,
   removePerson,
   revokeInvite,
   ROLE_BLURB,
@@ -17,9 +19,12 @@ import {
   RULE_LABEL,
   saveLocation,
   SCOPE_LABEL,
+  staffFull,
+  storesFull,
   updatePerson,
   type AccessRules,
   type Invite,
+  type Limits,
   type Location,
   type Person,
 } from "../lib/people";
@@ -63,6 +68,7 @@ export function PeoplePage() {
   const [people, setPeople] = useState<Person[] | null>(null);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
+  const [limits, setLimits] = useState<Limits | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Person | null>(null);
   const [inviting, setInviting] = useState(false);
@@ -77,6 +83,7 @@ export function PeoplePage() {
         setError(errText(err, "Could not load people"));
       });
     listLocations().then(setLocations).catch(() => {});
+    getLimits().then(setLimits).catch(() => {});
     if (isAdmin || isManager) listInvites().then(setInvites).catch(() => {});
   }
   useEffect(load, [isAdmin, isManager]);
@@ -102,11 +109,21 @@ export function PeoplePage() {
           <AppHint />
         </div>
         {isAdmin || isManager ? (
-          <Button variant="primary" onClick={() => setInviting(true)}>
+          <Button
+            variant="primary"
+            onClick={() => setInviting(true)}
+            disabled={staffFull(limits)}
+            aria-describedby={staffFull(limits) ? "plan-limit" : undefined}
+          >
             Invite someone
           </Button>
         ) : null}
       </div>
+      {staffFull(limits) && (isAdmin || isManager) ? (
+        <p id="plan-limit" className="field-label" style={{ margin: "0 0 12px" }}>
+          {PLAN_LIMIT_REASON}
+        </p>
+      ) : null}
       {error ? (
         <div className="error-banner" style={{ marginBottom: 12 }}>
           {error}
@@ -189,7 +206,13 @@ export function PeoplePage() {
         <InvitesTab invites={invites} canAct={isAdmin || isManager} onChanged={load} onError={setError} />
       ) : null}
       {tab === "locations" ? (
-        <LocationsTab locations={locations} canEdit={isAdmin} onChanged={load} onError={setError} />
+        <LocationsTab
+          locations={locations}
+          canEdit={isAdmin}
+          atStoreCap={storesFull(limits)}
+          onChanged={load}
+          onError={setError}
+        />
       ) : null}
       {tab === "roles" ? <RolesTab /> : null}
 
@@ -594,14 +617,17 @@ function InvitesTab({
   );
 }
 
-function LocationsTab({
+export function LocationsTab({
   locations,
   canEdit,
+  atStoreCap = false,
   onChanged,
   onError,
 }: {
   locations: Location[];
   canEdit: boolean;
+  /** Friday Cloud's one store is used: only other kinds can be added. */
+  atStoreCap?: boolean;
   onChanged: () => void;
   onError: (e: string) => void;
 }) {
@@ -647,10 +673,21 @@ function LocationsTab({
               <option value="other">Other</option>
             </Select>
           </FieldWrap>
-          <Button variant="primary" busy={busy} disabled={!name.trim()} onClick={add}>
+          <Button
+            variant="primary"
+            busy={busy}
+            disabled={!name.trim() || (atStoreCap && kind === "store")}
+            aria-describedby={atStoreCap && kind === "store" ? "store-limit" : undefined}
+            onClick={add}
+          >
             Add
           </Button>
         </div>
+      ) : null}
+      {canEdit && atStoreCap && kind === "store" ? (
+        <p id="store-limit" className="field-label" style={{ margin: 0 }}>
+          {PLAN_LIMIT_REASON}
+        </p>
       ) : null}
     </div>
   );

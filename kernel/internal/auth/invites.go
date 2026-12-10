@@ -48,6 +48,10 @@ func (h *Handlers) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID, err := h.joinOrg(ctx, req.Email, req.FullName, orgID, role)
+	if errors.Is(err, ErrPlanLimit) {
+		WritePlanLimit(w)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -98,6 +102,9 @@ func (h *Handlers) joinOrg(ctx context.Context, email, fullName, orgID, role str
 	}
 	defer tx.Rollback(ctx)
 
+	if full, err := StaffFull(ctx, tx, orgID, false, ""); err == nil && full {
+		return "", ErrPlanLimit
+	}
 	if err := tx.QueryRow(ctx,
 		`INSERT INTO core.users (email, full_name) VALUES ($1, $2) RETURNING id`,
 		email, fullName,
@@ -239,6 +246,10 @@ func (h *Handlers) PosVerifyCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID, err := h.joinOrg(ctx, req.Email, req.FullName, orgID, role)
+	if errors.Is(err, ErrPlanLimit) {
+		WritePlanLimit(w)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return

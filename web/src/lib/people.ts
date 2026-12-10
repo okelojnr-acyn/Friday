@@ -61,6 +61,20 @@ export const createInvite = (body: {
 }) => api.post<Invite>("/orgs/invites", body);
 export const revokeInvite = (id: string) => api.del<void>(`/orgs/invites/${id}`);
 
+/** Friday Cloud's caps (0 = none) and what is used. An older kernel has no
+ * /orgs/limits: the call fails and nothing is disabled. */
+export interface Limits {
+  max_stores: number;
+  max_staff: number;
+  stores: number;
+  staff: number;
+}
+export const getLimits = () => api.get<Limits>("/orgs/limits");
+export const PLAN_LIMIT_REASON =
+  "Friday Cloud is for one store and up to 10 staff. Move to your own server in Friday Host to add more.";
+export const staffFull = (l: Limits | null) => !!l && l.max_staff > 0 && l.staff >= l.max_staff;
+export const storesFull = (l: Limits | null) => !!l && l.max_stores > 0 && l.stores >= l.max_stores;
+
 export const listLocations = () => api.cached<Location[]>("/orgs/locations", LONG);
 export const saveLocation = (loc: Omit<Location, "id"> & { id?: string }) =>
   loc.id ? api.patch<Location>(`/orgs/locations/${loc.id}`, loc) : api.post<Location>("/orgs/locations", loc);
