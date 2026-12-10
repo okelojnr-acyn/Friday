@@ -67,6 +67,9 @@ func TestMoveOutAndInRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := setLimits(ctx, pool, orgID, 1, 10); err != nil { // Friday Cloud's caps
+		t.Fatal(err)
+	}
 	var bundle bytes.Buffer
 	if err := moveOut(ctx, pool, orgID, oldKey, moveKey, "test", &bundle); err != nil {
 		t.Fatal(err)
@@ -90,6 +93,11 @@ func TestMoveOutAndInRoundTrip(t *testing.T) {
 	}
 	if got != orgID || n < 2 {
 		t.Fatalf("moved in %s with %d rows", got, n)
+	}
+	var maxStores, maxStaff int
+	pool.QueryRow(ctx, `SELECT max_stores, max_staff FROM core.orgs WHERE id::text = $1`, orgID).Scan(&maxStores, &maxStaff)
+	if maxStores != 0 || maxStaff != 0 {
+		t.Fatalf("the plan caps followed the business to its own server: %d/%d", maxStores, maxStaff)
 	}
 	var role string
 	if err := pool.QueryRow(ctx, `SELECT m.role FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id::text = $1 AND u.email = $2`, orgID, email).Scan(&role); err != nil || role != "owner" {

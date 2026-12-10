@@ -139,6 +139,10 @@ func (h *Handlers) CreateInvite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "an account with that email already exists -- multi-org membership for an existing account isn't supported yet")
 		return
 	}
+	if full, err := StaffFull(ctx, h.Pool, c.OrgID, true, req.Email); err == nil && full {
+		WritePlanLimit(w)
+		return
+	}
 	// Locations and the boss must be this business's.
 	var okLocs int
 	if err := h.Pool.QueryRow(ctx,
@@ -327,6 +331,10 @@ func (h *Handlers) AcceptInviteLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if n := strings.TrimSpace(req.FullName); n != "" && len(n) <= 120 {
 		name = n
+	}
+	if full, err := StaffFull(ctx, tx, orgID, false, ""); err == nil && full {
+		WritePlanLimit(w)
+		return
 	}
 	var userID string
 	if err := tx.QueryRow(ctx, `INSERT INTO core.users (email, full_name) VALUES ($1, $2) RETURNING id::text`, email, name).Scan(&userID); err != nil {

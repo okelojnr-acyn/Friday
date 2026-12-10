@@ -64,6 +64,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "limits" {
+		if err := runLimits(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "move-out" || os.Args[1] == "move-in") {
 		run := runMoveOut
 		if os.Args[1] == "move-in" {
@@ -97,7 +103,7 @@ func main() {
 	// server on arguments it doesn't know hung CI for 20 minutes
 	// (2026-11-15); say what's wrong instead.
 	if len(os.Args) > 1 {
-		log.Fatalf("unknown command %q; commands: bootstrap, preset, suspend, etims-digitax, delete-org, move-out, move-in, export, dbcheck (no arguments starts the server)", strings.Join(os.Args[1:], " "))
+		log.Fatalf("unknown command %q; commands: bootstrap, preset, suspend, limits, etims-digitax, delete-org, move-out, move-in, export, dbcheck (no arguments starts the server)", strings.Join(os.Args[1:], " "))
 	}
 	ctx := context.Background()
 
@@ -281,6 +287,7 @@ func main() {
 	mux.Handle("PATCH /orgs/members/{user_id}", requireAuth(http.HandlerFunc(people.UpdatePerson)))
 	mux.Handle("GET /orgs/me/permissions", requireAuth(http.HandlerFunc(people.MyPermissions)))
 	mux.Handle("GET /orgs/access/rules", requireAuth(http.HandlerFunc(people.AccessRules)))
+	mux.Handle("GET /orgs/limits", requireAuth(http.HandlerFunc(people.Limits)))
 	mux.Handle("GET /orgs/locations", requireAuth(http.HandlerFunc(people.Locations)))
 	mux.Handle("POST /orgs/locations", requireAuth(http.HandlerFunc(people.SaveLocation)))
 	mux.Handle("PATCH /orgs/locations/{id}", requireAuth(http.HandlerFunc(people.SaveLocation)))

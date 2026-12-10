@@ -391,6 +391,10 @@ func moveIn(ctx context.Context, pool *pgxpool.Pool, bundle []byte, moveKey, own
 	if err := insert("core", "orgs", pending[[2]string{"core", "orgs"}]); err != nil {
 		return "", 0, fmt.Errorf("the business: %w", err)
 	}
+	// Friday Cloud's plan caps (kernel limits) don't follow it to its own server.
+	if _, err := tx.Exec(ctx, `UPDATE core.orgs SET max_stores = 0, max_staff = 0 WHERE id::text = $1`, man.OrgID); err != nil {
+		return "", 0, err
+	}
 	for _, raw := range pending[[2]string{"core", "users"}] {
 		var u struct {
 			ID    string `json:"id"`

@@ -170,6 +170,12 @@ func (p *People) SaveLocation(w http.ResponseWriter, r *http.Request) {
 		peopleError(w, http.StatusBadRequest, "a location needs a name (up to 80 characters) and a kind: store, warehouse, office or other")
 		return
 	}
+	if req.Kind == "store" {
+		if full, err := auth.StoresFull(r.Context(), p.Pool, c.OrgID, r.PathValue("id")); err == nil && full {
+			auth.WritePlanLimit(w)
+			return
+		}
+	}
 	var id string
 	var err error
 	if r.PathValue("id") == "" {
@@ -191,6 +197,22 @@ func (p *People) SaveLocation(w http.ResponseWriter, r *http.Request) {
 	}
 	req.ID = id
 	peopleJSON(w, http.StatusOK, req)
+}
+
+// Limits (GET /orgs/limits): Friday Cloud's caps and what is used, so the
+// web can disable "add a store" and "invite" with the reason. 0 = no cap.
+func (p *People) Limits(w http.ResponseWriter, r *http.Request) {
+	c, ok := auth.FromContext(r.Context())
+	if !ok {
+		peopleError(w, http.StatusUnauthorized, "missing or invalid token")
+		return
+	}
+	l, err := auth.OrgLimits(r.Context(), p.Pool, c.OrgID)
+	if err != nil {
+		peopleError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	peopleJSON(w, http.StatusOK, l)
 }
 
 type personUpdate struct {
