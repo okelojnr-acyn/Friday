@@ -254,7 +254,7 @@ export const PROVIDERS: ProviderDescriptor[] = [
     needsApi: "/api/web3/wallets/provider",
     fields: [
       { key: "api_key", label: "Business API key", secret: true, placeholder: "pk_live_…" },
-      { key: "base_url", label: "API address (optional)", placeholder: "https://api.truebell.io" },
+      { key: "base_url", label: "API address (optional)", placeholder: "https://wallet-api.fridayhost.dev" },
     ],
   },
   {

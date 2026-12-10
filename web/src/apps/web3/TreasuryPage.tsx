@@ -24,7 +24,7 @@ import { NetworkIcon, TokenIcon, byNetworkPriority, networkName, tokenName } fro
 import { PayManyModal, ReceiveModal, SendModal } from "./TreasuryActions";
 
 // Where the owner turns automatic payouts on and sets the limits.
-const FLOW_BUSINESS_PAYOUTS_URL = "https://business.truebell.io/api-keys/manage";
+const FLOW_BUSINESS_PAYOUTS_URL = "https://business.wallet.fridayhost.dev/api-keys/manage";
 const DOLLAR_COINS = ["USDC", "USDT", "PYUSD"];
 const HIDE_KEY = "friday.web3.hideBalance";
 

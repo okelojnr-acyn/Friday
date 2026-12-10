@@ -277,7 +277,7 @@ wallet.
   `send`, `send/:id`, `payment-requests` (+ `/:id`, `/:id/cancel`),
   `prices` (USD; KES derived from CoinGecko's exchange rates).
 - Config: `api_key` (`pk_live_...`), optional `base_url` (default
-  `https://api.truebell.io`).
+  `https://wallet-api.fridayhost.dev`).
 - What it does in Friday:
   - **Treasury** (`apps/web3`): balances on every Flow network (Ethereum
     first); **Receive**: the address with a QR (`GET /wallets/receive`),
