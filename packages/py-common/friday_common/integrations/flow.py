@@ -18,7 +18,7 @@ import httpx
 
 from .base import WalletProvider
 
-DEFAULT_BASE_URL = "https://api.truebell.io"
+DEFAULT_BASE_URL = "https://wallet-api.fridayhost.dev"
 PREFIX = "/api/v1/business"
 # Each network's USDC and native coin: two /balance calls per network keeps a
 # refresh well inside Flow's 60-requests-per-5-minutes limit.

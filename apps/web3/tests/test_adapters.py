@@ -57,7 +57,7 @@ async def test_flow_reads_real_wallet_balances_from_the_business_api(monkeypatch
         ],
     }
     assert [b["currency"] for b in (await p.get_balance(network="solana"))["balances"]] == ["SOL"]
-    assert str(seen[0].url).startswith("https://api.truebell.io/api/v1/business/")
+    assert str(seen[0].url).startswith("https://wallet-api.fridayhost.dev/api/v1/business/")
     assert not any("/partners/" in str(r.url) for r in seen)
 
 
