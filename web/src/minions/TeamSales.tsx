@@ -60,12 +60,15 @@ export function TeamSales({ mine = false }: { mine?: boolean }) {
     const [me] = people;
     if (!me.sales && !me.target_cents) return null;
     return (
-      <section aria-label="My sales this month">
+      <section aria-label="My sales this month" className="minions-salescard">
         <h2 className="minions-group">My sales this month</h2>
-        <p className="minions-row-title">
-          {formatMoney(me.sold_cents, { whole: true })}
-          {me.target_cents ? ` of ${formatMoney(me.target_cents, { whole: true })} (${pct(me.sold_cents, me.target_cents)}%)` : ""}
-        </p>
+        <p className="minions-salescard-amount">{formatMoney(me.sold_cents, { whole: true })}</p>
+        {me.target_cents ? (
+          <p className="field-label">
+            of {formatMoney(me.target_cents, { whole: true })} target{" "}
+            <span className="minions-chip approved">{pct(me.sold_cents, me.target_cents)}%</span>
+          </p>
+        ) : null}
         <Bar sold={me.sold_cents} target={me.target_cents} />
       </section>
     );

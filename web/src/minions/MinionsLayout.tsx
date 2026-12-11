@@ -47,7 +47,9 @@ function tabsFor(me: MyPermissions | null): Tab[] {
   );
   if (me?.rules["claims.approve"])
     tabs.push({ to: "/team", icon: "users", label: "Team" });
-  tabs.push({ to: "/me", icon: "user", label: "Me" });
+  // Me gets a tab only while there's room (under five); the avatar in the
+  // top bar always opens it, so a manager-cashier-driver's bar stays at six.
+  if (tabs.length < 5) tabs.push({ to: "/me", icon: "user", label: "Me" });
   return tabs;
 }
 

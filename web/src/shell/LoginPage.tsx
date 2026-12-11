@@ -1,104 +1,24 @@
-import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
-import { markSignedInNow } from "../lib/session";
 import { useDemoRoles } from "../lib/demo";
-import { useAuth } from "../lib/auth";
-import { ApiError } from "../lib/api";
 import { Button } from "../ui/Button";
 import { FieldWrap, Input } from "../ui/Field";
 import { Card } from "../ui/Card";
 import { Icon } from "../ui/Icon";
+import { useLoginFlow } from "./useLoginFlow";
 
 /** Passwordless throughout, matching Acyn Wallet's model: a passkey is
  * the primary path (usernameless -- the browser's own picker decides
  * which account, no email prompt), an emailed one-time code is the only
- * fallback. No password field anywhere. */
+ * fallback. No password field anywhere. The steps live in useLoginFlow,
+ * shared with Minions' own sign-in screen. */
 export function LoginPage() {
-  const { loginWithPasskey, requestLoginCode, verifyCode, addPasskey, loginToDemo } = useAuth();
   const demo = useDemoRoles();
   const navigate = useNavigate();
-
-  const [mode, setMode] = useState<"passkey" | "code-email" | "code-entry" | "add-passkey">(
-    browserSupportsWebAuthn() ? "passkey" : "code-email",
-  );
-  const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  async function onDemo(as: string) {
-    setError(null);
-    setSubmitting(true);
-    try {
-      await loginToDemo(as);
-      markSignedInNow(); // on the till, this was the clock-in
-      navigate("/");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't open the demo; try again");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function onPasskeyLogin() {
-    setError(null);
-    setSubmitting(true);
-    try {
-      await loginWithPasskey();
-      markSignedInNow();
-      navigate("/");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not sign in with that passkey");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function onRequestCode(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setSubmitting(true);
-    try {
-      await requestLoginCode(email);
-      setMode("code-entry");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not send a code");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function onVerifyCode(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setSubmitting(true);
-    try {
-      await verifyCode(email, code);
-      markSignedInNow();
-      // Signed in with a code: no passkey for this address on this device
-      // (a new phone, or this Friday moved to a new domain). Offer one.
-      if (browserSupportsWebAuthn()) setMode("add-passkey");
-      else navigate("/");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Invalid or expired code");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function onAddPasskey() {
-    setError(null);
-    setSubmitting(true);
-    try {
-      await addPasskey();
-      navigate("/");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add a passkey");
-    } finally {
-      setSubmitting(false);
-    }
-  }
+  const {
+    mode, setMode, email, setEmail, code, setCode, error, submitting,
+    onDemo, onPasskeyLogin, onRequestCode, onVerifyCode, onAddPasskey,
+  } = useLoginFlow();
 
   return (
     <div style={{ display: "flex", justifyContent: "center", paddingTop: "12vh" }}>
