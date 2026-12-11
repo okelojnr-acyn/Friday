@@ -24,6 +24,7 @@ import { getReferenceOptions } from "../lib/referenceCache";
 import { PickList, type PickOption } from "../ui/PickList";
 import { Button } from "../ui/Button";
 import { FieldWrap, Input } from "../ui/Field";
+import { Icon } from "../ui/Icon";
 import { formatMoney, useOrgSettings } from "../lib/orgSettings";
 
 const errorText = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
@@ -42,6 +43,8 @@ export function ExpenseClaimsPage() {
   }, []);
 
   const replace = (c: ExpenseClaim) => setClaims((cur) => (cur ?? []).map((x) => (x.id === c.id ? c : x)));
+  // The form opens as its own sheet: the page leads with where your money is.
+  const [composing, setComposing] = useState(false);
 
   return (
     <div className="page minions-page">
@@ -52,7 +55,24 @@ export function ExpenseClaimsPage() {
         </div>
       ) : null}
 
-      <NewClaim onSent={(c) => setClaims((cur) => [c, ...(cur ?? [])])} onError={setError} />
+      {claims && claims.length ? <ClaimTotals claims={claims} /> : null}
+      <button type="button" className="minions-launch" onClick={() => setComposing(true)}>
+        <span className="minions-launch-icon" aria-hidden="true">
+          <Icon name="receipt" size={22} />
+        </span>
+        <span className="minions-launch-text">
+          <strong>New claim</strong>
+          <span>Snap the receipt, say what it was for.</span>
+        </span>
+        <Icon name="plus" size={20} />
+      </button>
+      {composing ? (
+        <NewClaim
+          onSent={(c) => (setClaims((cur) => [c, ...(cur ?? [])]), setComposing(false))}
+          onError={setError}
+          onClose={() => setComposing(false)}
+        />
+      ) : null}
       <AskFirst />
       <PettyCash />
 
@@ -77,7 +97,36 @@ export function ExpenseClaimsPage() {
   );
 }
 
-function NewClaim({ onSent, onError }: { onSent: (c: ExpenseClaim) => void; onError: (m: string | null) => void }) {
+/** Waiting for a decision, and approved but not yet paid back: the two sums
+ * a person checks the Claims tab for. */
+function ClaimTotals({ claims }: { claims: ExpenseClaim[] }) {
+  const sum = (f: (c: ExpenseClaim) => boolean) => claims.filter(f).reduce((n, c) => n + c.amount_cents, 0);
+  const currency = claims[0]!.currency;
+  const waiting = sum((c) => c.status === "submitted" || c.status === "processing");
+  const owed = sum((c) => c.status === "approved" && c.reimburse !== false);
+  return (
+    <div className="minions-totals">
+      <div>
+        <span>Waiting for approval</span>
+        <strong>{formatMoney(waiting, { currency, whole: true })}</strong>
+      </div>
+      <div className="owed">
+        <span>To be paid to you</span>
+        <strong>{formatMoney(owed, { currency, whole: true })}</strong>
+      </div>
+    </div>
+  );
+}
+
+function NewClaim({
+  onSent,
+  onError,
+  onClose,
+}: {
+  onSent: (c: ExpenseClaim) => void;
+  onError: (m: string | null) => void;
+  onClose: () => void;
+}) {
   const { currency } = useOrgSettings();
   const [photo, setPhoto] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -114,6 +163,18 @@ function NewClaim({ onSent, onError }: { onSent: (c: ExpenseClaim) => void; onEr
       .then(setFloats)
       .catch(() => {});
   }, []);
+
+  // A sheet: Escape closes it, and the page behind doesn't scroll.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    const was = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = was;
+    };
+  }, [onClose]);
 
   useEffect(() => {
     if (!photo) {
@@ -190,9 +251,24 @@ function NewClaim({ onSent, onError }: { onSent: (c: ExpenseClaim) => void; onEr
   }
 
   return (
-    <form className="minions-newclaim" onSubmit={send} aria-label="New claim">
+    <div className="minions-sheet" role="dialog" aria-modal="true" aria-labelledby="newclaim-title">
+    <form className="minions-newclaim" onSubmit={send}>
+      <header className="minions-sheet-head">
+        <h2 id="newclaim-title">New claim</h2>
+        <button type="button" className="minions-sheet-close" onClick={onClose} aria-label="Close">
+          <Icon name="close" size={20} />
+        </button>
+      </header>
+      <h3 className="minions-part">The receipt</h3>
       <label className={`minions-camera${preview ? " has-photo" : ""}`}>
-        {preview ? <img src={preview} alt="Receipt you're attaching" /> : <span>Take a photo of the receipt</span>}
+        {preview ? (
+          <img src={preview} alt="Receipt you're attaching" />
+        ) : (
+          <span className="minions-camera-empty">
+            <Icon name="upload" size={26} />
+            Take a photo of the receipt
+          </span>
+        )}
         <input
           key={photoKey}
           type="file"
@@ -215,6 +291,7 @@ function NewClaim({ onSent, onError }: { onSent: (c: ExpenseClaim) => void; onEr
           <Input value={reason} maxLength={200} placeholder="e.g. Boda boda, no receipt given" onChange={(e) => setReason(e.target.value)} />
         </FieldWrap>
       ) : null}
+      <h3 className="minions-part">What it was</h3>
       <FieldWrap label="What you bought" required>
         <Input
           value={description}
@@ -286,6 +363,7 @@ function NewClaim({ onSent, onError }: { onSent: (c: ExpenseClaim) => void; onEr
           options={CATEGORIES.map(([value, label]) => ({ value, label }))}
         />
       </FieldWrap>
+      <h3 className="minions-part">How it was paid</h3>
       <fieldset className="minions-choice">
         <legend>Whose money paid?</legend>
         <button type="button" aria-pressed={whoPaid === "own"} onClick={() => setWhoPaid("own")}>
@@ -316,10 +394,13 @@ function NewClaim({ onSent, onError }: { onSent: (c: ExpenseClaim) => void; onEr
           {problem}
         </p>
       ) : null}
-      <Button type="submit" variant="primary" disabled={sending}>
-        {sending ? "Sending…" : "Send claim"}
-      </Button>
+      <div className="minions-sheet-foot">
+        <Button type="submit" variant="primary" disabled={sending}>
+          {sending ? "Sending…" : "Send claim"}
+        </Button>
+      </div>
     </form>
+    </div>
   );
 }
 
@@ -329,6 +410,15 @@ function steps(c: ExpenseClaim): { labels: string[]; at: number } {
   const at = c.status === "paid" ? 2 : c.status === "approved" ? (c.reimburse === false ? 2 : 1) : 0;
   return { labels: ["Sent", "Approved", last], at };
 }
+
+const STATUS_LABEL: Record<string, string> = {
+  submitted: "Waiting",
+  processing: "Paying",
+  approved: "Approved",
+  paid: "Paid",
+  rejected: "Rejected",
+  withdrawn: "Taken back",
+};
 
 const PAID_BY: Record<string, string> = {
   mpesa: "by M-Pesa",
@@ -381,11 +471,13 @@ function ClaimRow({
   return (
     <li className="minions-row minions-claimrow">
       <div className="minions-row-main">
-        <span className="minions-row-title">
-          {formatMoney(c.amount_cents, { currency: c.currency })} for {c.description}
-        </span>
-        <span className="field-label">
-          {new Date(c.submitted_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })},{" "}
+        <div className="minions-claimtop">
+          <span className="minions-row-title">{c.description}</span>
+          <span className="minions-amount">{formatMoney(c.amount_cents, { currency: c.currency })}</span>
+        </div>
+        <span className="field-label minions-meta">
+          <span className={`minions-chip ${c.status}`}>{STATUS_LABEL[c.status] ?? c.status}</span>
+          {new Date(c.submitted_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })} ·{" "}
           {c.reimburse === false ? "the business paid" : "to pay you back"}
         </span>
 

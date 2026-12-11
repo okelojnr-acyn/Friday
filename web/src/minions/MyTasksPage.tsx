@@ -164,7 +164,7 @@ export function MyTasksPage() {
             <h2
               className={`minions-group${key === "overdue" ? " danger" : ""}`}
             >
-              {label}
+              {label} <span className="minions-count">{rows.length}</span>
             </h2>
             <ul className="minions-rows">
               {rows.map((t) => {
@@ -172,8 +172,9 @@ export function MyTasksPage() {
                 return (
                   <li
                     key={t.id}
-                    className={`minions-row${t.status === "done" ? " done" : ""}`}
+                    className={`minions-row${t.status === "done" ? " done" : ""}${key === "overdue" ? " overdue" : ""}`}
                   >
+                    <span className={`minions-status ${String(t.status)}`} aria-hidden="true" />
                     <div className="minions-row-main">
                       <span className="minions-row-title">
                         {String(t.title)}
@@ -196,8 +197,7 @@ export function MyTasksPage() {
                           ? `${t.due_at || t.status === "in_progress" ? ", " : ""}from ${String(t.assigned_by_name)}`
                           : null}
                         {t.priority === "high" || t.priority === "urgent" ? (
-                          <span className="minions-flag">
-                            {" "}
+                          <span className="minions-chip rejected">
                             {String(t.priority)} priority
                           </span>
                         ) : null}

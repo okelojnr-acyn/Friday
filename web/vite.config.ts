@@ -110,15 +110,20 @@ export default defineConfig({
         name: "Friday Minions",
         short_name: "Minions",
         description: "My Tasks, Expense Claims, Payroll, and Wallet -- the employee side of Friday.",
-        theme_color: "#e07a35",
-        background_color: "#ffffff",
+        // Splash: the dark tile colour around the icon; title bar: the app header (--bg).
+        id: "/minions/",
+        theme_color: "#f1efe8",
+        background_color: "#0a0a0a",
         display: "standalone",
+        orientation: "portrait",
         // The installed app opens the staff app, never Friday's admin home.
         start_url: "/minions/",
         scope: "/minions/",
         icons: [
-          { src: "/minions-icon-192.png", sizes: "192x192", type: "image/png" },
-          { src: "/minions-icon-512.png", sizes: "512x512", type: "image/png" },
+          { src: "/minions-icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "/minions-icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          // Full-bleed, mark inside the 80% safe circle: Android crops it to its shape.
+          { src: "/minions-icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
       },
     }),
