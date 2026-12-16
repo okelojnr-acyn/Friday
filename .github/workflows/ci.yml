@@ -241,6 +241,13 @@ jobs:
             echo "KERNEL_EVENTS_TOKEN=$(openssl rand -hex 32)"
           } > .env
       - run: docker compose -f compose.yml --env-file .env config -q
+      # Some runner images start with something on 80/443 (deploy-smoke failed
+      # "address already in use" on 2 of 3 main runs, 2026-12-16): show it, free it.
+      - name: Ports 80 and 443 are free
+        run: |
+          sudo ss -ltnup '( sport = :80 or sport = :443 )' || true
+          sudo fuser -k -n tcp 80 443 || true
+          sudo fuser -k -n udp 443 || true
       - run: docker compose -f compose.yml --env-file .env up -d
       - name: Every service healthy
         run: |
