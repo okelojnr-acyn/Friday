@@ -8,6 +8,7 @@ import {
 import { ApiError } from "./api";
 import { clearSession, loadSession, saveSession } from "./session";
 import { pinLogin } from "./posPin";
+import { rememberPasskeyOnDevice } from "./passkeyDevice";
 import type { Session } from "./types";
 
 import { KERNEL_URL } from "./runtimeConfig";
@@ -84,8 +85,10 @@ interface AuthContextValue {
    * PosVerifyCode. */
   verifyPosCode: (email: string, code: string, fullName: string) => Promise<string>;
   /** Usernameless passkey login -- the browser's own passkey picker
-   * decides which account, no email prompt at all. */
-  loginWithPasskey: () => Promise<void>;
+   * decides which account, no email prompt at all. `autofill` waits for
+   * the person to pick a passkey from the email field's suggestions
+   * (WebAuthn conditional mediation) instead of opening a prompt. */
+  loginWithPasskey: (opts?: { autofill?: boolean }) => Promise<void>;
   /** The demo Friday only: in as one of the demo business's people. */
   loginToDemo: (as: string) => Promise<void>;
   /** Adds a passkey to the *current* session's account (call right
@@ -184,12 +187,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applyAuthResponse],
   );
 
-  const loginWithPasskey = useCallback(async () => {
+  const loginWithPasskey = useCallback(async (opts?: { autofill?: boolean }) => {
     const { session_id, publicKey } = await kernelPost<{
       session_id: string;
       publicKey: PublicKeyCredentialRequestOptionsJSON;
     }>("/auth/passkey/login-options");
-    const responseJSON = await startAuthentication({ optionsJSON: publicKey });
+    const responseJSON = await startAuthentication({ optionsJSON: publicKey, useBrowserAutofill: opts?.autofill ?? false });
     let resp: AuthResponse;
     try {
       resp = await kernelFetch<AuthResponse>(`/auth/passkey/login-verify?session_id=${session_id}`, {
@@ -210,6 +213,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       throw err;
     }
+    rememberPasskeyOnDevice(resp.email);
     applyAuthResponse(resp);
   }, [applyAuthResponse]);
 
@@ -230,6 +234,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         headers: authHeader,
         body: JSON.stringify(responseJSON),
       });
+      // Someone else's token (the till's clock-in) says nothing about the
+      // person signed in on this device.
+      if (!opts?.token && session?.email) rememberPasskeyOnDevice(session.email);
     },
     [session],
   );
