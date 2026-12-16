@@ -7,8 +7,7 @@ import { Avatar } from "./Avatar";
 import { FridayMark } from "./FridayMark";
 import { initials } from "./resource/fieldFormat";
 import { api } from "../lib/api";
-import { saveSession } from "../lib/session";
-import type { Session } from "../lib/types";
+import { switchBusiness } from "../lib/businesses";
 
 interface TopBarProps {
   email: string;
@@ -83,9 +82,7 @@ function UserMenu({ email, role, onLogout }: TopBarProps) {
   const switchTo = async (orgId: string) => {
     setSwitching(true);
     try {
-      const r = await api.post<{ token: string; org_id: string; role: Session["role"]; email: string }>("/auth/switch-org", { org_id: orgId });
-      saveSession({ token: r.token, orgId: r.org_id, role: r.role, email: r.email });
-      window.location.assign("/"); // a clean start: every screen re-reads for the other business
+      await switchBusiness(orgId, "/"); // a clean start: every screen re-reads for the other business
     } catch {
       setSwitching(false);
     }

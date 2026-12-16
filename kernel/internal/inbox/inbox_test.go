@@ -140,6 +140,27 @@ func TestInboxDeliverListRead(t *testing.T) {
 	if read(lead, `{"ids": [`+jsonInt(l.Items[0].ID)+`]}`) != http.StatusNoContent || list(lead).Unread != 0 {
 		t.Fatal("read")
 	}
+
+	// The owner also runs a restaurant: there, the bell says Duka has 1 unread.
+	var second string
+	if err := pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug) VALUES ('Duka Restaurant', 'dr-' || gen_random_uuid()) RETURNING id::text`).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO core.memberships (org_id, user_id, role) VALUES ($1, $2, 'owner')`, second, owner); err != nil {
+		t.Fatal(err)
+	}
+	var there struct {
+		Unread int        `json:"unread"`
+		Others []otherOrg `json:"other_businesses"`
+	}
+	req := httptest.NewRequest("GET", "/me/notifications", nil).WithContext(
+		auth.WithClaims(ctx, &auth.Claims{OrgID: second, RegisteredClaims: jwt.RegisteredClaims{Subject: owner}}))
+	rec := httptest.NewRecorder()
+	in.List(rec, req)
+	json.Unmarshal(rec.Body.Bytes(), &there)
+	if there.Unread != 0 || len(there.Others) != 1 || there.Others[0].OrgID != orgID || there.Others[0].Name != "Duka" || there.Others[0].Unread != 1 {
+		t.Fatalf("the other business: %s", rec.Body)
+	}
 }
 
 func jsonInt(n int64) string { b, _ := json.Marshal(n); return string(b) }
