@@ -166,3 +166,16 @@ async def test_a_360_tour_link_is_https_only_and_reaches_the_website(client, pri
     as_principal(replace(principal, role="shop", via="shop"))
     shown = [x for x in (await client.get("/shop/listings")).json() if x["id"] == unit["id"]]
     assert shown[0]["tour_url"] == "https://my.matterport.com/show/?m=abc"
+
+
+async def test_mistakes_can_be_removed_but_history_stays(client):
+    b = (await client.post("/properties", json={"name": "Typo Cout"})).json()
+    assert (await client.patch(f"/properties/{b['id']}", json={"name": "Typo Court", "area": "Lavington"})).json()["name"] == "Typo Court"
+    spare = (await client.post("/units", json={"property_id": b["id"], "label": "X1"})).json()
+    let = (await client.post("/units", json={"property_id": b["id"], "label": "X2", "rent_cents": 100_000})).json()
+    lease = (await client.post(f"/units/{let['id']}/let", json=LET)).json()
+    await client.post(f"/leases/{lease['id']}/end", json={})
+    assert (await client.delete(f"/properties/{b['id']}")).status_code == 409  # units first
+    assert (await client.delete(f"/units/{let['id']}")).status_code == 409  # it was let: history stays
+    assert (await client.delete(f"/units/{spare['id']}")).status_code == 204
+    assert [u["label"] for u in (await client.get("/units")).json() if u["property_id"] == b["id"]] == ["X2"]

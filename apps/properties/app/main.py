@@ -254,6 +254,39 @@ async def add_property(
     return {"id": str(prop.id), "name": prop.name, "area": prop.area}
 
 
+@router.patch("/properties/{property_id}")
+async def rename_property(
+    property_id: uuid.UUID,
+    body: PropertyIn,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    prop = await session.get(Property, property_id)
+    if prop is None or prop.org_id != _org(principal):
+        raise HTTPException(404, "building not found")
+    prop.name, prop.area = body.name.strip(), body.area.strip()
+    await session.commit()
+    return {"id": str(prop.id), "name": prop.name, "area": prop.area}
+
+
+@router.delete("/properties/{property_id}", status_code=204)
+async def remove_property(
+    property_id: uuid.UUID,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Only an empty building: its units go first (and only units never let)."""
+    prop = await session.get(Property, property_id)
+    if prop is None or prop.org_id != _org(principal):
+        raise HTTPException(404, "building not found")
+    if await session.scalar(select(Unit.id).where(Unit.property_id == prop.id).limit(1)):
+        raise HTTPException(409, "remove its units first")
+    await session.delete(prop)
+    await session.commit()
+
+
 @router.get("/units")
 async def list_units(
     principal: Principal = Depends(get_current_principal),
@@ -325,6 +358,22 @@ async def update_unit(
     await session.commit()
     prop = await session.get(Property, unit.property_id)
     return _unit_out(unit, prop, (await _photo_refs(session, [unit.id]))[unit.id], await _open_lease(session, unit.id))
+
+
+@router.delete("/units/{unit_id}", status_code=204)
+async def remove_unit(
+    unit_id: uuid.UUID,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """A unit added by mistake. One that has ever been let keeps its history
+    (rent bills point at its leases): take it off the website instead."""
+    unit = await _owned_unit(session, principal, unit_id, lock=True)
+    if await session.scalar(select(Lease.id).where(Lease.unit_id == unit.id).limit(1)):
+        raise HTTPException(409, "this unit has been let before; its history stays. Untick Show on website instead.")
+    await session.delete(unit)
+    await session.commit()
 
 
 # --- letting ------------------------------------------------------------

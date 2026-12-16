@@ -80,6 +80,9 @@ async def test_a_table_bill_from_order_to_paid(client, principal, kernel_auth_he
     used = [e for e in await _outbox("hospitality.ingredients.used") if e["invoice_number"] == "POS-20261216-ABC123"]
     assert len(used) == 1
     assert sorted((x["product_id"], round(x["quantity"], 3)) for x in used[0]["lines"]) == sorted([(FLOUR, 0.3), (OIL, 0.06)])
+    # The waiter who opened the bill gets the sale in Minions.
+    served = [e for e in await _outbox("hospitality.order.served") if e["invoice_number"] == "POS-20261216-ABC123"]
+    assert len(served) == 1 and served[0]["cashier_email"] == principal.email
     assert (await client.post(f"/orders/{bill['id']}/lines", json={"menu_item_id": dish["id"]})).status_code == 409
 
 

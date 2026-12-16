@@ -97,3 +97,12 @@ async def test_photos_of_dishes_and_rooms_reach_the_website_when_listed(client, 
 
     as_principal(principal)
     assert (await client.delete(f"/menu/{dish['id']}")).status_code == 204
+
+
+async def test_a_room_added_by_mistake_can_go_but_not_one_with_bookings(client):
+    spare = (await client.post("/rooms", json={"name": "Typo", "rate_cents": 1})).json()
+    used = (await client.post("/rooms", json={"name": "401", "rate_cents": 300_000})).json()
+    await client.post("/bookings", json={"room_id": used["id"], "guest_name": "Ann", "check_in": date.today().isoformat(),
+                                         "check_out": (date.today() + timedelta(days=1)).isoformat()})
+    assert (await client.delete(f"/rooms/{used['id']}")).status_code == 409
+    assert (await client.delete(f"/rooms/{spare['id']}")).status_code == 204

@@ -44,6 +44,7 @@ async def test_create_payroll_run_with_wallet_connected_employee(client, as_prin
             "period_start": "2026-01-01T00:00:00Z",
             "period_end": "2026-01-31T00:00:00Z",
             "employee_ids": [employee["id"]],
+            "currency": "USD",
         },
     )
     assert resp.status_code == 201
@@ -64,6 +65,7 @@ async def test_employee_without_wallet_is_blocked_in_payroll_run(client, as_prin
             "period_start": "2026-01-01T00:00:00Z",
             "period_end": "2026-01-31T00:00:00Z",
             "employee_ids": [employee["id"]],
+            "currency": "USD",
         },
     )
     assert resp.json()["lines"][0]["status"] == "blocked"
@@ -80,6 +82,8 @@ async def test_payroll_run_approve_then_pay_queues_payouts(client, as_principal,
                 "period_start": "2026-01-01T00:00:00Z",
                 "period_end": "2026-01-31T00:00:00Z",
                 "employee_ids": [employee["id"]],
+                # A USD (crypto) run: no Kenyan deductions; a run's currency is now the business's by default.
+                "currency": "USD",
             },
         )
     ).json()
@@ -129,6 +133,7 @@ async def test_refresh_status_confirms_and_marks_run_paid(client, as_principal, 
                 "period_start": "2026-01-01T00:00:00Z",
                 "period_end": "2026-01-31T00:00:00Z",
                 "employee_ids": [employee["id"]],
+                "currency": "USD",
             },
         )
     ).json()
@@ -203,6 +208,7 @@ async def test_refresh_status_does_not_publish_when_nothing_was_actually_paid(cl
                 "period_start": "2026-01-01T00:00:00Z",
                 "period_end": "2026-01-31T00:00:00Z",
                 "employee_ids": [employee["id"]],
+                "currency": "USD",
             },
         )
     ).json()
@@ -309,3 +315,21 @@ async def test_a_kes_run_works_out_the_payslip_and_pays_the_net(client, as_princ
     as_principal(make_principal(org_id=principal.org_id, email="jane@example.com"))
     [mine] = (await client.get("/me/payroll")).json()
     assert mine["gross_amount_cents"] == 10_000_000 and mine["paye_cents"] == 1_930_835 and mine["net_cents"] == 7_044_165
+
+
+async def test_a_run_with_nobody_named_takes_everyone_active_with_pay(client, as_principal, principal):
+    """People > Payroll > New sends no list: the run takes every active person
+    whose pay is set up, in the business's currency."""
+    admin = _as_admin(as_principal, principal)
+    paid = await _employee_with_wallet(client, as_principal, principal, admin)
+    await client.post("/employees", json={"name": "No pay yet", "email": "nopay@example.com", "pay_rate_cents": 0})
+    gone = (await client.post("/employees", json={"name": "Left", "email": "left@example.com", "pay_rate_cents": 200000})).json()
+    left = await client.patch(f"/employees/{gone['id']}", json={"name": "Left", "email": "left@example.com", "pay_rate_cents": 200000, "status": "inactive"})
+    assert left.status_code == 200, left.text
+    resp = await client.post("/payroll_runs", json={"period_start": "2026-02-01T00:00:00Z", "period_end": "2026-02-28T00:00:00Z"})
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert [ln["employee_id"] for ln in body["lines"]] == [paid["id"]]
+    assert body["currency"] == "KES"  # the kernel isn't there in tests: the fallback
+    bad = await client.post("/payroll_runs", json={"period_start": "2026-03-31T00:00:00Z", "period_end": "2026-03-01T00:00:00Z"})
+    assert bad.status_code == 422

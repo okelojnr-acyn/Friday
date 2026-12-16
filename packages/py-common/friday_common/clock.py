@@ -80,3 +80,21 @@ def month_bounds(year: int, month: int, tz: tzinfo) -> tuple[datetime, datetime]
 def local_midnight(day: date, tz: tzinfo) -> datetime:
     """The start of a local day, in UTC (a date-only field such as a due date)."""
     return day_bounds(day, tz)[0]
+
+
+async def business_currency(org_id: str) -> str:
+    """The business's currency (Business settings), or "" when the kernel
+    can't be asked; the caller picks its own fallback."""
+    import httpx
+
+    settings = get_settings()
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(
+                f"{settings.kernel_internal_url}/orgs/{org_id}/time-zone",
+                headers={"Authorization": f"Bearer {settings.kernel_events_token}"},
+            )
+            resp.raise_for_status()
+            return str(resp.json().get("currency") or "").upper()[:3]
+    except (httpx.HTTPError, ValueError):
+        return ""

@@ -120,6 +120,8 @@ var subscriptions = []subscription{
 	{Event: "invoicing.bill.paid", App: "hospitality", WebhookPath: "/internal/webhooks/bill-paid"},
 	{Event: "hospitality.ingredients.used", App: "inventory", WebhookPath: "/internal/webhooks/pos-sale"},
 	{Event: "hospitality.ingredients.used", App: "accounting", WebhookPath: "/internal/webhooks/pos-sale-cogs"},
+	// A paid restaurant bill is its waiter's sale (Minions' till-sale webhook; the cashier's is skipped).
+	{Event: "hospitality.order.served", App: "minions", WebhookPath: "/internal/webhooks/pos-sale"},
 	// A stay asked for on the website is a deal too.
 	{Event: "hospitality.stay.requested", App: "crm", WebhookPath: "/internal/webhooks/stay-requested"},
 	// Scheduled for a rent template's next bill: Invoicing bills it and schedules the one after.

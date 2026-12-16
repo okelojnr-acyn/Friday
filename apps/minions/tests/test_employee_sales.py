@@ -103,3 +103,19 @@ async def test_pos_sale_recorded_requires_kernel_token(client, principal):
         json=_event(principal.org_id, "POS-4", principal.user_id, principal.email, 500),
     )
     assert resp.status_code == 401
+
+
+async def test_a_restaurant_bill_is_the_waiters_sale_not_the_cashiers(client, as_principal, kernel_auth_header, principal):
+    """The till's sale of a Hospitality bill carries its bill_ref and is
+    skipped; hospitality.order.served (same webhook, the waiter's email)
+    records it for the waiter, once."""
+    _as_admin(as_principal, principal)
+    await client.post("/employees", json={"name": "Cashier Cate", "email": "cate@example.com"})
+    await client.post("/employees", json={"name": "Waiter Wafula", "email": "wafula@example.com"})
+    till = _event(principal.org_id, "POS-BILL-1", None, "cate@example.com", 3_000)
+    till["payload"]["bill_ref"] = "hospitality:order:6a1f5f1e-1111-4222-8333-944455556666"
+    served = _event(principal.org_id, "POS-BILL-1", None, "wafula@example.com", 3_000)
+    for body in (till, served, served):
+        assert (await client.post("/internal/webhooks/pos-sale", headers=kernel_auth_header, json=body)).status_code == 204
+    sales = [s for s in (await client.get("/employee_sales")).json() if s["invoice_number"] == "POS-BILL-1"]
+    assert [s["employee_name"] for s in sales] == ["Waiter Wafula"]

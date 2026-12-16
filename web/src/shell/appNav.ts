@@ -179,11 +179,12 @@ export const APP_NAV: Record<string, AppNav> = {
         { label: "Roles & access", to: "/people?tab=roles", icon: "shield-check" },
       ]],
       ["Pay", [
+        { label: "Approvals", to: "/people/approvals", icon: "shield-check", hint: "Claims, spend and trip requests, advances and time off waiting for you, in one place." },
         { label: "Payroll", to: "/people/payroll_run", icon: "wallet" },
         { label: "Pay details", to: "/people/employee", icon: "user", hint: "Pay rate, payout details and start date for each person." },
         { label: "Expense claims", to: "/people/expense_claim", icon: "receipt", waiting: { path: "/api/minions/expense_claims", statuses: ["submitted"] } },
-        { label: "Salary advances", to: "/people/salary_advance", icon: "wallet" },
-        { label: "Time off", to: "/people/time_off", icon: "calendar" },
+        { label: "Salary advances", to: "/people/salary_advance", icon: "wallet", hint: "Approve, pay out, and see what has come back from pay.", waiting: { path: "/api/minions/salary_advances", statuses: ["submitted"] } },
+        { label: "Time off", to: "/people/time_off", icon: "calendar", waiting: { path: "/api/minions/time_off", statuses: ["submitted"] } },
       ]],
       ["Work", [
         { label: "Staff sales", to: "/people/employee_sale", icon: "trend-up" },

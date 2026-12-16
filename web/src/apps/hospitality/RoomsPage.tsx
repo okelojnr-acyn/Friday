@@ -263,6 +263,17 @@ function RoomEditor({ room, onClose, onSaved }: { room: Room | null; onClose: ()
       setBusy(false);
     }
   }
+  async function remove() {
+    if (!room) return;
+    setBusy(true);
+    try {
+      await api.del(`${H}/rooms/${room.id}`);
+      onSaved();
+    } catch (err) {
+      setError(msg(err));
+      setBusy(false);
+    }
+  }
   async function outOfOrder() {
     if (!room) return;
     setBusy(true);
@@ -306,6 +317,7 @@ function RoomEditor({ room, onClose, onSaved }: { room: Room | null; onClose: ()
               {room.housekeeping === "out_of_order" ? "Back in use" : "Out of order"}
             </Button>
           ) : null}
+          {room ? <Button variant="ghost" disabled={busy} onClick={() => void remove()}>Remove room</Button> : null}
         </div>
       </form>
     </Modal>

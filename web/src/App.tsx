@@ -35,6 +35,7 @@ import { UnitsPage as PropertyUnitsPage } from "./apps/properties/UnitsPage";
 import { RentPage } from "./apps/properties/RentPage";
 import { RequestsPage } from "./apps/properties/RequestsPage";
 import { TablesPage } from "./apps/hospitality/TablesPage";
+import { ApprovalsPage } from "./apps/minions/ApprovalsPage";
 import { KitchenPage } from "./apps/hospitality/KitchenPage";
 import { MenuPage } from "./apps/hospitality/MenuPage";
 import { RoomsPage } from "./apps/hospitality/RoomsPage";
@@ -102,6 +103,7 @@ export default function App() {
             <Route path="/hospitality/rooms" element={<RoomsPage />} />
             {/* People is Minions' admin side (owner, 2026-11-22); /minions/ is the staff app. */}
             <Route path="/people" element={<PeoplePage />} />
+            <Route path="/people/approvals" element={<ApprovalsPage />} />
             <Route path="/people/:resource" element={<FreshResourcePage app="minions" />} />
             <Route path="/:app" element={<AppIndexRedirect />} />
             <Route path="/:app/:resource" element={<FreshResourcePage />} />

@@ -1003,6 +1003,22 @@ async def update_room(
     return _room_out(r)
 
 
+@router.delete("/rooms/{room_id}", status_code=204)
+async def remove_room(
+    room_id: uuid.UUID,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """A room added by mistake. One with bookings keeps them: mark it out of order instead."""
+    r = await _owned(session, Room, principal, room_id, "room", lock=True)
+    if await session.scalar(select(Booking.id).where(Booking.room_id == r.id).limit(1)):
+        raise HTTPException(409, "this room has bookings; mark it out of order instead")
+    await _drop_photos(session, "room", r.id)
+    await session.delete(r)
+    await session.commit()
+
+
 @router.post("/rooms/{room_id}/housekeeping")
 async def set_housekeeping(
     room_id: uuid.UUID,
@@ -1230,6 +1246,13 @@ async def bill_paid(body: dict, session: AsyncSession = Depends(get_session)):
         if o is not None and str(o.org_id) == org_id and o.status == "open":
             o.status, o.invoice_number, o.closed_at = "paid", number, now
             await _use_ingredients(session, org_id, number, (await _lines(session, [o.id]))[o.id], p.get("location_id"))
+            # The waiter who took the order gets the sale in Minions (staff sales, targets).
+            await publish_event(
+                "hospitality.order.served",
+                org_id,
+                {"invoice_number": number, "amount_cents": int(p.get("amount_cents") or 0), "cashier_email": o.opened_by},
+                session=session,
+            )
     elif kind == "booking":
         b = await session.get(Booking, ref, with_for_update=True)
         if b is not None and str(b.org_id) == org_id and b.paid_at is None:

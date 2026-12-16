@@ -23,7 +23,7 @@ from friday_common import (
     resource,
     set_org_context,
 )
-from friday_common.clock import business_tz, local_date, month_bounds
+from friday_common.clock import business_currency, business_tz, local_date, month_bounds
 from friday_common.payroll_ke import band_tax_cents, kenya_deductions, nssf_tiers
 from friday_common.access import (
     Scope,
@@ -151,8 +151,8 @@ resource(
             FieldSpec("description", "Description", "text", required=True),
             FieldSpec("amount_cents", "Amount", "currency", required=True),
             FieldSpec("currency", "Currency", "text"),
-            FieldSpec("status", "Status", "select", options=EXPENSE_CLAIM_STATUSES, required=True),
-            FieldSpec("receipt_url", "Receipt", "text", list_visible=False),
+            # Changed by approve, reject and pay (the review panel), never typed.
+            FieldSpec("status", "Status", "select", options=EXPENSE_CLAIM_STATUSES, form_visible=False),
             FieldSpec("submitted_at", "Submitted", "datetime", form_visible=False),
         ),
     )
@@ -211,9 +211,10 @@ resource(
             FieldSpec("period_start", "Period start", "date", required=True),
             FieldSpec("period_end", "Period end", "date", required=True),
             FieldSpec("payout_method", "Payout method", "select", options=PAYOUT_METHODS, required=True, help="Fiat pays each person's net pay by M-Pesa or bank, from their pay details; crypto pays to their wallet."),
-            FieldSpec("status", "Status", "select", options=PAYROLL_RUN_STATUSES, required=True),
+            # Changed by Approve and Pay (the run's panel), never typed.
+            FieldSpec("status", "Status", "select", options=PAYROLL_RUN_STATUSES, form_visible=False),
             FieldSpec("total_amount_cents", "Total", "currency", form_visible=False),
-            FieldSpec("currency", "Currency", "text"),
+            FieldSpec("currency", "Currency", "text", help="Leave empty for the business's currency. Everyone active with a pay rate is on the run."),
             FieldSpec("created_at", "Created", "datetime", form_visible=False),
         ),
     )
@@ -872,6 +873,10 @@ async def pos_sale_recorded(body: dict, session: AsyncSession = Depends(get_sess
 
     invoice_number = payload.get("invoice_number") or ""
     if not invoice_number:
+        return
+    # A restaurant bill is the waiter's sale (hospitality.order.served, to this
+    # same webhook without a bill_ref), not the cashier's who took the money.
+    if str(payload.get("bill_ref") or "").startswith("hospitality:order:"):
         return
     existing = await session.execute(
         select(EmployeeSale.id).where(EmployeeSale.org_id == org_id, EmployeeSale.invoice_number == invoice_number)
@@ -1627,6 +1632,20 @@ async def create_payroll_run(
     come from yet."""
     if body.payout_method not in PAYOUT_METHODS:
         raise HTTPException(422, f"payout_method must be one of {PAYOUT_METHODS}")
+    if body.period_end < body.period_start:
+        raise HTTPException(422, "the period must end after it starts")
+    employee_ids = body.employee_ids or list(
+        (
+            await session.execute(
+                select(Employee.id).where(
+                    Employee.org_id == _org(principal), Employee.status == "active", Employee.pay_rate_cents > 0
+                ).order_by(Employee.name)
+            )
+        ).scalars()
+    )
+    if not employee_ids:
+        raise HTTPException(422, "nobody has pay set up yet: add a pay rate in People > Pay details")
+    currency = (body.currency.strip().upper() or await business_currency(principal.org_id) or "KES")[:3]
 
     now = datetime.now(UTC)
     run = PayrollRun(
@@ -1635,14 +1654,14 @@ async def create_payroll_run(
         period_end=body.period_end,
         payout_method=body.payout_method,
         status="draft",
-        currency=body.currency,
+        currency=currency,
         created_at=now,
         updated_at=now,
     )
     session.add(run)
     await session.flush()
 
-    for employee_id in body.employee_ids:
+    for employee_id in employee_ids:
         employee = await _get_owned_employee(session, principal, employee_id)
         session.add(
             PayrollLine(
@@ -2205,7 +2224,7 @@ async def _business_currency(session: AsyncSession, principal: Principal, me: Em
         .order_by(PayrollRun.period_end.desc())
         .limit(1)
     )
-    return run_currency or "KES"
+    return run_currency or await business_currency(principal.org_id) or "KES"
 
 
 @advances_router.post("/{advance_id}/withdraw", response_model=SalaryAdvanceOut)

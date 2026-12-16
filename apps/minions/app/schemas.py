@@ -172,8 +172,10 @@ class PayrollRunCreate(BaseModel):
     period_start: datetime
     period_end: datetime
     payout_method: str = "crypto"
-    currency: str = "USD"
-    employee_ids: list[uuid.UUID] = Field(min_length=1)
+    # Empty: the business's currency.
+    currency: str = ""
+    # Empty: everyone active whose pay is set up (People > Payroll > New sends none).
+    employee_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
 class PayrollLineOut(BaseModel):
