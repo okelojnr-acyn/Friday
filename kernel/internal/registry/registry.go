@@ -93,6 +93,14 @@ func Load() []App {
 			Category:    "operations",
 			BaseURL:     envOr("APP_PROPERTIES_URL", "http://localhost:8009"),
 		},
+		{
+			Name:        "hospitality",
+			Label:       "Hospitality",
+			Description: "Tables, kitchen tickets, the menu, rooms and bookings, for restaurants, bars and places to stay.",
+			Icon:        "utensils",
+			Category:    "operations",
+			BaseURL:     envOr("APP_HOSPITALITY_URL", "http://localhost:8010"),
+		},
 	}
 }
 

@@ -46,6 +46,7 @@ import { OverrideApproval } from "./OverrideApproval";
 import { overridesNeedingApproval } from "./overrides";
 import { PayOut, useTillPayouts } from "./PayOut";
 import { categoryTint } from "../../lib/productImages";
+import { takeTillBill } from "../../lib/hospitality";
 
 interface CartLine {
   description: string;
@@ -59,6 +60,8 @@ interface CartLine {
 
 interface Sale {
   client_sale_id: string;
+  /** A Hospitality bill (a table, a stay) this sale pays; it closes there. */
+  bill_ref?: string;
   lines: (CartLine & { [extra: string]: unknown })[];
   currency: string;
   method: string;
@@ -152,6 +155,8 @@ export function PosPage({
   const [approval, setApproval] = useState<{ key: string; token: string } | null>(null);
   const [approving, setApproving] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
+  // A table's or guest's bill handed over by Hospitality's "Take payment".
+  const [bill, setBill] = useState<{ ref: string; title: string } | null>(null);
   const [customName, setCustomName] = useState("");
   const [customPrice, setCustomPrice] = useState("");
   const [drawer, setDrawer] = useState<DrawerMode>(drawerMode());
@@ -355,6 +360,25 @@ export function PosPage({
     rebuildCart(old);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, engineRate]);
+
+  // Hospitality's "Take payment": its bill becomes this order (an empty till only).
+  // shortcut: bill lines take the business's default tax type, as a custom
+  // line does; a zero-rated dish needs its own tax type carried here.
+  useEffect(() => {
+    if (!ready || !cartRef.current) return;
+    const waiting = takeTillBill();
+    if (!waiting) return;
+    if (lines.length) return flash("Finish this order first; then take the bill's payment again");
+    const cart = cartRef.current;
+    waiting.lines.forEach((l) => cart.add_line(l.description, l.quantity, BigInt(l.unit_price_cents), undefined, undefined));
+    refreshCart();
+    setBill({ ref: waiting.bill_ref, title: waiting.title });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, engineRate]);
+  // An emptied order isn't that bill any more.
+  useEffect(() => {
+    if (lines.length === 0) setBill(null);
+  }, [lines.length]);
 
   useEffect(() => onPendingChange(pendingCount), [pendingCount, onPendingChange]);
 
@@ -609,7 +633,7 @@ export function PosPage({
       setError(err instanceof Error ? err.message : "Could not build the sale");
       return;
     }
-    const sale: Sale = annotate({ ...JSON.parse(saleJson), shift_id: shift.id });
+    const sale: Sale = annotate({ ...JSON.parse(saleJson), shift_id: shift.id, ...(bill ? { bill_ref: bill.ref } : {}) });
     queue.enqueue_json(JSON.stringify(sale));
     persistQueue();
     // The shelf's "N left" follows the sale at once (it showed 22 after
@@ -731,7 +755,11 @@ export function PosPage({
     let sale: Sale;
     try {
       const method = provider.toLowerCase();
-      sale = annotate({ ...JSON.parse(cart.checkout_json(settings.currency, method, Date.now())), shift_id: shift.id });
+      sale = annotate({
+        ...JSON.parse(cart.checkout_json(settings.currency, method, Date.now())),
+        shift_id: shift.id,
+        ...(bill ? { bill_ref: bill.ref } : {}),
+      });
       if (provider === "Paystack" && tenders.length)
         sale = { ...sale, payments: tenders.map((t) => ({ method: t.method, amount_cents: t.cents })) } as Sale;
       if (phone) sale = { ...sale, phone } as Sale;
@@ -1182,6 +1210,14 @@ export function PosPage({
       ) : (
         <div className="till-body">
           <section className="till-order" aria-label="Order">
+            {bill ? (
+              <div className="till-notice-inline" role="status">
+                Paying the bill for {bill.title || "a table"}.{" "}
+                <button type="button" className="till-btn" onClick={() => (cartRef.current?.clear(), refreshCart())}>
+                  Not this bill
+                </button>
+              </div>
+            ) : null}
             <div className="till-lines">
               {lines.length === 0 ? (
                 <div className="till-empty">Scan a barcode or tap a product to start an order.</div>

@@ -50,3 +50,4 @@ services:
   minions: { mem_limit: 384m }
   fleets: { mem_limit: 384m }
   properties: { mem_limit: 384m }
+  hospitality: { mem_limit: 384m }

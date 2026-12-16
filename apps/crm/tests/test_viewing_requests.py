@@ -27,3 +27,17 @@ async def test_hire_request_opens_a_deal_once(client, kernel_auth_header, princi
         assert r.status_code == 204, r.text
     deals = [d for d in (await client.get("/opportunities")).json() if d["contact_name"] == "Amina"]
     assert len(deals) == 1 and "Hire request H1A2B3C4D: Jet ski" in deals[0]["notes"]
+
+
+async def test_stay_request_opens_a_deal_once(client, kernel_auth_header, principal):
+    body = {
+        "id": str(uuid.uuid4()),
+        "org_id": principal.org_id,
+        "payload": {"room_name": "101", "check_in": "2026-12-20", "check_out": "2026-12-22", "name": "Otieno",
+                    "phone": "0722", "email": "", "note": ""},
+    }
+    for _ in range(2):
+        r = await client.post("/internal/webhooks/stay-requested", headers=kernel_auth_header, json=body)
+        assert r.status_code == 204, r.text
+    deals = [d for d in (await client.get("/opportunities")).json() if d["contact_name"] == "Otieno"]
+    assert len(deals) == 1 and "Stay: room 101, 2026-12-20 to 2026-12-22" in deals[0]["notes"]

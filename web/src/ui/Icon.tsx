@@ -3,6 +3,9 @@
 // plus the handful of chrome icons the shell needs.
 
 export type IconName =
+  | "utensils"
+  | "bed"
+  | "flame"
   | "target"
   | "receipt"
   | "kanban"
@@ -331,6 +334,28 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
           <path d="M4 9.5V20h16V9.5" />
           <path d="M3 9.5 4.5 4h15L21 9.5a2.5 2.5 0 0 1-4.5 1.4 2.5 2.5 0 0 1-4.5 0 2.5 2.5 0 0 1-4.5 0A2.5 2.5 0 0 1 3 9.5Z" />
           <path d="M10 20v-5h4v5" />
+        </svg>
+      );
+    case "utensils":
+      return (
+        <svg {...common}>
+          <path d="M7 3v8a2 2 0 0 0 2 2h0v8" />
+          <path d="M5 3v6M9 3v6M11 3v8a2 2 0 0 1-2 2" />
+          <path d="M17 21V3c-2 1.5-3 4-3 7v4h3" />
+        </svg>
+      );
+    case "bed":
+      return (
+        <svg {...common}>
+          <path d="M3 19V6M3 15h18v4M21 15v-3a3 3 0 0 0-3-3h-8v6" />
+          <circle cx="7" cy="11" r="2" />
+        </svg>
+      );
+    case "flame":
+      return (
+        <svg {...common}>
+          <path d="M12 21a6 6 0 0 0 6-6c0-4-3-6-4-10-1 3-2 4-4 5-1.5 1-4 2.5-4 5a6 6 0 0 0 6 6Z" />
+          <path d="M12 21a2.5 2.5 0 0 1-2.5-2.5c0-1.7 1.4-2.4 2.5-4.5 1.1 2.1 2.5 2.8 2.5 4.5A2.5 2.5 0 0 1 12 21Z" />
         </svg>
       );
     case "home":

@@ -567,3 +567,77 @@ func TestPublicRentalsAvailabilityAndHireRequests(t *testing.T) {
 		t.Fatalf("no fleets: %d", w.Code)
 	}
 }
+
+func TestPublicMenuRoomsAndStays(t *testing.T) {
+	dsn := os.Getenv("KERNEL_TEST_DATABASE_URL")
+	if dsn == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KERNEL_TEST_DATABASE_URL must be set in CI")
+		}
+		t.Skip("KERNEL_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	var orgID string
+	pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug, currency) VALUES ('Lodge', $1, 'KES') RETURNING id::text`,
+		fmt.Sprintf("lodge-%d", time.Now().UnixNano())).Scan(&orgID)
+	key := "fpk_" + strings.Repeat("h", 30) + fmt.Sprint(time.Now().UnixNano()%1e9)
+	pool.Exec(ctx, `INSERT INTO core.shop_keys (org_id, name, key) VALUES ($1::uuid, 'Web', $2)`, orgID, key)
+
+	issuer := auth.NewIssuer(strings.Repeat("s", 32), time.Hour)
+	var seen *auth.Claims
+	var query string
+	hosp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen, _ = issuer.Verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		switch {
+		case r.URL.Path == "/shop/menu":
+			w.Write([]byte(`[{"id":"m1","name":"Pilau","price_cents":45000}]`))
+		case r.URL.Path == "/shop/rooms":
+			w.Write([]byte(`[{"id":"r1","name":"101","rate_cents":600000}]`))
+		case r.URL.Path == "/shop/rooms/availability":
+			query = r.URL.RawQuery
+			w.Write([]byte(`{"free":["r1"]}`))
+		case r.Method == "POST" && r.URL.Path == "/shop/stays":
+			w.WriteHeader(201)
+			w.Write([]byte(`{"id":"b1","status":"requested"}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer hosp.Close()
+	h := &Handlers{Pool: pool, Issuer: issuer, HospitalityURL: hosp.URL}
+	call := func(hf http.HandlerFunc, method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		hf(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w
+	}
+	if w := call(h.Menu, "GET", "/public/menu?key="+key, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"currency":"KES"`) ||
+		!strings.Contains(w.Body.String(), `"items":[{"id":"m1"`) {
+		t.Fatalf("menu: %d %s", w.Code, w.Body)
+	}
+	if seen == nil || seen.Via != Via || seen.OrgID != orgID {
+		t.Fatalf("Hospitality got %+v", seen)
+	}
+	if w := call(h.Rooms, "GET", "/public/rooms?key="+key, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"rooms":[{"id":"r1"`) {
+		t.Fatalf("rooms: %d %s", w.Code, w.Body)
+	}
+	w := call(h.RoomsFree, "GET", "/public/rooms/availability?key="+key+"&check_in=2026-12-20&check_out=2026-12-22&evil=1", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"free":["r1"]`) || query != "check_in=2026-12-20&check_out=2026-12-22" {
+		t.Fatalf("availability: %d %s (asked %q)", w.Code, w.Body, query)
+	}
+	w = call(h.Stay, "POST", "/public/stays?key="+key, `{"room_id":"r1","check_in":"2026-12-20","check_out":"2026-12-22","name":"A","phone":"0700"}`)
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"requested"`) {
+		t.Fatalf("stay: %d %s", w.Code, w.Body)
+	}
+	h.HospitalityURL = ""
+	if w := call(h.Menu, "GET", "/public/menu?key="+key, ""); w.Code != 404 {
+		t.Fatalf("no app: %d", w.Code)
+	}
+}

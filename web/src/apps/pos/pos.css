@@ -1128,3 +1128,17 @@
 .till-qr svg { width: min(260px, 62vw); height: auto; display: block; }
 .till-crypto-amount { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .till-crypto-address { font-family: var(--font-mono, monospace); font-size: 13px; }
+
+/* A Hospitality bill being paid (a table or a guest's stay). */
+.till-notice-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  font-weight: 600;
+}

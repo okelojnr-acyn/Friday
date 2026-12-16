@@ -62,6 +62,8 @@ class Invoice(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
     source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
     source_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # A Hospitality bill (table or stay) this till sale pays: "hospitality:order:<id>".
+    bill_ref: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Set once a "Pay with card" PaymentIntent has been created for this

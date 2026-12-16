@@ -55,6 +55,8 @@ MAX_360_BYTES = 4 * 1024 * 1024  # a 360 photo keeps 4096 px across
 MAX_PHOTOS = 12
 
 READ, WRITE = "properties.read", "properties.write"
+# A 360 tour link: https only, no spaces or quotes (it lands in a page's href).
+TOUR_URL = r"^$|^https://[^\s\"'<>]+$"
 
 
 def _org(principal: Principal) -> uuid.UUID:
@@ -84,6 +86,7 @@ class UnitIn(BaseModel):
     landlord_name: str = Field(default="", max_length=120)
     landlord_email: str = Field(default="", max_length=200, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
     commission_bp: int = Field(default=0, ge=0, le=10_000)
+    tour_url: str = Field(default="", max_length=500, pattern=TOUR_URL)
 
 
 class UnitPatch(BaseModel):
@@ -100,6 +103,7 @@ class UnitPatch(BaseModel):
     landlord_name: str | None = Field(default=None, max_length=120)
     landlord_email: str | None = Field(default=None, max_length=200, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
     commission_bp: int | None = Field(default=None, ge=0, le=10_000)
+    tour_url: str | None = Field(default=None, max_length=500, pattern=TOUR_URL)
 
 
 class LetIn(BaseModel):
@@ -183,6 +187,7 @@ def _unit_out(unit: Unit, prop: Property, photos: list, lease: Lease | None) -> 
         "landlord_name": unit.landlord_name,
         "landlord_email": unit.landlord_email,
         "commission_bp": unit.commission_bp,
+        "tour_url": unit.tour_url,
         "photos": photos,
         "lease": _lease_out(lease) if lease else None,
     }
@@ -883,6 +888,7 @@ async def listings(principal: Principal = Depends(shop_only), session: AsyncSess
             "area": p.area,
             "tags": u.tags,
             "description": u.description,
+            "tour_url": u.tour_url,
             "photos": photos[u.id],
         }
         for u, p in rows

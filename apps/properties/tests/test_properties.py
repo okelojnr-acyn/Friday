@@ -152,3 +152,17 @@ async def test_requests_filter_by_status_for_the_rail_badge(client, as_principal
     assert len((await client.get("/requests")).json()) == 2
     as_principal(make_principal(role="admin"))
     assert (await client.get("/requests", params={"status": "new"})).json() == []
+
+
+async def test_a_360_tour_link_is_https_only_and_reaches_the_website(client, principal, as_principal):
+    for bad in ("http://kuula.co/share/abc", "javascript:alert(1)", 'https://x.co/"onmouseover=1'):
+        r = await client.post("/properties", json={"name": "Tour Court"})
+        assert (await client.post("/units", json={"property_id": r.json()["id"], "label": "T1", "tour_url": bad})).status_code == 422
+    unit = await _unit(client, listed=True, tour_url="https://kuula.co/share/collection/7Y3cX")
+    assert unit["tour_url"] == "https://kuula.co/share/collection/7Y3cX"
+    cleared = await client.patch(f"/units/{unit['id']}", json={"tour_url": ""})
+    assert cleared.json()["tour_url"] == ""
+    await client.patch(f"/units/{unit['id']}", json={"tour_url": "https://my.matterport.com/show/?m=abc"})
+    as_principal(replace(principal, role="shop", via="shop"))
+    shown = [x for x in (await client.get("/shop/listings")).json() if x["id"] == unit["id"]]
+    assert shown[0]["tour_url"] == "https://my.matterport.com/show/?m=abc"

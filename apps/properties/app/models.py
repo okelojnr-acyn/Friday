@@ -49,6 +49,8 @@ class Unit(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     landlord_name: Mapped[str] = mapped_column(Text, nullable=False, default="")
     landlord_email: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # A 360 tour elsewhere (https only); shown on the website as a link.
+    tour_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
     # The agent's cut of the rent collected, in basis points (1000 = 10%).
     commission_bp: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

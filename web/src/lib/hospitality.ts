@@ -1,0 +1,157 @@
+/** The Hospitality app (apps/hospitality): tables and their open bills,
+ * kitchen tickets, the menu with recipes, rooms and bookings. Payment is
+ * the till's: "Take payment" hands the bill to the POS with a bill_ref,
+ * and the bill closes when the till's sale is recorded. */
+
+export const H = "/api/hospitality";
+
+export interface Table {
+  id: string;
+  name: string;
+  area: string;
+  seats: number;
+}
+export interface Ingredient {
+  product_id: string;
+  name: string;
+  /** In the product's base unit, as a decimal string ("0.25"). */
+  quantity: string;
+  unit_cost_cents: number | null;
+}
+export interface MenuItem {
+  id: string;
+  name: string;
+  category: string;
+  price_cents: number;
+  tax_code: string;
+  station: "kitchen" | "bar" | "none";
+  description: string;
+  available: boolean;
+  listed: boolean;
+  recipe: Ingredient[];
+  cost_cents: number | null;
+}
+export interface OrderLine {
+  id: string;
+  menu_item_id: string | null;
+  name: string;
+  quantity: number;
+  price_cents: number;
+  station: string;
+  note: string;
+  sent_at: string | null;
+  ready_at: string | null;
+  voided_at: string | null;
+  void_reason: string;
+}
+export interface Order {
+  id: string;
+  kind: "table" | "takeaway";
+  table_id: string | null;
+  table_name: string;
+  guests: number;
+  label: string;
+  status: "open" | "paid" | "charged" | "void";
+  service_bp: number;
+  booking_id: string | null;
+  opened_by: string;
+  opened_at: string;
+  subtotal_cents: number;
+  service_cents: number;
+  total_cents: number;
+  lines: OrderLine[];
+}
+export interface Ticket {
+  order_id: string;
+  sent_at: string;
+  where: string;
+  lines: OrderLine[];
+}
+export interface Room {
+  id: string;
+  name: string;
+  room_type: string;
+  rate_cents: number;
+  sleeps: number;
+  housekeeping: "clean" | "dirty" | "out_of_order";
+  description: string;
+  listed: boolean;
+}
+export interface Booking {
+  id: string;
+  room_id: string;
+  room_name: string;
+  guest_name: string;
+  phone: string;
+  email: string;
+  guests: number;
+  check_in: string;
+  check_out: string;
+  nights: number;
+  rate_cents: number;
+  status: "requested" | "booked" | "in_house" | "checked_out" | "cancelled";
+  source: "desk" | "website";
+  note: string;
+  invoice_number: string;
+  paid_at: string | null;
+}
+export interface TillBill {
+  bill_ref: string;
+  title: string;
+  lines: { description: string; quantity: number; unit_price_cents: number; tax_code: string }[];
+}
+
+/** Where a bill waits for the till (the POS is its own page, /pos.html). */
+export const TILL_BILL_KEY = "friday.pos.bill";
+
+/** "Take payment": the till opens with this bill in its order. */
+export function payAtTill(bill: TillBill): void {
+  try {
+    localStorage.setItem(TILL_BILL_KEY, JSON.stringify({ ...bill, at: Date.now() }));
+  } catch {
+    // Private mode: the till opens empty and the bill can be rung up by hand.
+  }
+  window.location.assign("/pos.html");
+}
+
+/** The till's side: the bill waiting for it, once (it's removed), if it's
+ * well formed and fresh (a bill left from yesterday isn't loaded). */
+export function takeTillBill(now = Date.now()): TillBill | null {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(TILL_BILL_KEY);
+    localStorage.removeItem(TILL_BILL_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const b = JSON.parse(raw) as TillBill & { at?: number };
+    const fresh = typeof b.at === "number" && now - b.at < 10 * 60_000;
+    const ok =
+      typeof b.bill_ref === "string" &&
+      b.bill_ref.startsWith("hospitality:") &&
+      Array.isArray(b.lines) &&
+      b.lines.every((l) => typeof l.description === "string" && Number.isInteger(l.quantity) && l.quantity > 0 && Number.isInteger(l.unit_price_cents) && l.unit_price_cents >= 0);
+    return fresh && ok && b.lines.length ? { bill_ref: b.bill_ref, title: String(b.title ?? ""), lines: b.lines } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Minutes since a time, for "waiting 12 min" on the kitchen screen. */
+export function minutesSince(iso: string, now = Date.now()): number {
+  return Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000));
+}
+
+/** Today in the browser's calendar, as the API's dates (YYYY-MM-DD). */
+export function isoDay(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function addDays(day: string, n: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return isoDay(new Date(y, m - 1, d + n));
+}
+
+export const msg = (err: unknown) => (err instanceof Error ? err.message : "That didn't work");

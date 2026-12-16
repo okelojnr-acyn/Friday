@@ -42,10 +42,10 @@ const perMinute = 600
 type Handlers struct {
 	Pool   *pgxpool.Pool
 	Issuer *auth.Issuer
-	// InventoryURL, InvoicingURL, PropertiesURL and FleetsURL are the
-	// apps' own addresses (registry).
-	InventoryURL, InvoicingURL, PropertiesURL, FleetsURL string
-	HTTP                                                 *http.Client
+	// InventoryURL, InvoicingURL, PropertiesURL, FleetsURL and
+	// HospitalityURL are the apps' own addresses (registry).
+	InventoryURL, InvoicingURL, PropertiesURL, FleetsURL, HospitalityURL string
+	HTTP                                                                 *http.Client
 	// PublicURL is the kernel's public address (the uploaded logo's URL).
 	PublicURL string
 
@@ -688,4 +688,49 @@ func (h *Handlers) Availability(w http.ResponseWriter, r *http.Request) {
 // (and a CRM deal); staff confirm it. Capped like orders.
 func (h *Handlers) HireRequest(w http.ResponseWriter, r *http.Request) {
 	h.post(w, r, h.FleetsURL, "/shop/hire-requests", true)
+}
+
+// Menu (GET /public/menu?key=): dishes and drinks marked "Show on website"
+// in Hospitality (apps/hospitality), for a restaurant or hotel site.
+func (h *Handlers) Menu(w http.ResponseWriter, r *http.Request) {
+	h.list(w, r, h.HospitalityURL, "/shop/menu", "items", "the menu")
+}
+
+// Rooms (GET /public/rooms?key=): rooms marked "Show on website".
+func (h *Handlers) Rooms(w http.ResponseWriter, r *http.Request) {
+	h.list(w, r, h.HospitalityURL, "/shop/rooms", "rooms", "the rooms")
+}
+
+// RoomsFree (GET /public/rooms/availability?key=&check_in=&check_out=):
+// {"free": [room ids]}, the listed rooms free on every night of the stay.
+func (h *Handlers) RoomsFree(w http.ResponseWriter, r *http.Request) {
+	k, ok := h.public(w, r)
+	if !ok {
+		return
+	}
+	if !h.allowN(k.id+":order", orderPerMinute) {
+		writeError(w, http.StatusTooManyRequests, "too many questions from this site; try again in a minute")
+		return
+	}
+	if h.HospitalityURL == "" {
+		writeError(w, http.StatusNotFound, "rooms aren't on this Friday yet")
+		return
+	}
+	q := r.URL.Query()
+	pass := url.Values{"check_in": {q.Get("check_in")}, "check_out": {q.Get("check_out")}}
+	resp, err := h.app(r.Context(), k, h.HospitalityURL, "/shop/rooms/availability?"+pass.Encode())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "the front desk isn't reachable")
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Cache-Control", "no-store")
+	h.relay(w, k, resp)
+}
+
+// Stay (POST /public/stays?key=): {"room_id", "check_in", "check_out",
+// "guests", "name", "phone" or "email", "note"?}: "Book a stay" on a site.
+// Holds the room until the business confirms; capped like orders.
+func (h *Handlers) Stay(w http.ResponseWriter, r *http.Request) {
+	h.post(w, r, h.HospitalityURL, "/shop/stays", true)
 }

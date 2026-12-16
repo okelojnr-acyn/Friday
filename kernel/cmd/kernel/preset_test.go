@@ -52,6 +52,12 @@ func TestRentalAndHireTrades(t *testing.T) {
 			t.Fatalf("%s lacks properties", trade)
 		}
 	}
+	// Food and stays: Hospitality for the floor and rooms, Inventory for stock.
+	for _, trade := range []string{"restaurant", "bar", "hotel", "guesthouse"} {
+		if !has(trade, "hospitality") || !has(trade, "inventory") {
+			t.Fatalf("%s lacks hospitality or inventory", trade)
+		}
+	}
 	for _, trade := range []string{"hire", "boat hire", "water sports"} {
 		if !has(trade, "fleets") || !has(trade, "inventory") {
 			t.Fatalf("%s lacks fleets or inventory", trade)

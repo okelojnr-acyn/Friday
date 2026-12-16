@@ -34,6 +34,10 @@ import { InvoiceEditorPage } from "./apps/invoicing/InvoiceEditorPage";
 import { UnitsPage as PropertyUnitsPage } from "./apps/properties/UnitsPage";
 import { RentPage } from "./apps/properties/RentPage";
 import { RequestsPage } from "./apps/properties/RequestsPage";
+import { TablesPage } from "./apps/hospitality/TablesPage";
+import { KitchenPage } from "./apps/hospitality/KitchenPage";
+import { MenuPage } from "./apps/hospitality/MenuPage";
+import { RoomsPage } from "./apps/hospitality/RoomsPage";
 
 // Integrations moved onto Apps & integrations; Google's OAuth callback
 // still lands here, so its result rides along and opens Google Calendar.
@@ -91,6 +95,11 @@ export default function App() {
             <Route path="/properties" element={<PropertyUnitsPage />} />
             <Route path="/properties/rent" element={<RentPage />} />
             <Route path="/properties/requests" element={<RequestsPage />} />
+            {/* Hospitality: the floor, the kitchen, the menu and the front desk. */}
+            <Route path="/hospitality" element={<TablesPage />} />
+            <Route path="/hospitality/kitchen" element={<KitchenPage />} />
+            <Route path="/hospitality/menu" element={<MenuPage />} />
+            <Route path="/hospitality/rooms" element={<RoomsPage />} />
             {/* People is Minions' admin side (owner, 2026-11-22); /minions/ is the staff app. */}
             <Route path="/people" element={<PeoplePage />} />
             <Route path="/people/:resource" element={<FreshResourcePage app="minions" />} />
