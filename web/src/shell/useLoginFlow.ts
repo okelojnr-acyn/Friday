@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
+import { browserSupportsWebAuthn, browserSupportsWebAuthnAutofill, WebAuthnAbortService } from "@simplewebauthn/browser";
 import { markSignedInNow } from "../lib/session";
+import { rememberPasskeyDeclined, shouldOfferPasskey } from "../lib/passkeyDevice";
 import { useAuth } from "../lib/auth";
 import { ApiError } from "../lib/api";
 
@@ -36,6 +37,33 @@ export function useLoginFlow() {
     }
   }
 
+  // Passkey autofill: while the email field shows, the browser offers this
+  // device's passkeys in its suggestions; picking one signs straight in.
+  // Leaving the step (or starting the passkey prompt) cancels the wait.
+  useEffect(() => {
+    if (mode !== "code-email" || !canPasskey) return;
+    let live = true;
+    void browserSupportsWebAuthnAutofill().then((ok) => {
+      if (!ok || !live) return;
+      loginWithPasskey({ autofill: true })
+        .then(() => {
+          if (!live) return;
+          markSignedInNow();
+          navigate("/");
+        })
+        .catch((err: unknown) => {
+          // Cancelled or dismissed: the person carries on with the code.
+          if (live && err instanceof ApiError) setError(err.message);
+        });
+    });
+    return () => {
+      live = false;
+      WebAuthnAbortService.cancelCeremony();
+    };
+    // Restart only when the step changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
   const onDemo = (as: string) =>
     run(async () => {
       await loginToDemo(as);
@@ -63,9 +91,9 @@ export function useLoginFlow() {
     return run(async () => {
       await verifyCode(email, code);
       markSignedInNow();
-      // Signed in with a code: no passkey for this address on this device
-      // (a new phone, or this Friday moved to a new domain). Offer one.
-      if (canPasskey) setMode("add-passkey");
+      // Signed in with a code: offer a passkey, unless this device already
+      // has one for this email or the person said "Not now" lately.
+      if (canPasskey && shouldOfferPasskey(email)) setMode("add-passkey");
       else navigate("/");
     }, "Invalid or expired code");
   };
@@ -83,6 +111,10 @@ export function useLoginFlow() {
 
   return {
     mode, setMode: choose, email, setEmail, code, setCode, error, submitting, canPasskey,
-    onDemo, onPasskeyLogin, onRequestCode, onVerifyCode, onAddPasskey, skip: () => navigate("/"),
+    onDemo, onPasskeyLogin, onRequestCode, onVerifyCode, onAddPasskey,
+    skip: () => {
+      rememberPasskeyDeclined(email);
+      navigate("/");
+    },
   };
 }
