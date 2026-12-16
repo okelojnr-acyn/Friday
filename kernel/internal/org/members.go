@@ -32,6 +32,8 @@ type memberView struct {
 	Perms     []string `json:"perms"`
 	Locations []string `json:"locations"`
 	ReportsTo *string  `json:"reports_to"`
+	// What they're called here ("Head chef"); "" when not set.
+	Title string `json:"title"`
 }
 
 // List is readable by any authenticated member, not just admins --
@@ -48,7 +50,7 @@ func (m *Members) List(w http.ResponseWriter, r *http.Request) {
 		SELECT u.id, u.email, u.full_name, mem.role, mem.created_at, mem.staff_id, mem.perms,
 		       COALESCE((SELECT array_agg(ml.location_id::text ORDER BY ml.location_id) FROM core.membership_locations ml
 		                 WHERE ml.org_id = mem.org_id AND ml.user_id = mem.user_id), '{}'),
-		       mem.reports_to::text
+		       mem.reports_to::text, mem.title
 		FROM core.memberships mem
 		JOIN core.users u ON u.id = mem.user_id
 		WHERE mem.org_id = $1
@@ -64,7 +66,7 @@ func (m *Members) List(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var mv memberView
 		if err := rows.Scan(&mv.UserID, &mv.Email, &mv.FullName, &mv.Role, &mv.CreatedAt,
-			&mv.StaffID, &mv.Perms, &mv.Locations, &mv.ReportsTo); err != nil {
+			&mv.StaffID, &mv.Perms, &mv.Locations, &mv.ReportsTo, &mv.Title); err != nil {
 			http.Error(w, "db error", http.StatusInternalServerError)
 			return
 		}

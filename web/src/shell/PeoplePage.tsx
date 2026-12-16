@@ -2,11 +2,13 @@ import { fullDate } from "../ui/resource/fieldFormat";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ApiError } from "../lib/api";
+import { fetchCatalog } from "../lib/catalog";
 import { useAuth } from "../lib/auth";
 import {
   accessRules,
   createInvite,
   getLimits,
+  jobsFor,
   listInvites,
   listLocations,
   listPeople,
@@ -21,6 +23,7 @@ import {
   SCOPE_LABEL,
   staffFull,
   storesFull,
+  TITLE_SUGGESTIONS,
   updatePerson,
   type AccessRules,
   type Invite,
@@ -47,6 +50,15 @@ const ROLES_BELOW_OWNER = ["admin", "branch_manager", "team_leader", "member", "
 // What a branch manager may hand out (kernel invite_links.go).
 const MANAGER_ROLES = ["team_leader", "member"];
 const MANAGER_PERMS = ["cashier", "warehouse", "logistics", "purchasing", "sales", "service"];
+
+/** The apps this business uses (null until known: every job shows). */
+function useInstalledApps(): Set<string> | null {
+  const [apps, setApps] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    fetchCatalog().then((c) => setApps(new Set(c.filter((a) => a.installed).map((a) => a.name))), () => setApps(null));
+  }, []);
+  return apps;
+}
 const PERMS = ["cashier", "warehouse", "logistics", "purchasing", "sales", "accounting", "hr", "service"];
 
 function errText(err: unknown, fallback: string) {
@@ -179,7 +191,7 @@ export function PeoplePage() {
                     >
                       <td>
                         <div style={{ fontWeight: 600 }}>{p.full_name || p.email}</div>
-                        {p.full_name ? <div className="field-label">{p.email}</div> : null}
+                        {p.title || p.full_name ? <div className="field-label">{[p.title, p.full_name ? p.email : ""].filter(Boolean).join(" · ")}</div> : null}
                       </td>
                       <td className="mono">{p.staff_id ?? "—"}</td>
                       <td>
@@ -290,6 +302,8 @@ function PersonDrawer({
   const [perms, setPerms] = useState(person.perms);
   const [locs, setLocs] = useState(person.locations);
   const [boss, setBoss] = useState(person.reports_to ?? "");
+  const [title, setTitle] = useState(person.title ?? "");
+  const installed = useInstalledApps();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const holdsAll = role === "owner" || role === "admin";
@@ -299,7 +313,7 @@ function PersonDrawer({
     setBusy(true);
     setError(null);
     try {
-      await updatePerson(person.user_id, { role, perms, locations: locs, reports_to: boss });
+      await updatePerson(person.user_id, { role, perms, locations: locs, reports_to: boss, ...(person.title !== undefined ? { title } : {}) });
       onSaved();
       toast(`Saved ${person.full_name || person.email}`);
     } catch (err) {
@@ -343,6 +357,14 @@ function PersonDrawer({
         {person.email} · Staff ID <span className="mono">{person.staff_id ?? "—"}</span>
       </div>
       {locked ? <p className="field-label">Only an owner changes another owner.</p> : null}
+      {person.title !== undefined ? (
+        <FieldWrap label="Job title" hint="What they're called here. Their role and jobs decide what they can do.">
+          <Input list="job-titles" value={title} maxLength={60} placeholder="Head chef" disabled={locked} onChange={(e) => setTitle(e.target.value)} />
+          <datalist id="job-titles">
+            {TITLE_SUGGESTIONS.map((t) => <option key={t} value={t} />)}
+          </datalist>
+        </FieldWrap>
+      ) : null}
       <FieldWrap label="Role">
         <Select value={role} onChange={(e) => setRole(e.target.value)} disabled={locked}>
           {(isOwner ? ["owner", ...ROLES_BELOW_OWNER] : ROLES_BELOW_OWNER).map((r) => (
@@ -357,7 +379,7 @@ function PersonDrawer({
         <p className="field-label">Owners and admins do every job, at every location.</p>
       ) : (
         <>
-          <Toggles legend="Jobs" options={PERMS} labels={PERM_LABEL} value={perms} onChange={setPerms} disabled={locked} />
+          <Toggles legend="Jobs" options={jobsFor(PERMS, installed, person.perms)} labels={PERM_LABEL} value={perms} onChange={setPerms} disabled={locked} />
           <Toggles
             legend="Works at (none ticked: every location)"
             options={locations.map((l) => l.id)}
@@ -409,7 +431,8 @@ function InviteDrawer({
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<Invite | null>(null);
   const roles = managerOnly ? MANAGER_ROLES : ROLES_BELOW_OWNER;
-  const perms_ = managerOnly ? MANAGER_PERMS : PERMS;
+  const installed = useInstalledApps();
+  const perms_ = jobsFor(managerOnly ? MANAGER_PERMS : PERMS, installed);
   const holdsAll = role === "admin";
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
