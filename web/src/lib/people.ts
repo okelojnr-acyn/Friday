@@ -14,6 +14,8 @@ export interface Person {
   /** Location ids; none listed = all locations. */
   locations: string[];
   reports_to: string | null;
+  /** "Head chef"; an older kernel sends none. */
+  title?: string;
 }
 
 export interface Invite {
@@ -46,7 +48,7 @@ export interface AccessRules {
 export const listPeople = () => api.cached<Person[]>("/orgs/members", SHORT);
 export const updatePerson = (
   userId: string,
-  patch: { role?: string; perms?: string[]; locations?: string[]; reports_to?: string },
+  patch: { role?: string; perms?: string[]; locations?: string[]; reports_to?: string; title?: string },
 ) => api.patch<void>(`/orgs/members/${userId}`, patch);
 export const removePerson = (userId: string) => api.del<void>(`/orgs/members/${userId}`);
 
@@ -109,6 +111,33 @@ export const PERM_LABEL: Record<string, string> = {
   hr: "HR: staff records and pay",
   service: "Service: tables, kitchen and rooms (waiters, cooks, front desk)",
 };
+
+/** The app a job works in: a job shows only when the business uses one of
+ * them (a landlord isn't offered "Driver" or "Service"). */
+export const JOB_APPS: Record<string, string[]> = {
+  cashier: ["invoicing"],
+  warehouse: ["inventory"],
+  purchasing: ["inventory"],
+  logistics: ["fleets"],
+  sales: ["crm", "properties"],
+  accounting: ["accounting"],
+  hr: ["minions"],
+  service: ["hospitality"],
+};
+
+/** The jobs to offer: those whose app is on, plus any the person already
+ * holds (so saving never drops one silently). Unknown apps list: all. */
+export function jobsFor(all: string[], installed: Set<string> | null, held: string[] = []): string[] {
+  if (!installed) return all;
+  return all.filter((j) => held.includes(j) || !JOB_APPS[j] || JOB_APPS[j].some((a) => installed.has(a)));
+}
+
+/** Job titles people use, offered as suggestions (any title can be typed). */
+export const TITLE_SUGGESTIONS = [
+  "Manager", "Supervisor", "Cashier", "Shop assistant", "Store keeper", "Driver", "Accountant",
+  "Waiter", "Cook", "Head chef", "Barman", "Front desk", "Housekeeping",
+  "Letting agent", "Caretaker", "Pharmacist", "Sales rep",
+];
 
 /** Plain words for a rule, for "what can this role do?". */
 export const RULE_LABEL: Record<string, string> = {
