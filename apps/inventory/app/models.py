@@ -298,6 +298,7 @@ class ShopOrder(Base):
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     total_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     token_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    location_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     lines: Mapped[list["ShopOrderLine"]] = relationship(cascade="all, delete-orphan", lazy="selectin")

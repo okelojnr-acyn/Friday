@@ -190,3 +190,30 @@ async def test_staff_queue_filters_by_several_statuses(client, principal, as_pri
     assert [o["id"] for o in (await client.get("/shop_orders", params={"status": "placed"})).json()] == [placed["id"]]
     as_principal(make_principal(role="admin"))
     assert (await client.get("/shop_orders", params={"status": "paid"})).json() == []
+
+
+async def test_a_website_sells_from_its_branch(client, principal, as_principal, kernel_auth_header):
+    """My Store: a website set to sell from the East branch takes East's stock
+    (the kernel passes the branch as Friday-Location on the shop's call)."""
+    import uuid
+    from dataclasses import replace
+
+    west_loc, east_loc = str(uuid.uuid4()), str(uuid.uuid4())
+    as_principal(replace(principal, role="admin"))
+    west = (await client.post("/warehouses", json={"name": "West", "location_id": west_loc})).json()
+    east = (await client.post("/warehouses", json={"name": "East", "location_id": east_loc})).json()
+    tea = (await client.post("/products", json={"name": "Tea", "price_cents": 35000})).json()
+    for wh in (west, east):
+        r = await client.post(f"/products/{tea['id']}/adjust-stock", json={"delta": 5, "reason": "received", "warehouse_id": wh["id"]})
+        assert r.status_code == 200, r.text
+    as_principal(as_shop(principal))
+    order = (await client.post("/shop/orders", headers={"Friday-Location": east_loc}, json={
+        "customer_name": "Achieng", "phone": "0722 222 222", "fulfilment": "pickup",
+        "lines": [{"product_id": tea["id"], "quantity": 2}]})).json()
+    sale = {"id": "evt-shop-branch", "org_id": principal.org_id, "payload": {
+        "invoice_number": "WEB-" + order["number"], "shop_order_id": order["id"],
+        "lines": [{"product_id": tea["id"], "quantity": 2}]}}
+    assert (await client.post("/internal/webhooks/pos-sale", headers=kernel_auth_header, json=sale)).status_code == 204
+    as_principal(replace(principal, role="admin"))
+    sold = [m for m in (await client.get("/stock_moves")).json() if float(m["qty_delta"]) < 0]
+    assert [m["warehouse_id"] for m in sold] == [east["id"]]

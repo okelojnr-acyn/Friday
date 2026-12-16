@@ -24,7 +24,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from friday_common import Principal, get_current_principal, get_org_session, publish_event
 from pydantic import BaseModel, Field
 from friday_common.access import Scope, require
@@ -53,6 +53,13 @@ staff_router = APIRouter(prefix="/shop_orders", tags=["shop-orders"])
 
 # How long an unpaid order holds its stock.
 HOLD = timedelta(hours=2)
+
+
+def _uuid_or_none(v: str | None) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(v) if v else None
+    except ValueError:
+        return None
 
 
 def shop_only(principal: Principal = Depends(get_current_principal)) -> Principal:
@@ -217,7 +224,12 @@ def _view(o: ShopOrder) -> dict:
 
 
 @router.post("/orders", status_code=201)
-async def place_order(body: OrderIn, principal: Principal = Depends(shop_only), session: AsyncSession = Depends(get_org_session)):
+async def place_order(
+    body: OrderIn,
+    principal: Principal = Depends(shop_only),
+    session: AsyncSession = Depends(get_org_session),
+    friday_location: str | None = Header(default=None, alias="Friday-Location"),
+):
     phone, email = body.phone.strip(), body.email.strip()
     if not phone and not email:
         raise HTTPException(422, "add a phone number or an email so the shop can reach you")
@@ -243,6 +255,8 @@ async def place_order(body: OrderIn, principal: Principal = Depends(shop_only), 
         note=body.note.strip(),
         total_cents=priced["total_cents"],
         token_hash=_token_hash(token),
+        # The website's branch (kernel, shop token only): its stock goes.
+        location_id=_uuid_or_none(friday_location),
         created_at=now,
         updated_at=now,
         lines=[

@@ -652,3 +652,78 @@ func TestPublicMenuRoomsAndStays(t *testing.T) {
 		t.Fatalf("no app: %d", w.Code)
 	}
 }
+
+// My Store: a website sells from one branch: its calls carry the branch,
+// its storefront shows the branch's details, and a new key for the same
+// site keeps it.
+func TestWebsiteSellsFromABranch(t *testing.T) {
+	dsn := os.Getenv("KERNEL_TEST_DATABASE_URL")
+	if dsn == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KERNEL_TEST_DATABASE_URL must be set in CI")
+		}
+		t.Skip("KERNEL_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	var orgID, east, elsewhere string
+	pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug, currency) VALUES ('Duka', $1, 'KES') RETURNING id::text`,
+		fmt.Sprintf("duka3-%d", time.Now().UnixNano())).Scan(&orgID)
+	pool.QueryRow(ctx, `INSERT INTO core.locations (org_id, name, address, phone, hours) VALUES ($1, 'East', 'Jogoo Rd', '+254 711 000 000', 'Mon-Sat 8-8') RETURNING id::text`, orgID).Scan(&east)
+	pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug) VALUES ('Other', $1) RETURNING id::text`, fmt.Sprintf("other-%d", time.Now().UnixNano())).Scan(&elsewhere)
+	pool.QueryRow(ctx, `SELECT id::text FROM core.locations WHERE org_id = $1`, elsewhere).Scan(&elsewhere) // its Main
+	key := "fpk_" + strings.Repeat("b", 30) + fmt.Sprint(time.Now().UnixNano()%1e9)
+	var keyID string
+	pool.QueryRow(ctx, `INSERT INTO core.shop_keys (org_id, name, key, origins) VALUES ($1::uuid, 'Web', $2, '{https://duka.example}') RETURNING id::text`, orgID, key).Scan(&keyID)
+
+	var sawLocation string
+	inventory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawLocation = r.Header.Get("Friday-Location")
+		w.Write([]byte(`{"lines":[],"total_cents":0,"problems":[]}`))
+	}))
+	defer inventory.Close()
+	h := &Handlers{Pool: pool, Issuer: auth.NewIssuer(strings.Repeat("s", 32), time.Hour), InventoryURL: inventory.URL}
+	asOwner := func(method, path, body string, hf http.HandlerFunc, id string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(
+			auth.WithClaims(ctx, &auth.Claims{OrgID: orgID, Role: "owner"}))
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		hf(w, r)
+		return w
+	}
+	if w := asOwner("PATCH", "/orgs/shop-keys/"+keyID, `{"location_id":"`+elsewhere+`"}`, h.SetLocation, keyID); w.Code != 400 {
+		t.Fatalf("another business's branch: %d", w.Code)
+	}
+	if w := asOwner("PATCH", "/orgs/shop-keys/"+keyID, `{"location_id":"`+east+`"}`, h.SetLocation, keyID); w.Code != 204 {
+		t.Fatalf("set the branch: %d %s", w.Code, w.Body)
+	}
+	pub := func(hf http.HandlerFunc, method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		hf(w, r)
+		return w
+	}
+	if w := pub(h.Quote, "POST", "/public/quote?key="+key, `{"lines":[]}`); w.Code != 200 || sawLocation != east {
+		t.Fatalf("the shop's call carries the branch: %d %q", w.Code, sawLocation)
+	}
+	if w := pub(h.Storefront, "GET", "/public/storefront?key="+key, ""); !strings.Contains(w.Body.String(), `"store":{"name":"East","address":"Jogoo Rd","phone":"+254 711 000 000","hours":"Mon-Sat 8-8"}`) {
+		t.Fatalf("storefront: %s", w.Body)
+	}
+	w := asOwner("POST", "/orgs/shop-keys", `{"name":"Web 2","origins":["https://duka.example","https://www.duka.co.ke"]}`, h.Create, "")
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"location_id":"`+east+`"`) {
+		t.Fatalf("a new key for the same site keeps its branch: %d %s", w.Code, w.Body)
+	}
+	if w := asOwner("PATCH", "/orgs/shop-keys/"+keyID, `{"location_id":""}`, h.SetLocation, keyID); w.Code != 204 {
+		t.Fatalf("back to all stock: %d", w.Code)
+	}
+	if w := pub(h.Storefront, "GET", "/public/storefront?key="+key, ""); strings.Contains(w.Body.String(), `"store"`) {
+		t.Fatalf("no branch, no store: %s", w.Body)
+	}
+}
