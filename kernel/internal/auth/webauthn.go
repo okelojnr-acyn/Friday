@@ -3,11 +3,14 @@ package auth
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"strings"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,6 +39,9 @@ type webauthnUser struct {
 	email       string
 	fullName    string
 	credentials []webauthn.Credential
+	// legacy holds the indexes of credentials saved before migration 0034,
+	// whose flags were never stored (see adoptLegacyFlags).
+	legacy []int
 }
 
 func (u *webauthnUser) WebAuthnID() []byte                        { return []byte(u.id) }
@@ -50,18 +56,24 @@ func (u *webauthnUser) WebAuthnCredentials() []webauthn.Credential { return u.cr
 // rejected client-side instead of silently duplicating a credential).
 func loadWebauthnUser(ctx context.Context, pool *pgxpool.Pool, userID, email, fullName string) (*webauthnUser, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT credential_id, public_key, sign_count FROM core.webauthn_credentials WHERE user_id = $1
+		SELECT credential_id, public_key, sign_count, backup_eligible, backup_state, user_verified,
+		       transports, aaguid, attestation_type, attestation_format
+		FROM core.webauthn_credentials WHERE user_id = $1
 	`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var creds []webauthn.Credential
+	u := &webauthnUser{id: userID, email: email, fullName: fullName}
 	for rows.Next() {
-		var credIDB64, pubKeyB64 string
+		var credIDB64, pubKeyB64, aaguidHex, attType, attFormat string
 		var signCount int64
-		if err := rows.Scan(&credIDB64, &pubKeyB64, &signCount); err != nil {
+		var backupEligible *bool
+		var backupState, userVerified bool
+		var transports []string
+		if err := rows.Scan(&credIDB64, &pubKeyB64, &signCount, &backupEligible, &backupState, &userVerified,
+			&transports, &aaguidHex, &attType, &attFormat); err != nil {
 			return nil, err
 		}
 		idBytes, err := base64.RawURLEncoding.DecodeString(credIDB64)
@@ -72,13 +84,43 @@ func loadWebauthnUser(ctx context.Context, pool *pgxpool.Pool, userID, email, fu
 		if err != nil {
 			return nil, err
 		}
-		creds = append(creds, webauthn.Credential{
-			ID:            idBytes,
-			PublicKey:     pkBytes,
-			Authenticator: webauthn.Authenticator{SignCount: uint32(signCount)},
-		})
+		aaguid, _ := hex.DecodeString(aaguidHex)
+		cred := webauthn.Credential{
+			ID:                idBytes,
+			PublicKey:         pkBytes,
+			AttestationType:   attType,
+			AttestationFormat: attFormat,
+			Flags: webauthn.CredentialFlags{
+				UserPresent:  true,
+				UserVerified: userVerified,
+				BackupState:  backupState,
+			},
+			Authenticator: webauthn.Authenticator{SignCount: uint32(signCount), AAGUID: aaguid},
+		}
+		for _, t := range transports {
+			cred.Transport = append(cred.Transport, protocol.AuthenticatorTransport(t))
+		}
+		if backupEligible == nil {
+			u.legacy = append(u.legacy, len(u.credentials))
+		} else {
+			cred.Flags.BackupEligible = *backupEligible
+		}
+		u.credentials = append(u.credentials, cred)
 	}
-	return &webauthnUser{id: userID, email: email, fullName: fullName, credentials: creds}, nil
+	return u, rows.Err()
+}
+
+// adoptLegacyFlags fills in the backup-eligible flag of passkeys saved
+// before migration 0034 from the sign-in in hand. That flag never changes
+// for a passkey, so the first assertion tells the truth about it;
+// recordWebauthnUse then saves it, and later sign-ins are checked against
+// the stored value as go-webauthn intends. Without this, every synced
+// passkey saved earlier would stay unusable.
+func (u *webauthnUser) adoptLegacyFlags(parsed *protocol.ParsedCredentialAssertionData) {
+	be := parsed.Response.AuthenticatorData.Flags.HasBackupEligible()
+	for _, i := range u.legacy {
+		u.credentials[i].Flags.BackupEligible = be
+	}
 }
 
 // findUserByEmail looks up just enough to start a login ceremony --
@@ -144,6 +186,29 @@ func consumeWebauthnChallenge(ctx context.Context, pool *pgxpool.Pool, sessionID
 	return &session, nil
 }
 
+// passkeyUserResolver finds the account a discoverable passkey names by
+// its user handle (the account's id, set at registration) and fills in
+// the flags of passkeys saved before 0034 from this sign-in. Shared by
+// sign-in and step-up so both treat passkeys the same way.
+func (h *Handlers) passkeyUserResolver(ctx context.Context, parsed *protocol.ParsedCredentialAssertionData, logPrefix string) webauthn.DiscoverableUserHandler {
+	return func(rawID, userHandle []byte) (webauthn.User, error) {
+		userID := string(userHandle)
+		var email, fullName string
+		if err := h.Pool.QueryRow(ctx,
+			`SELECT email, full_name FROM core.users WHERE id = $1::uuid`, userID,
+		).Scan(&email, &fullName); err != nil {
+			log.Printf("%s: resolve userHandle %q: %v", logPrefix, userID, err)
+			return nil, errors.New("unknown credential")
+		}
+		u, err := loadWebauthnUser(ctx, h.Pool, userID, email, fullName)
+		if err != nil {
+			return nil, err
+		}
+		u.adoptLegacyFlags(parsed)
+		return u, nil
+	}
+}
+
 // errNoKernelAccount: the token is valid but names nobody in core.users,
 // neither by id nor (within the token's org) by email. Happens with a
 // Friday Host SSO token for someone the install doesn't know.
@@ -194,12 +259,20 @@ func resolveWebauthnUser(ctx context.Context, pool *pgxpool.Pool, claims *Claims
 // errCredentialTaken.
 func storeWebauthnCredential(ctx context.Context, pool *pgxpool.Pool, userID string, cred *webauthn.Credential, deviceLabel string) error {
 	var id string
+	transports := make([]string, 0, len(cred.Transport))
+	for _, t := range cred.Transport {
+		transports = append(transports, string(t))
+	}
 	err := pool.QueryRow(ctx, `
-		INSERT INTO core.webauthn_credentials (user_id, credential_id, public_key, sign_count, device_label)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO core.webauthn_credentials (user_id, credential_id, public_key, sign_count, device_label,
+			backup_eligible, backup_state, user_verified, transports, aaguid, attestation_type, attestation_format)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (credential_id) DO UPDATE
 			SET public_key = EXCLUDED.public_key, sign_count = EXCLUDED.sign_count,
-			    device_label = CASE WHEN EXCLUDED.device_label = '' THEN core.webauthn_credentials.device_label ELSE EXCLUDED.device_label END
+			    device_label = CASE WHEN EXCLUDED.device_label = '' THEN core.webauthn_credentials.device_label ELSE EXCLUDED.device_label END,
+			    backup_eligible = EXCLUDED.backup_eligible, backup_state = EXCLUDED.backup_state,
+			    user_verified = EXCLUDED.user_verified, transports = EXCLUDED.transports, aaguid = EXCLUDED.aaguid,
+			    attestation_type = EXCLUDED.attestation_type, attestation_format = EXCLUDED.attestation_format
 			WHERE core.webauthn_credentials.user_id = EXCLUDED.user_id
 		RETURNING id
 	`,
@@ -208,6 +281,13 @@ func storeWebauthnCredential(ctx context.Context, pool *pgxpool.Pool, userID str
 		base64.RawURLEncoding.EncodeToString(cred.PublicKey),
 		int64(cred.Authenticator.SignCount),
 		deviceLabel,
+		cred.Flags.BackupEligible,
+		cred.Flags.BackupState,
+		cred.Flags.UserVerified,
+		transports,
+		hex.EncodeToString(cred.Authenticator.AAGUID),
+		cred.AttestationType,
+		cred.AttestationFormat,
 	).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errCredentialTaken
@@ -225,9 +305,15 @@ func webauthnCredentialKnown(ctx context.Context, pool *pgxpool.Pool, credential
 	return err != nil || known
 }
 
-func updateWebauthnSignCount(ctx context.Context, pool *pgxpool.Pool, credentialID []byte, signCount uint32) error {
+// recordWebauthnUse saves what a successful sign-in learned about the
+// passkey: its counter, its flags (the backup-eligible flag of a passkey
+// saved before 0034 lands here) and when it was last used.
+func recordWebauthnUse(ctx context.Context, pool *pgxpool.Pool, cred *webauthn.Credential) error {
 	_, err := pool.Exec(ctx, `
-		UPDATE core.webauthn_credentials SET sign_count = $1 WHERE credential_id = $2
-	`, signCount, base64.RawURLEncoding.EncodeToString(credentialID))
+		UPDATE core.webauthn_credentials
+		SET sign_count = $1, backup_eligible = $2, backup_state = $3, user_verified = $4, last_used_at = now()
+		WHERE credential_id = $5
+	`, int64(cred.Authenticator.SignCount), cred.Flags.BackupEligible, cred.Flags.BackupState, cred.Flags.UserVerified,
+		base64.RawURLEncoding.EncodeToString(cred.ID))
 	return err
 }
