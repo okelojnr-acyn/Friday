@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { forgetPasskeyOnDevice } from "../lib/passkeyDevice";
 import { Button } from "../ui/Button";
 import { FieldWrap, Input } from "../ui/Field";
 
@@ -38,10 +39,12 @@ export function AccountPage() {
       const [p, d] = await Promise.all([api.get<Passkey[]>("/auth/passkeys"), api.get<Device[]>("/auth/sessions")]);
       setPasskeys(p);
       setDevices(d);
+      // No passkeys left: the next code sign-in may offer one again here.
+      if (p.length === 0 && session?.email) forgetPasskeyOnDevice(session.email);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not load your sign-in settings");
     }
-  }, []);
+  }, [session?.email]);
 
   useEffect(() => {
     void load();
