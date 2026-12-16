@@ -7,7 +7,10 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -16,7 +19,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -254,5 +261,174 @@ func TestLoginWithAPasskeyTheServerNeverStoredSaysSo(t *testing.T) {
 	json.Unmarshal(rec.Body.Bytes(), &out)
 	if rec.Code != http.StatusUnauthorized || out["code"] != "unknown_credential" || out["credential_id"] != b64(rawID) {
 		t.Fatalf("got %d %v", rec.Code, out)
+	}
+}
+
+// testAuthenticator signs WebAuthn assertions with a real P-256 key, so a
+// sign-in goes through go-webauthn's full checks, flags included.
+type testAuthenticator struct {
+	key    *ecdsa.PrivateKey
+	credID []byte
+}
+
+func newTestAuthenticator(t *testing.T) *testAuthenticator {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := make([]byte, 16)
+	_, _ = rand.Read(id)
+	return &testAuthenticator{key: key, credID: id}
+}
+
+// cosePublicKey is the key as an authenticator reports it at registration.
+func (a *testAuthenticator) cosePublicKey(t *testing.T) []byte {
+	t.Helper()
+	b, err := webauthncbor.Marshal(webauthncose.EC2PublicKeyData{
+		PublicKeyData: webauthncose.PublicKeyData{KeyType: int64(webauthncose.EllipticKey), Algorithm: int64(webauthncose.AlgES256)},
+		Curve:         1, // P-256
+		XCoord:        a.key.PublicKey.X.FillBytes(make([]byte, 32)),
+		YCoord:        a.key.PublicKey.Y.FillBytes(make([]byte, 32)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// Authenticator data flag bits.
+const (
+	flagUP = 0x01
+	flagUV = 0x04
+	flagBE = 0x08
+	flagBS = 0x10
+	// A synced passkey (Google Password Manager, iCloud Keychain): backup
+	// eligible and backed up. Its counter stays 0.
+	syncedFlags = flagUP | flagUV | flagBE | flagBS
+	// A device-bound one (Windows Hello).
+	deviceFlags = flagUP | flagUV
+)
+
+// signIn runs PasskeyLoginOptions + PasskeyLoginVerify as the browser would.
+func (a *testAuthenticator) signIn(t *testing.T, h *Handlers, userID string, flags byte) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.PasskeyLoginOptions(rec, httptest.NewRequest(http.MethodPost, "/auth/passkey/login-options", nil))
+	var opts struct {
+		SessionID string `json:"session_id"`
+		PublicKey struct {
+			Challenge string `json:"challenge"`
+		} `json:"publicKey"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &opts); err != nil || opts.SessionID == "" {
+		t.Fatalf("login options: %d %s", rec.Code, rec.Body)
+	}
+
+	b64 := base64.RawURLEncoding.EncodeToString
+	clientData := []byte(`{"type":"webauthn.get","challenge":"` + opts.PublicKey.Challenge + `","origin":"http://localhost:5173"}`)
+	rpHash := sha256.Sum256([]byte("localhost"))
+	authData := append(rpHash[:], flags, 0, 0, 0, 0) // counter 0, as synced passkeys send
+	cdHash := sha256.Sum256(clientData)
+	digest := sha256.Sum256(append(append([]byte{}, authData...), cdHash[:]...))
+	sig, err := ecdsa.SignASN1(rand.Reader, a.key, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"id": b64(a.credID), "rawId": b64(a.credID), "type": "public-key",
+		"response": map[string]string{
+			"clientDataJSON":    b64(clientData),
+			"authenticatorData": b64(authData),
+			"signature":         b64(sig),
+			"userHandle":        b64([]byte(userID)),
+		},
+	})
+	rec = httptest.NewRecorder()
+	h.PasskeyLoginVerify(rec, httptest.NewRequest(http.MethodPost, "/auth/passkey/login-verify?session_id="+opts.SessionID, bytes.NewReader(body)))
+	return rec
+}
+
+func newPasskeyUser(t *testing.T, h *Handlers) string {
+	t.Helper()
+	userID, err := h.joinOrg(context.Background(), "pk-"+randHex(4)+"@example.com", "Pat", newOrg(t, h.Pool), "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return userID
+}
+
+// The owner's 2026-12-16 report: phone and Google Password Manager
+// passkeys never signed in. A passkey saved before 0034 has no stored
+// flags; its first sign-in supplies them, and later ones are checked.
+func TestSyncedPasskeySavedBeforeFlagsWereStoredSignsIn(t *testing.T) {
+	pool := testPool(t)
+	h := testHandlers(t, pool)
+	h.Issuer = NewIssuer("test-secret-test-secret-test-secret", time.Hour)
+	ctx := context.Background()
+	userID := newPasskeyUser(t, h)
+	a := newTestAuthenticator(t)
+	// Saved the way the kernel did before 0034: no flags.
+	if _, err := pool.Exec(ctx, `INSERT INTO core.webauthn_credentials (user_id, credential_id, public_key, sign_count)
+		VALUES ($1, $2, $3, 0)`, userID, base64.RawURLEncoding.EncodeToString(a.credID),
+		base64.RawURLEncoding.EncodeToString(a.cosePublicKey(t))); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 1; i <= 2; i++ {
+		if rec := a.signIn(t, h, userID, syncedFlags); rec.Code != http.StatusOK {
+			t.Fatalf("sign-in %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	var be *bool
+	var used *time.Time
+	if err := pool.QueryRow(ctx, `SELECT backup_eligible, last_used_at FROM core.webauthn_credentials WHERE user_id = $1`, userID).
+		Scan(&be, &used); err != nil {
+		t.Fatal(err)
+	}
+	if be == nil || !*be || used == nil {
+		t.Fatalf("flags not saved after sign-in: backup_eligible=%v last_used_at=%v", be, used)
+	}
+}
+
+// A synced passkey registered now keeps its flags and signs in; a
+// device-bound one that suddenly claims to be synced is still refused.
+func TestPasskeyFlagsAreStoredAtRegistration(t *testing.T) {
+	pool := testPool(t)
+	h := testHandlers(t, pool)
+	h.Issuer = NewIssuer("test-secret-test-secret-test-secret", time.Hour)
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name       string
+		storedBE   bool
+		flags      byte
+		wantStatus int
+	}{
+		{"synced", true, syncedFlags, http.StatusOK},
+		{"device-bound", false, deviceFlags, http.StatusOK},
+		{"device-bound claiming synced", false, syncedFlags, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			userID := newPasskeyUser(t, h)
+			a := newTestAuthenticator(t)
+			cred := &webauthn.Credential{
+				ID:        a.credID,
+				PublicKey: a.cosePublicKey(t),
+				Flags:     webauthn.CredentialFlags{UserPresent: true, UserVerified: true, BackupEligible: tc.storedBE, BackupState: tc.storedBE},
+				Transport: []protocol.AuthenticatorTransport{protocol.Internal, protocol.Hybrid},
+			}
+			if err := storeWebauthnCredential(ctx, pool, userID, cred, ""); err != nil {
+				t.Fatal(err)
+			}
+			if rec := a.signIn(t, h, userID, tc.flags); rec.Code != tc.wantStatus {
+				t.Fatalf("want %d, got %d %s", tc.wantStatus, rec.Code, rec.Body)
+			}
+			var transports []string
+			_ = pool.QueryRow(ctx, `SELECT transports FROM core.webauthn_credentials WHERE user_id = $1`, userID).Scan(&transports)
+			if len(transports) != 2 {
+				t.Fatalf("transports not stored: %v", transports)
+			}
+		})
 	}
 }
