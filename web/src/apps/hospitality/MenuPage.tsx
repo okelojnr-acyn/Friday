@@ -268,7 +268,14 @@ function DishEditor({ item, products, categories, outlets, onClose, onSaved }: {
             <ul className="hosp-list">
               {recipe.map((r, i) => (
                 <li key={r.product_id} className="hosp-recipe-row">
-                  <span>{byId.get(r.product_id)?.name ?? r.name}</span>
+                  <span>
+                    {byId.get(r.product_id)?.name ?? r.name}
+                    {byId.get(r.product_id) && !byId.get(r.product_id)!.track_inventory ? (
+                      <small className="hosp-warn"> Stock isn't counted for this product: turn on Track stock in Inventory.</small>
+                    ) : byId.get(r.product_id) && !byId.get(r.product_id)!.cost_cents ? (
+                      <small className="hosp-warn"> No cost in Inventory: the dish's cost can't be booked.</small>
+                    ) : null}
+                  </span>
                   <Input aria-label={`How much ${r.name}`} inputMode="decimal" value={r.quantity}
                     onChange={(e) => setRecipe(recipe.map((x, j) => (j === i ? { ...x, quantity: e.target.value } : x)))} />
                   <span className="hosp-muted">{baseUnit(r.product_id)}</span>

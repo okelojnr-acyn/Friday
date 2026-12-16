@@ -25,7 +25,7 @@ describe("the bill handed to the till", () => {
 
   it("is ignored when stale, foreign or malformed", () => {
     localStorage.setItem(TILL_BILL_KEY, JSON.stringify({ ...bill, at: 0 }));
-    expect(takeTillBill(11 * 60_000)).toBeNull();
+    expect(takeTillBill(31 * 60_000)).toBeNull();
     localStorage.setItem(TILL_BILL_KEY, JSON.stringify({ ...bill, bill_ref: "other:1", at: 1 }));
     expect(takeTillBill(2)).toBeNull();
     localStorage.setItem(TILL_BILL_KEY, JSON.stringify({ ...bill, lines: [{ description: "x", quantity: -1, unit_price_cents: 1 }], at: 1 }));

@@ -120,7 +120,9 @@ export function WaitingForYou() {
         {claims && claims.length === 0 ? (
           <div className="minions-empty">
             <p className="minions-empty-title">Nothing to decide</p>
-            <p className="field-label">When someone you look after sends a claim, it shows up here, and on Telegram if you've linked Guss.</p>
+            <p className="field-label">
+              Claims, advances, trips and time off from the people you look after show up here, and on Telegram if you've linked Guss.
+            </p>
           </div>
         ) : null}
         <ul className="minions-cardlist">

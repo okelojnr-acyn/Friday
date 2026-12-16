@@ -5,6 +5,7 @@ import { ApiError } from "../lib/api";
 import { Button } from "../ui/Button";
 import { FieldWrap, Input } from "../ui/Field";
 import { Card } from "../ui/Card";
+import { FridayMark } from "../ui/FridayMark";
 
 /** The other half of Settings > Members' invite flow: finishes joining
  * an existing org from the code an admin's invite emailed, instead of
@@ -68,7 +69,8 @@ function JoinByLink({ token }: { token: string }) {
   }
 
   return (
-    <div style={{ display: "flex", justifyContent: "center", padding: "8vh 16px 0" }}>
+    <main className="auth-shell">
+      <div className="auth-brand"><FridayMark size={28} /><span>Friday</span></div>
       <Card style={{ width: "min(420px, 100%)" }}>
         {problem ? (
           <>
@@ -108,7 +110,7 @@ function JoinByLink({ token }: { token: string }) {
           </form>
         )}
       </Card>
-    </div>
+    </main>
   );
 }
 
@@ -139,8 +141,9 @@ function JoinByCode() {
   }
 
   return (
-    <div style={{ display: "flex", justifyContent: "center", paddingTop: "8vh" }}>
-      <Card style={{ width: 380 }}>
+    <main className="auth-shell">
+      <div className="auth-brand"><FridayMark size={28} /><span>Friday</span></div>
+      <Card style={{ width: "min(380px, 100%)" }}>
         <h1 style={{ fontSize: 20, marginTop: 0 }}>Join with an invite</h1>
         {error ? <div className="error-banner">{error}</div> : null}
         <form onSubmit={onSubmit} className="form-grid">
@@ -167,9 +170,9 @@ function JoinByCode() {
           </Button>
         </form>
         <p className="field-label" style={{ marginTop: 16 }}>
-          No invite? <Link to="/register">Create a new organization</Link> or <Link to="/login">log in</Link>.
+          No invite? <Link to="/register">Set up your business</Link> or <Link to="/login">log in</Link>.
         </p>
       </Card>
-    </div>
+    </main>
   );
 }

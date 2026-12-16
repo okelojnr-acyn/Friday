@@ -5,7 +5,7 @@ import { useAuth } from "../lib/auth";
 import { ApiError } from "../lib/api";
 import { Button } from "../ui/Button";
 import { FieldWrap, Input } from "../ui/Field";
-import { Card } from "../ui/Card";
+import { AuthShell } from "../ui/AuthShell";
 import { Icon } from "../ui/Icon";
 
 /** Three steps, no password anywhere: submit the org/profile, verify the
@@ -71,14 +71,12 @@ export function RegisterPage() {
   }
 
   return (
-    <div style={{ display: "flex", justifyContent: "center", paddingTop: "8vh" }}>
-      <Card style={{ width: 380 }}>
-        <h1 style={{ fontSize: 20, marginTop: 0 }}>Create your organization</h1>
+    <AuthShell title="Set up your business" lead="Your business's name and your email. Friday sets up the rest; you can change everything later.">
         {error ? <div className="error-banner">{error}</div> : null}
 
         {step === "profile" ? (
           <form onSubmit={onSubmitProfile} className="form-grid">
-            <FieldWrap label="Organization name" required>
+            <FieldWrap label="Business name" required>
               <Input value={orgName} onChange={(e) => setOrgName(e.target.value)} required autoFocus />
             </FieldWrap>
             <FieldWrap label="Your name">
@@ -105,7 +103,7 @@ export function RegisterPage() {
               />
             </FieldWrap>
             <Button type="submit" variant="primary" disabled={submitting}>
-              {submitting ? "Verifying..." : "Verify and create organization"}
+              {submitting ? "Verifying..." : "Verify and set up the business"}
             </Button>
           </form>
         ) : (
@@ -127,7 +125,6 @@ export function RegisterPage() {
           <br />
           Have an invite code? <Link to="/join">Join with an invite</Link>
         </p>
-      </Card>
-    </div>
+    </AuthShell>
   );
 }

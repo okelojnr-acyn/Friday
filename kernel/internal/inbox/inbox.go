@@ -96,23 +96,24 @@ func Compose(typ string, n Notice, loc *time.Location) (Message, bool) {
 			return Message{}, false
 		}
 		return Message{n.ByName + " " + verb + " your meeting", meeting, "/minions/calendar", "/people/meeting"}, true
+	// Everything waiting for a decision opens People > Approvals in the dashboard.
 	case "minions.approval.needed":
 		if n.Kind == "time_off" {
-			return Message{n.FromName + " asks for time off", what, "/minions/team", "/people/time_off"}, true
+			return Message{n.FromName + " asks for time off", what, "/minions/team", "/people/approvals"}, true
 		}
 		if n.Kind == "spend_request" || n.Kind == "trip" {
 			ask := map[string]string{"spend_request": " asks first to spend", "trip": " asks to go on a trip"}[n.Kind]
-			return Message{n.FromName + ask, amount + " for " + what, "/minions/team", "/minions/team"}, true
+			return Message{n.FromName + ask, amount + " for " + what, "/minions/team", "/people/approvals"}, true
 		}
 		if n.Kind == "salary_advance" {
 			body := amount
 			if what != "" {
 				body += " for " + what
 			}
-			return Message{n.FromName + " asks for a salary advance", body, "/minions/team", "/people/salary_advance"}, true
+			return Message{n.FromName + " asks for a salary advance", body, "/minions/team", "/people/approvals"}, true
 		}
 		return Message{n.FromName + " asks you to approve a claim", amount + " for " + what,
-			"/minions/team", "/people/expense_claim"}, true
+			"/minions/team", "/people/approvals"}, true
 	case "minions.salary_advance.decided":
 		if n.Status == "rejected" {
 			return Message{n.DecidedByName + " turned down your salary advance", amount + ": " + n.Note,

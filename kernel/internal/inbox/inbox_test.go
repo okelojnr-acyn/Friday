@@ -38,7 +38,7 @@ func TestComposeAndMoney(t *testing.T) {
 	if m, _ := Compose("minions.meeting.invited", Notice{FromName: "Bea", Meeting: "Stock count", StartsAt: "2026-11-27T07:00:00Z"}, Zone("Africa/Nairobi")); m.Title != "Bea invited you to a meeting" || m.Body != "Stock count, Fri 27 Nov, 10:00" || m.Path("member") != "/minions/calendar" {
 		t.Errorf("meeting invite: %+v", m)
 	}
-	if m, _ := Compose("minions.approval.needed", Notice{Kind: "salary_advance", FromName: "Sam", AmountCents: 500000, Currency: "KES", Description: "rent"}, nil); m.Title != "Sam asks for a salary advance" || m.Body != "KES 5,000 for rent" || m.Path("owner") != "/people/salary_advance" {
+	if m, _ := Compose("minions.approval.needed", Notice{Kind: "salary_advance", FromName: "Sam", AmountCents: 500000, Currency: "KES", Description: "rent"}, nil); m.Title != "Sam asks for a salary advance" || m.Body != "KES 5,000 for rent" || m.Path("owner") != "/people/approvals" {
 		t.Errorf("advance asked: %+v", m)
 	}
 	if m, _ := Compose("minions.approval.needed", Notice{Kind: "time_off", FromName: "Sam", Description: "Annual leave, 1-3 Dec, 3 days"}, nil); m.Title != "Sam asks for time off" || m.Body != "Annual leave, 1-3 Dec, 3 days" {
@@ -54,7 +54,7 @@ func TestComposeAndMoney(t *testing.T) {
 		t.Error("other events say nothing")
 	}
 	needed, _ := Compose("minions.approval.needed", Notice{FromName: "Sam"}, nil)
-	if needed.Path("member") != "/minions/team" || needed.Path("owner") != "/people/expense_claim" {
+	if needed.Path("member") != "/minions/team" || needed.Path("owner") != "/people/approvals" {
 		t.Error("staff go to Minions, owners to Friday")
 	}
 }
@@ -117,7 +117,7 @@ func TestInboxDeliverListRead(t *testing.T) {
 	if l.Unread != 1 || len(l.Items) != 1 || l.Items[0].Link != "/minions/team" || l.Items[0].Title != "Sam asks you to approve a claim" {
 		t.Fatalf("lead: %+v", l)
 	}
-	if o := list(owner); len(o.Items) != 1 || o.Items[0].Link != "/people/expense_claim" {
+	if o := list(owner); len(o.Items) != 1 || o.Items[0].Link != "/people/approvals" {
 		t.Fatalf("owner: %+v", o)
 	}
 	if x := list(other); len(x.Items) != 0 {

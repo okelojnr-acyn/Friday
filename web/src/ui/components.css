@@ -4546,3 +4546,19 @@ button.flow-row:focus-visible { outline: 2px solid var(--accent); outline-offset
     transition: none;
   }
 }
+
+/* Sign-in pages (ui/AuthShell.tsx): brand, a centred card, what Friday is. */
+.auth-shell { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: var(--space-3); padding: 24px 16px; }
+.auth-brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; letter-spacing: -0.01em; }
+.auth-card { width: min(380px, 100%); padding: var(--space-4); }
+.auth-title { font-size: 20px; margin: 0 0 4px; text-wrap: balance; }
+.auth-lead { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: 14px; }
+.auth-note { width: min(380px, 100%); padding: 10px 14px; border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); font-weight: 600; font-size: 14px; }
+.auth-foot { margin: 0; color: var(--text-muted); font-size: 13px; text-align: center; max-width: 380px; }
+
+/* My Store > Needs you: what's waiting, each a link to where it's done. */
+.needs-you { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+.needs-you ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.needs-you a { display: inline-flex; min-height: 36px; align-items: center; padding: 6px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-weight: 600; text-decoration: none; color: inherit; }
+.needs-you a:hover { border-color: var(--accent); }
+.needs-you a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
