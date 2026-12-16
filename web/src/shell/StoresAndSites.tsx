@@ -19,6 +19,19 @@ function siteAddress(k: SiteKey): string {
   return k.origins.find((o) => o.startsWith("https://")) ?? k.origins[0] ?? "";
 }
 
+/** One row per website: Friday Host makes a new key when a site gets
+ * another domain, and the old one stays usable, so a site can hold several.
+ * The newest stands for the site; a choice is saved on all of them. */
+export function oneRowPerSite(keys: SiteKey[]): (SiteKey & { ids: string[] })[] {
+  const rows = new Map<string, SiteKey & { ids: string[] }>();
+  for (const k of keys) {
+    const at = siteAddress(k) || k.id;
+    const had = rows.get(at);
+    rows.set(at, { ...k, ids: [...(had?.ids ?? []), k.id] }); // keys come oldest first
+  }
+  return [...rows.values()];
+}
+
 /** My Store, several websites and several stores (owner, 2026-12-16): each
  * website sells from one of the business's stores (its stock, its address,
  * phone and hours on the site), and each store keeps its own details. The
@@ -52,11 +65,11 @@ export function StoresAndSites({ canEdit, owner }: { canEdit: boolean; owner: bo
   const branches = stores.filter((l) => l.kind === "store" || l.kind === "warehouse");
   const perSite = !!sites?.some((s) => s.location_id !== undefined);
 
-  async function sellFrom(site: SiteKey, locationId: string) {
+  async function sellFrom(site: { ids: string[] }, locationId: string) {
     setError(null);
     try {
-      await api.patch(`/orgs/shop-keys/${site.id}`, { location_id: locationId });
-      setSites((all) => (all ?? []).map((s) => (s.id === site.id ? { ...s, location_id: locationId } : s)));
+      for (const id of site.ids) await api.patch(`/orgs/shop-keys/${id}`, { location_id: locationId });
+      setSites((all) => (all ?? []).map((s) => (site.ids.includes(s.id) ? { ...s, location_id: locationId } : s)));
       toast("Saved");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save.");
@@ -93,7 +106,7 @@ export function StoresAndSites({ canEdit, owner }: { canEdit: boolean; owner: bo
           </p>
         ) : (
           <ul className="store-sites">
-            {sites.map((s) => {
+            {oneRowPerSite(sites).map((s) => {
               const url = siteAddress(s);
               return (
                 <li key={s.id}>
