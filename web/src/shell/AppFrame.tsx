@@ -5,7 +5,8 @@ import { PageErrorBoundary } from "../ui/PageErrorBoundary";
 import { APP_ICONS } from "../ui/AppTile";
 import { AppMark } from "../ui/AppMark";
 import { Icon } from "../ui/Icon";
-import { countWaiting, navForPath, waitingUrl, type NavItem } from "./appNav";
+import { countWaiting, navFor, navForPath, waitingUrl, type NavItem } from "./appNav";
+import { useMyPermissions } from "../lib/permissions";
 import { AppRail } from "./AppRail";
 
 const ActiveNav = createContext<NavItem | null>(null);
@@ -26,8 +27,11 @@ export function AppHint() {
  * phone the rail becomes one scrolling row (same CSS as /apps). */
 export function AppFrame() {
   const { pathname, search } = useLocation();
-  const nav = navForPath(pathname);
-  if (!nav)
+  const me = useMyPermissions();
+  const fullNav = navForPath(pathname);
+  // Only the screens this person can use (least privilege).
+  const nav = fullNav ? navFor(fullNav, me?.rules ?? null) : null;
+  if (!nav || nav.sections.length === 0)
     return (
       <PageErrorBoundary>
         <Outlet />

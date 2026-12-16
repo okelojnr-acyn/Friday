@@ -219,3 +219,71 @@ export function navForPath(pathname: string): AppNav | null {
 
 /** Where an app's screens live in the URL: Minions' admin side is People. */
 export const appPath = (app: string) => (app === "minions" ? "/people" : `/${app}`);
+
+/** The rule a rail entry needs (least privilege, owner 2026-12-16): someone
+ * sees only the screens their role and jobs can use; "a|b" is either. An
+ * entry not listed is for everyone who can open the app. */
+export const NAV_RULES: Record<string, string> = {
+  "/crm": "crm.read",
+  "/crm/opportunity": "crm.read",
+  "/crm/activity": "crm.read",
+  "/invoicing": "invoices.read",
+  "/invoicing/invoice": "invoices.read",
+  "/invoicing/quote": "invoices.read",
+  "/invoicing/customer": "customers.read",
+  "/pos.html": "pos.sell",
+  "/invoicing/pos_shift": "sales.read",
+  "/etims": "books.read",
+  "/inventory/product": "stock.read",
+  "/inventory/stock-take": "stock.write",
+  "/inventory/stock_move": "stock.read",
+  "/inventory/warehouse": "stock.read",
+  "/inventory/online-orders": "stock.read",
+  "/inventory/purchase_order": "purchasing.read",
+  "/inventory/supplier": "purchasing.read",
+  "/inventory/unit_of_measure": "stock.write",
+  "/accounting": "books.read",
+  "/accounting/reports": "books.read",
+  "/accounting/money": "books.read",
+  "/accounting/bills": "books.read",
+  "/accounting/journal_entry": "books.read",
+  "/accounting/account": "books.read",
+  "/accounting/bank_account": "books.read",
+  "/accounting/bank_transaction": "books.read",
+  "/accounting/fiscal_period": "books.write",
+  "/fleets/vehicle": "deliveries.read",
+  "/fleets/driver": "deliveries.read",
+  "/fleets/parcel": "deliveries.read",
+  "/fleets/fuel_log": "deliveries.read",
+  "/fleets/maintenance_log": "deliveries.read",
+  "/people": "people.read",
+  "/people?tab=invites": "people.write",
+  "/people?tab=locations": "settings.write",
+  "/people?tab=roles": "people.read",
+  "/people/approvals": "claims.approve",
+  "/people/payroll_run": "pay.write",
+  "/people/employee": "pay.write|staff.read",
+  "/people/expense_claim": "claims.read",
+  "/people/salary_advance": "claims.read",
+  "/people/time_off": "claims.read",
+  "/people/employee_sale": "sales.read",
+  "/web3/treasury": "books.read",
+  "/web3/wallet": "books.read",
+  "/web3/transaction": "books.read",
+};
+
+/** The app's rail for someone holding `rules` (rule -> scope); null rules
+ * (an older kernel that can't say) shows everything. */
+export function navFor(nav: AppNav, rules: Record<string, string> | null): AppNav {
+  if (!rules) return nav;
+  const ok = (item: NavItem) => {
+    const need = NAV_RULES[item.to];
+    return !need || need.split("|").some((r) => !!rules[r]);
+  };
+  return {
+    ...nav,
+    sections: nav.sections
+      .map(([title, items]) => [title, items.filter(ok)] as [string, NavItem[]])
+      .filter(([, items]) => items.length > 0),
+  };
+}

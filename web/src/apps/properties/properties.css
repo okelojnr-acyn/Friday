@@ -81,3 +81,9 @@
 .props-pay { padding-top: 4px; }
 .props-request p { margin: 2px 0; overflow-wrap: anywhere; }
 .props-note { white-space: pre-wrap; }
+
+/* Units with their photo (UnitCover) first. */
+.props-unit:has(> .list-thumb) { grid-template-columns: auto minmax(60px, 1fr) auto minmax(110px, auto) minmax(0, 1.5fr); }
+@media (max-width: 560px) {
+  .props-unit:has(> .list-thumb) { grid-template-columns: auto 1fr auto; }
+}

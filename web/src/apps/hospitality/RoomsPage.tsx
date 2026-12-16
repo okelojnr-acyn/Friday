@@ -6,7 +6,7 @@ import { Button } from "../../ui/Button";
 import { Checkbox, FieldWrap, Input, Select, Textarea } from "../../ui/Field";
 import { Modal } from "../../ui/Modal";
 import { amountInputToCents, centsToAmountInput, fullDate } from "../../ui/resource/fieldFormat";
-import { Photos } from "./Photos";
+import { ListThumb, Photos } from "./Photos";
 import "./hospitality.css";
 
 const HOUSEKEEPING: Record<Room["housekeeping"], string> = { clean: "Clean", dirty: "Needs cleaning", out_of_order: "Out of order" };
@@ -119,6 +119,7 @@ export function RoomsPage() {
             const coming = arriving(r);
             return (
               <li key={r.id} className="hosp-booking">
+                <ListThumb what="rooms" id={r.id} photos={r.photos} name={r.name} />
                 <div>
                   <button type="button" className="hosp-link" onClick={() => setEditRoom(r)}>
                     <strong>{r.name}</strong>

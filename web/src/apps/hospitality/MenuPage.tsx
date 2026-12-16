@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { api, ApiError } from "../../lib/api";
 import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
 import { H, msg, type Ingredient, type MenuItem, type Table } from "../../lib/hospitality";
-import { Photos } from "./Photos";
+import { ListThumb, Photos } from "./Photos";
 import { fetchProductCatalog, type Product } from "../../lib/inventory";
 import { unitLabel, useUnits } from "../../lib/units";
 import { Button } from "../../ui/Button";
@@ -67,6 +67,7 @@ export function MenuPage() {
           <ul className="hosp-list">
             {list.map((m) => (
               <li key={m.id} className="hosp-menu-row">
+                <ListThumb what="menu" id={m.id} photos={m.photos} name={m.name} />
                 <button type="button" className="hosp-menu-open" onClick={() => setEditing(m)}>
                   <strong>{m.name}</strong>
                   <span className="hosp-muted">

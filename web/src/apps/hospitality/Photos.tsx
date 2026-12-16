@@ -65,3 +65,17 @@ export function Photos({ what, id, name, photos, onChange }: {
     </div>
   );
 }
+
+/** The first photo, small, in a list (like Inventory's products): the
+ * dish or room at a glance; its first letter when it has none.
+ * shortcut: one fetch per row; menus and rooms are tens, not thousands. */
+export function ListThumb({ what, id, photos, name }: { what: "menu" | "rooms"; id: string; photos?: Photo[]; name: string }) {
+  const url = usePhoto(what, id, photos?.[0]);
+  return url ? (
+    <img className="list-thumb" src={url} alt="" width={44} height={44} />
+  ) : (
+    <span className="list-thumb list-thumb-empty" aria-hidden="true">
+      {name.trim().charAt(0).toUpperCase()}
+    </span>
+  );
+}
