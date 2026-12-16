@@ -54,13 +54,21 @@ ROLE_NAMES = {
 def scope_of(role: str, perms: tuple[str, ...] | list[str], rule: str) -> str:
     """The scope `role` with `perms` has under `rule`, "" for none. Mirrors
     the kernel's access.Scope."""
-    spec = RULES.get(rule, {}).get(role, "")
-    if not spec:
-        return ""
-    scope, _, need = spec.partition("+")
-    if not need or role in ("owner", "admin"):
-        return scope
-    return scope if any(p in perms for p in need.split("|")) else ""
+    best = ""
+    # Alternatives ("own,all+hr"): the broadest one that applies.
+    for alt in RULES.get(rule, {}).get(role, "").split(","):
+        alt = alt.strip()
+        if not alt:
+            continue
+        scope, _, need = alt.partition("+")
+        if need and role not in ("owner", "admin") and not any(p in perms for p in need.split("|")):
+            continue
+        if _BREADTH.get(scope, 0) > _BREADTH.get(best, 0):
+            best = scope
+    return best
+
+
+_BREADTH = {"": 0, "own": 1, "team": 2, "loc": 3, "all": 4}
 
 
 def who_can(rule: str, above: str) -> str:

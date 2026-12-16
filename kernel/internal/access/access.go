@@ -58,7 +58,20 @@ func ValidPerm(p string) bool { return slices.Contains(Perms, p) }
 // Scope is what `role` with `perms` may do under `rule`: "all", "loc",
 // "team" or "own", or "" for nothing.
 func Scope(rule, role string, perms []string) string {
-	spec := Rules[rule][role]
+	best := ""
+	// Alternatives ("own,all+hr": everyone their own, HR everyone's): the
+	// broadest one that applies.
+	for _, alt := range strings.Split(Rules[rule][role], ",") {
+		if s := scopeOf(strings.TrimSpace(alt), role, perms); breadth[s] > breadth[best] {
+			best = s
+		}
+	}
+	return best
+}
+
+var breadth = map[string]int{"": 0, "own": 1, "team": 2, "loc": 3, "all": 4}
+
+func scopeOf(spec, role string, perms []string) string {
 	if spec == "" {
 		return ""
 	}

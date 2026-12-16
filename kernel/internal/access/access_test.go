@@ -32,6 +32,26 @@ func TestScopeFollowsRolesAndPermissions(t *testing.T) {
 		{"host.manage", "admin", nil, ""},
 		{"no.such.rule", "owner", nil, ""},
 	}
+	// Least privilege by job (owner, 2026-12-16): HR and bookkeeping
+	// without an all-powerful admin; everyone else keeps their own.
+	cases = append(cases, []struct {
+		rule, role string
+		perms      []string
+		want       string
+	}{
+		{"pay.read", "member", nil, "own"},
+		{"pay.read", "member", []string{"hr"}, "all"},
+		{"pay.write", "member", []string{"hr"}, "all"},
+		{"pay.write", "member", []string{"accounting"}, ""},
+		{"staff.read", "member", []string{"hr"}, "all"},
+		{"books.write", "member", []string{"accounting"}, "all"},
+		{"books.read", "member", []string{"hr"}, ""},
+		{"sales.read", "member", []string{"cashier"}, "own"},
+		{"sales.read", "member", []string{"accounting"}, "all"},
+		{"purchasing.read", "member", []string{"purchasing"}, "loc"},
+		{"purchasing.read", "member", []string{"accounting"}, "all"},
+		{"settings.write", "member", []string{"hr", "accounting"}, ""},
+	}...)
 	for _, c := range cases {
 		if got := Scope(c.rule, c.role, c.perms); got != c.want {
 			t.Errorf("Scope(%s, %s, %v) = %q, want %q", c.rule, c.role, c.perms, got, c.want)
@@ -46,14 +66,16 @@ func TestRulesAreWellFormed(t *testing.T) {
 			if !ValidRole(role) {
 				t.Errorf("%s: unknown role %q", rule, role)
 			}
-			scope, need, has := strings.Cut(spec, "+")
-			if !scopes[scope] {
-				t.Errorf("%s/%s: unknown scope %q", rule, role, scope)
-			}
-			if has {
-				for _, p := range strings.Split(need, "|") {
-					if !ValidPerm(p) {
-						t.Errorf("%s/%s: unknown permission %q", rule, role, p)
+			for _, alt := range strings.Split(spec, ",") {
+				scope, need, has := strings.Cut(alt, "+")
+				if !scopes[scope] {
+					t.Errorf("%s/%s: unknown scope %q", rule, role, scope)
+				}
+				if has {
+					for _, p := range strings.Split(need, "|") {
+						if !ValidPerm(p) {
+							t.Errorf("%s/%s: unknown permission %q", rule, role, p)
+						}
 					}
 				}
 			}

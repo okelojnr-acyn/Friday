@@ -725,11 +725,19 @@ function RolesTab() {
   const roles = rules.roles;
   const cell = (spec?: string) => {
     if (!spec) return <span aria-label="no">—</span>;
-    const [scope, need] = spec.split("+");
+    // "own,all+hr": everyone their own; with the hr job, everyone's.
     return (
       <span>
-        {SCOPE_LABEL[scope] ?? scope}
-        {need ? <span className="field-label"> (if {need.split("|").join(" or ")})</span> : null}
+        {spec.split(",").map((alt, i) => {
+          const [scope, need] = alt.trim().split("+");
+          return (
+            <span key={alt}>
+              {i > 0 ? "; " : ""}
+              {SCOPE_LABEL[scope] ?? scope}
+              {need ? <span className="field-label"> (if {need.split("|").join(" or ")})</span> : null}
+            </span>
+          );
+        })}
       </span>
     );
   };
