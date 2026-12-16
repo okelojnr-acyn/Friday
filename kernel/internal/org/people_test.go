@@ -109,6 +109,18 @@ func TestPeopleRolesLocationsAndTokens(t *testing.T) {
 	if code, _ := asOwner(http.MethodPatch, "/orgs/members/"+lead, `{"reports_to":"`+boss+`"}`); code != http.StatusNoContent {
 		t.Fatalf("lead reports to boss: %d", code)
 	}
+	// A job title, trimmed; at most 60 characters.
+	if code, body := asOwner(http.MethodPatch, "/orgs/members/"+cashier, `{"title":"  Head waiter "}`); code != http.StatusNoContent {
+		t.Fatalf("title: %d %s", code, body)
+	}
+	var title string
+	must(pool.QueryRow(ctx, `SELECT title FROM core.memberships WHERE org_id = $1 AND user_id::text = $2`, orgID, cashier).Scan(&title))
+	if title != "Head waiter" {
+		t.Fatalf("title saved as %q", title)
+	}
+	if code, _ := asOwner(http.MethodPatch, "/orgs/members/"+cashier, `{"title":"`+strings.Repeat("x", 61)+`"}`); code != 400 {
+		t.Fatalf("a 61-character title: %d", code)
+	}
 	// Guards.
 	for _, c := range []struct {
 		who          func(string, string, string) (int, string)
