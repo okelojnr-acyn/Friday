@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestSsoExchange(t *testing.T) {
@@ -48,5 +50,28 @@ func TestSsoExchange(t *testing.T) {
 	guss.Subject = ownerID
 	if w := doJSON(t, h.SsoExchange, "POST", "/auth/sso", guss, nil, nil, nil); w.Code != 401 {
 		t.Fatalf("via token: %d", w.Code)
+	}
+}
+
+// A link from Friday Host trades for a session once; a copied or logged
+// link is refused the second time.
+func TestSsoLinkTradesOnce(t *testing.T) {
+	pool := testPool(t)
+	h := testHandlers(t, pool)
+	h.Issuer = NewIssuer("test-secret-test-secret-test-secret", time.Hour)
+	orgID := newOrg(t, pool)
+	email := "owner-" + randHex(4) + "@example.com"
+	if _, err := h.joinOrg(context.Background(), email, "Owner", orgID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	host := &Claims{OrgID: orgID, Role: "owner", Email: email}
+	host.Subject = "30cd17cc-ce2a-4b95-a93f-82bf58b2d570"
+	host.ID = "jti-" + randHex(8)
+	host.ExpiresAt = jwt.NewNumericDate(time.Now().Add(2 * time.Minute))
+	if w := doJSON(t, h.SsoExchange, "POST", "/auth/sso", host, nil, nil, nil); w.Code != 200 {
+		t.Fatalf("first: %d %s", w.Code, w.Body)
+	}
+	if w := doJSON(t, h.SsoExchange, "POST", "/auth/sso", host, nil, nil, nil); w.Code != 401 {
+		t.Fatalf("second use of the same link: %d %s", w.Code, w.Body)
 	}
 }
