@@ -52,6 +52,8 @@ export interface OrderLine {
   note: string;
   sent_at: string | null;
   ready_at: string | null;
+  /** Older Hospitality doesn't send it. */
+  served_at?: string | null;
   voided_at: string | null;
   void_reason: string;
 }
@@ -128,6 +130,21 @@ export function payAtTill(bill: TillBill): void {
   window.location.assign("/pos.html");
 }
 
+const BILL_FRESH_MS = 30 * 60_000;
+
+/** The bill waiting for the till, without taking it ("Table B1, 3 items"),
+ * for the till's sign-in page; null when there's none or it's stale. */
+export function waitingTillBill(now = Date.now()): string | null {
+  try {
+    const b = JSON.parse(localStorage.getItem(TILL_BILL_KEY) || "null") as (TillBill & { at?: number }) | null;
+    if (!b || typeof b.at !== "number" || now - b.at >= BILL_FRESH_MS || !Array.isArray(b.lines)) return null;
+    const n = b.lines.length;
+    return `${b.title || "a bill"}, ${n} item${n === 1 ? "" : "s"}`;
+  } catch {
+    return null;
+  }
+}
+
 /** The till's side: the bill waiting for it, once (it's removed), if it's
  * well formed and fresh (a bill left from yesterday isn't loaded). */
 export function takeTillBill(now = Date.now()): TillBill | null {
@@ -141,7 +158,8 @@ export function takeTillBill(now = Date.now()): TillBill | null {
   if (!raw) return null;
   try {
     const b = JSON.parse(raw) as TillBill & { at?: number };
-    const fresh = typeof b.at === "number" && now - b.at < 10 * 60_000;
+    // Long enough to sign in to the till first; a bill left from earlier isn't loaded.
+    const fresh = typeof b.at === "number" && now - b.at < BILL_FRESH_MS;
     const ok =
       typeof b.bill_ref === "string" &&
       b.bill_ref.startsWith("hospitality:") &&
@@ -151,6 +169,11 @@ export function takeTillBill(now = Date.now()): TillBill | null {
   } catch {
     return null;
   }
+}
+
+/** Dishes the kitchen has made that nobody has taken to the table yet. */
+export function readyToServe(lines: OrderLine[]): number {
+  return lines.filter((l) => l.ready_at && !l.served_at && !l.voided_at && l.station !== "none").reduce((n, l) => n + l.quantity, 0);
 }
 
 /** Minutes since a time, for "waiting 12 min" on the kitchen screen. */

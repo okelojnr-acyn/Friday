@@ -106,3 +106,18 @@ async def test_a_room_added_by_mistake_can_go_but_not_one_with_bookings(client):
                                          "check_out": (date.today() + timedelta(days=1)).isoformat()})
     assert (await client.delete(f"/rooms/{used['id']}")).status_code == 409
     assert (await client.delete(f"/rooms/{spare['id']}")).status_code == 204
+
+
+async def test_quantity_changes_until_sent_and_ready_food_is_marked_served(client):
+    dish = (await client.post("/menu", json={"name": "Stew", "price_cents": 30_000})).json()
+    t = (await client.post("/tables", json={"name": "12"})).json()
+    o = (await client.post("/orders", json={"kind": "table", "table_id": t["id"]})).json()
+    line = (await client.post(f"/orders/{o['id']}/lines", json={"menu_item_id": dish["id"]})).json()["lines"][0]
+    r = await client.patch(f"/orders/{o['id']}/lines/{line['id']}", json={"quantity": 3})
+    assert r.status_code == 200 and r.json()["total_cents"] == 90_000
+    await client.post(f"/orders/{o['id']}/send")
+    assert (await client.patch(f"/orders/{o['id']}/lines/{line['id']}", json={"quantity": 1})).status_code == 409
+    assert (await client.post(f"/lines/{line['id']}/served")).status_code == 409  # not ready yet
+    await client.post(f"/lines/{line['id']}/ready")
+    served = await client.post(f"/lines/{line['id']}/served")
+    assert served.status_code == 200 and served.json()["served_at"]

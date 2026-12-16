@@ -143,7 +143,7 @@ export function RoomsPage() {
                     <Button size="sm" disabled={busy === r.id} onClick={() => void act(r.id, () => api.post(`${H}/rooms/${r.id}/housekeeping`, { housekeeping: "clean" }))}>
                       Cleaned
                     </Button>
-                  ) : !guest ? (
+                  ) : !guest && !coming ? (
                     <Button size="sm" onClick={() => setBooking(r)}>Book</Button>
                   ) : null}
                 </div>
@@ -207,7 +207,7 @@ export function RoomsPage() {
           <ul className="hosp-list">
             {folio.lines.map((l, i) => (
               <li key={i} className="hosp-folio-line">
-                <span>{l.quantity > 1 ? `${l.quantity}× ` : ""}{l.description}</span>
+                <span>{l.quantity > 1 && !/\bnights?\b/.test(l.description) ? `${l.quantity}× ` : ""}{l.description}</span>
                 <span className="hosp-num">{formatMoney(l.quantity * l.unit_price_cents)}</span>
               </li>
             ))}

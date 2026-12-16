@@ -323,6 +323,10 @@ class LineIn(BaseModel):
     options: list[str] = Field(default_factory=list, max_length=10)
 
 
+class QuantityIn(BaseModel):
+    quantity: int = Field(ge=1, le=999)
+
+
 class SplitIn(BaseModel):
     line_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
 
@@ -361,6 +365,7 @@ def _line_out(ln: OrderLine) -> dict:
         "options": ln.options or [],
         "sent_at": ln.sent_at,
         "ready_at": ln.ready_at,
+        "served_at": ln.served_at,
         "voided_at": ln.voided_at,
         "void_reason": ln.void_reason,
     }
@@ -559,6 +564,28 @@ async def remove_line(
         if not reason:
             raise HTTPException(422, "it's gone to the kitchen; say why it's taken off")
         ln.voided_at, ln.void_reason = _now(), reason
+    await session.commit()
+    return await _full(session, o)
+
+
+@router.patch("/orders/{order_id}/lines/{line_id}")
+async def change_quantity(
+    order_id: uuid.UUID,
+    line_id: uuid.UUID,
+    body: QuantityIn,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """More or fewer of a dish not yet sent to the kitchen (a sent one is
+    taken off with a reason and rung up again)."""
+    o = await _open_order(session, principal, order_id)
+    ln = await session.get(OrderLine, line_id)
+    if ln is None or ln.order_id != o.id or ln.voided_at is not None:
+        raise HTTPException(404, "line not found")
+    if ln.sent_at is not None and ln.station != "none":
+        raise HTTPException(409, "it's gone to the kitchen; add another or take it off with a reason")
+    ln.quantity = body.quantity
     await session.commit()
     return await _full(session, o)
 
@@ -849,6 +876,22 @@ async def kitchen(
         )
         t["lines"].append(_line_out(ln))
     return list(tickets.values())
+
+
+@router.post("/lines/{line_id}/served")
+async def line_served(
+    line_id: uuid.UUID,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """The waiter took it to the table (a ready dish stops showing on the floor)."""
+    ln = await _owned(session, OrderLine, principal, line_id, "line")
+    if ln.ready_at is None:
+        raise HTTPException(409, "it isn't ready yet")
+    ln.served_at = ln.served_at or _now()
+    await session.commit()
+    return _line_out(ln)
 
 
 @router.post("/lines/{line_id}/ready")

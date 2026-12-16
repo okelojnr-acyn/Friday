@@ -14,7 +14,7 @@ func TestTelegramTextAndQuietHours(t *testing.T) {
 		"Sam asks you to approve a claim: KES 1,500 for taxi\nhttps://friday.duka.fridayhost.dev/minions/team" {
 		t.Errorf("staff text: %q", got)
 	}
-	if got := telegramText(m, "owner", "https://x"); got != "Sam asks you to approve a claim: KES 1,500 for taxi\nhttps://x/people/expense_claim" {
+	if got := telegramText(m, "owner", "https://x"); got != "Sam asks you to approve a claim: KES 1,500 for taxi\nhttps://x/people/approvals" {
 		t.Errorf("owner text: %q", got)
 	}
 	// 19:00 UTC is 22:00 in Nairobi (quiet) but 14:00 in New York (not).

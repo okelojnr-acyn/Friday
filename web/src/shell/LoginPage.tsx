@@ -3,7 +3,8 @@ import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { useDemoRoles } from "../lib/demo";
 import { Button } from "../ui/Button";
 import { FieldWrap, Input } from "../ui/Field";
-import { Card } from "../ui/Card";
+import { AuthShell } from "../ui/AuthShell";
+import { waitingTillBill } from "../lib/hospitality";
 import { Icon } from "../ui/Icon";
 import { useLoginFlow } from "./useLoginFlow";
 
@@ -19,10 +20,15 @@ export function LoginPage() {
     onDemo, onPasskeyLogin, onRequestCode, onVerifyCode, onAddPasskey, skip,
   } = useLoginFlow();
 
+  // The till (pos.html) signs in on its own; say so, and which bill is waiting.
+  const till = typeof window !== "undefined" && window.location.pathname.startsWith("/pos");
+  const waiting = till ? waitingTillBill() : null;
   return (
-    <div style={{ display: "flex", justifyContent: "center", paddingTop: "12vh" }}>
-      <Card style={{ width: 360 }}>
-        <h1 style={{ fontSize: 20, marginTop: 0 }}>{demo ? "Try Friday" : "Log in to Friday"}</h1>
+    <AuthShell
+      title={demo ? "Try Friday" : till ? "Sign in to the till" : "Log in to Friday"}
+      lead={demo ? undefined : till ? "The till keeps its own sign-in, so a cashier never takes over your Friday." : "With a passkey (your fingerprint, face or PIN), or a code we email you."}
+      note={waiting ? `Waiting to be paid: ${waiting}` : undefined}
+    >
         {error ? <div className="error-banner">{error}</div> : null}
         {demo ? (
           <div className="form-grid" style={{ marginBottom: 12 }}>
@@ -107,12 +113,11 @@ export function LoginPage() {
         )}
 
         <p className="field-label" style={{ marginTop: 16 }}>
-          New here? <Link to="/register">Create an organization</Link> or{" "}
+          New here? <Link to="/register">Set up your business</Link> or{" "}
           <Link to="/join">join with an invite</Link>
         </p>
         </>
         )}
-      </Card>
-    </div>
+    </AuthShell>
   );
 }

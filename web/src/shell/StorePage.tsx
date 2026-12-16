@@ -9,6 +9,7 @@ import { StatCard } from "../ui/StatCard";
 import { useMyPermissions } from "../lib/permissions";
 import { Icon, type IconName } from "../ui/Icon";
 import { formatMoney } from "../lib/orgSettings";
+import { NeedsYou } from "./NeedsYou";
 
 function money(cents: number): string {
   return formatMoney(cents, { whole: true });
@@ -178,6 +179,7 @@ export function StorePage() {
           </Link>
         </div>
       </div>
+      <NeedsYou />
 
       <div className="dashboard-layout" style={{ marginBottom: 24 }}>
         <div className="dashboard-hero">

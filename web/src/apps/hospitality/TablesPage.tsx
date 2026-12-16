@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, ApiError } from "../../lib/api";
 import { formatMoney } from "../../lib/orgSettings";
-import { H, minutesSince, msg, payAtTill, type Booking, type MenuItem, type Order, type OrderLine, type Table, type TillBill } from "../../lib/hospitality";
+import { H, minutesSince, msg, payAtTill, readyToServe, type Booking, type MenuItem, type Order, type OrderLine, type Table, type TillBill } from "../../lib/hospitality";
 import { Button } from "../../ui/Button";
 import { FieldWrap, Input, Select } from "../../ui/Field";
 import { Modal } from "../../ui/Modal";
@@ -92,6 +92,9 @@ export function TablesPage() {
                     <strong>{t.name}</strong>
                     <span className="hosp-muted">{bills.length ? formatMoney(total) : `${t.seats} seats`}</span>
                     {oldest ? <span className="hosp-muted">{minutesSince(oldest.opened_at)} min</span> : <span className="hosp-muted">Free</span>}
+                    {bills.some((o) => readyToServe(o.lines)) ? (
+                      <span className="hosp-ready">{`${bills.reduce((n, o) => n + readyToServe(o.lines), 0)} ready to serve`}</span>
+                    ) : null}
                   </button>
                 </li>
               );
@@ -135,7 +138,8 @@ export function TablesPage() {
 function lineState(l: OrderLine): string {
   if (l.voided_at) return `Taken off: ${l.void_reason}`;
   if (l.station === "none") return "";
-  if (l.ready_at) return "Ready";
+  if (l.served_at) return "Served";
+  if (l.ready_at) return "Ready: take it to the table";
   if (l.sent_at) return "In the kitchen";
   return "New";
 }
@@ -200,6 +204,13 @@ function BillPanel({ order, menu, tables, onChange, onSplit, onClose }: {
       setSplitting(null);
     });
   const send = () => run(async () => onChange(await api.post<Order>(`${H}/orders/${order.id}/send`)));
+  const setQty = (l: OrderLine, quantity: number) =>
+    run(async () => onChange(await api.patch<Order>(`${H}/orders/${order.id}/lines/${l.id}`, { quantity })));
+  const served = (l: OrderLine) =>
+    run(async () => {
+      await api.post(`${H}/lines/${l.id}/served`);
+      onChange(await api.get<Order>(`${H}/orders/${order.id}`));
+    });
   const patch = (body: object) => run(async () => onChange(await api.patch<Order>(`${H}/orders/${order.id}`, body)));
   const takePayment = () => run(async () => payAtTill(await api.get<TillBill>(`${H}/orders/${order.id}/bill`)));
   async function remove(l: OrderLine) {
@@ -279,9 +290,26 @@ function BillPanel({ order, menu, tables, onChange, onSplit, onClose }: {
                 </span>
                 <span className="hosp-num">{formatMoney(l.price_cents * l.quantity)}</span>
                 {!l.voided_at ? (
-                  <Button size="sm" variant="ghost" disabled={busy} aria-label={`Take ${l.name} off`} onClick={() => void remove(l)}>
-                    Remove
-                  </Button>
+                  <span className="hosp-line-actions">
+                    {!l.sent_at && l.station !== "none" ? (
+                      <>
+                        <Button size="sm" variant="ghost" disabled={busy || l.quantity <= 1} aria-label={`One fewer ${l.name}`} onClick={() => void setQty(l, l.quantity - 1)}>
+                          −
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={busy} aria-label={`One more ${l.name}`} onClick={() => void setQty(l, l.quantity + 1)}>
+                          +
+                        </Button>
+                      </>
+                    ) : null}
+                    {l.ready_at && !l.served_at && l.served_at !== undefined && l.station !== "none" ? (
+                      <Button size="sm" variant="primary" disabled={busy} onClick={() => void served(l)}>
+                        Served
+                      </Button>
+                    ) : null}
+                    <Button size="sm" variant="ghost" disabled={busy} aria-label={`Take ${l.name} off`} onClick={() => void remove(l)}>
+                      Remove
+                    </Button>
+                  </span>
                 ) : <span />}
               </li>
             ))}
@@ -311,7 +339,7 @@ function BillPanel({ order, menu, tables, onChange, onSplit, onClose }: {
           </dl>
           <div className="hosp-inline">
             <Button variant="primary" disabled={busy || fresh === 0} onClick={() => void send()}>
-              {fresh ? `Send ${fresh} to kitchen` : "Sent"}
+              {fresh ? `Send ${fresh} to kitchen` : "Send to kitchen"}
             </Button>
             <Button variant="primary" disabled={busy || live.length === 0} onClick={() => void takePayment()}>
               Take payment
