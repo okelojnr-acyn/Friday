@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
-	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -87,14 +86,7 @@ func (h *Handlers) StepUpVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "the browser's passkey answer couldn't be read; try again")
 		return
 	}
-	resolveUser := func(rawID, userHandle []byte) (webauthn.User, error) {
-		userID := string(userHandle)
-		var email, fullName string
-		if err := h.Pool.QueryRow(ctx, `SELECT email, full_name FROM core.users WHERE id = $1::uuid`, userID).Scan(&email, &fullName); err != nil {
-			return nil, errors.New("unknown credential")
-		}
-		return loadWebauthnUser(ctx, h.Pool, userID, email, fullName)
-	}
+	resolveUser := h.passkeyUserResolver(ctx, parsed, "step-up "+s.id)
 	user, cred, err := h.WebAuthn.ValidatePasskeyLogin(resolveUser, *session, parsed)
 	if err != nil {
 		log.Printf("step-up %s: passkey not verified: %v", s.id, err)
@@ -107,7 +99,9 @@ func (h *Handlers) StepUpVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "that passkey belongs to someone else; use your own")
 		return
 	}
-	updateWebauthnSignCount(ctx, h.Pool, cred.ID, cred.Authenticator.SignCount)
+	if err := recordWebauthnUse(ctx, h.Pool, cred); err != nil {
+		log.Printf("step-up %s: record passkey use: %v", s.id, err)
+	}
 	tag, err := h.Pool.Exec(ctx,
 		`UPDATE core.step_ups SET done_at = now(), method = 'passkey' WHERE id::text = $1 AND done_at IS NULL AND expires_at > now()`, s.id)
 	if err != nil || tag.RowsAffected() != 1 {

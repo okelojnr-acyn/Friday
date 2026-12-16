@@ -315,24 +315,13 @@ func (h *Handlers) PasskeyLoginVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resolveUser := func(rawID, userHandle []byte) (webauthn.User, error) {
-		userID := string(userHandle)
-		var email, fullName string
-		if err := h.Pool.QueryRow(ctx,
-			`SELECT email, full_name FROM core.users WHERE id = $1::uuid`, userID,
-		).Scan(&email, &fullName); err != nil {
-			log.Printf("passkey login: resolve userHandle %q: %v", userID, err)
-			return nil, errors.New("unknown credential")
-		}
-		return loadWebauthnUser(ctx, h.Pool, userID, email, fullName)
-	}
-
 	parsed, err := protocol.ParseCredentialRequestResponse(r)
 	if err != nil {
 		log.Printf("passkey login: parse response: %v", err)
 		writeError(w, http.StatusBadRequest, "the browser's passkey answer couldn't be read; try again")
 		return
 	}
+	resolveUser := h.passkeyUserResolver(ctx, parsed, "passkey login")
 	// A passkey this server never stored: the device made it but saving
 	// it failed (2026-11-15: Windows Hello kept two such passkeys from the
 	// "db error" registrations and offered one of them at sign-in). Say
@@ -365,8 +354,8 @@ func (h *Handlers) PasskeyLoginVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "unexpected user type")
 		return
 	}
-	if err := updateWebauthnSignCount(ctx, h.Pool, cred.ID, cred.Authenticator.SignCount); err != nil {
-		log.Printf("passkey login: update sign count: %v", err)
+	if err := recordWebauthnUse(ctx, h.Pool, cred); err != nil {
+		log.Printf("passkey login: record use: %v", err)
 		writeError(w, http.StatusInternalServerError, "db error")
 		return
 	}
