@@ -37,7 +37,8 @@ export function NeedsYou() {
       rows("/api/properties/requests?status=new"),
       rows<Booking>("/api/hospitality/bookings"),
       rows<Order>("/api/hospitality/orders"),
-    ]).then(([claims, advances, spends, timeOff, shop, purchases, requests, bookings, bills]) => {
+      rows<{ due_date: string | null }>("/api/accounting/bills?owed=true"),
+    ]).then(([claims, advances, spends, timeOff, shop, purchases, requests, bookings, bills, owedBills]) => {
       if (!live) return;
       const out: Item[] = [];
       const approvals = claims.length + advances.length + spends.length + timeOff.filter((t) => t.status === "submitted").length;
@@ -55,6 +56,8 @@ export function NeedsYou() {
       if (leaving) out.push({ key: "departures", label: `${plural(leaving, "guest")} to check out`, to: "/hospitality/rooms" });
       const ready = bills.reduce((n, o) => n + readyToServe(o.lines ?? []), 0);
       if (ready) out.push({ key: "ready", label: `${plural(ready, "dish", "dishes")} ready to serve`, to: "/hospitality" });
+      const due = owedBills.filter((b) => b.due_date && b.due_date <= today).length;
+      if (due) out.push({ key: "bills", label: `${plural(due, "bill")} due to pay`, to: "/accounting/bills" });
       setItems(out);
     });
     return () => {

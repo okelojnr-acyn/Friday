@@ -102,6 +102,10 @@ export const APP_NAV: Record<string, AppNav> = {
         { label: "Overview", to: "/accounting", icon: "calculator", hint: "The money you have, who owes you, what you owe, and this month so far." },
         { label: "Reports", to: "/accounting/reports", icon: "trend-up", hint: "Profit & loss, balance sheet and trial balance, from the same books." },
       ]],
+      ["Money", [
+        { label: "Money", to: "/accounting/money", icon: "wallet", hint: "What's in each account; pay for something, money in, move money, the owner's own money." },
+        { label: "Bills", to: "/accounting/bills", icon: "invoice", hint: "Suppliers' bills to pay later (rent, power, a repair), and paying them." },
+      ]],
       ["Books", [
         { label: "Journal entries", to: "/accounting/journal_entry", icon: "ledger", hint: "Sales, payments and payouts post here by themselves; add manual entries for the rest.", waiting: { path: "/api/accounting/journal_entries", statuses: ["pending"] } },
         { label: "Chart of accounts", to: "/accounting/account", icon: "database" },

@@ -36,6 +36,7 @@ from .schemas import (
 )
 from .reports import ledger_router, reports_router
 from .webhooks import webhooks_router
+from .money import bills_router, check_open, money_router, periods_router
 
 resource(
     ResourceSpec(
@@ -89,7 +90,8 @@ resource(
             FieldSpec("name", "Name", "text", required=True),
             FieldSpec("start_date", "Start", "date", required=True),
             FieldSpec("end_date", "End", "date", required=True),
-            FieldSpec("status", "Status", "select", options=FISCAL_PERIOD_STATUSES, required=True, help="Closing a period locks its entries so last month's books can't change by accident."),
+            # Closed and reopened with the period's own panel (money.py), never typed.
+            FieldSpec("status", "Status", "select", options=FISCAL_PERIOD_STATUSES, form_visible=False),
         ),
     )
 )
@@ -243,6 +245,7 @@ async def create_journal_entry(
         raise HTTPException(422, f"journal entry must balance: debits {total_debit} != credits {total_credit}")
     if total_debit == 0:
         raise HTTPException(422, "journal entry must have a non-zero amount")
+    await check_open(session, _org(principal), body.entry_date)
 
     now = datetime.now(UTC)
     entry = JournalEntry(
@@ -288,6 +291,8 @@ async def set_journal_entry_status(
     if body.status not in JOURNAL_STATUSES:
         raise HTTPException(422, f"status must be one of {JOURNAL_STATUSES}")
     entry = await _get_journal_entry(session, principal, entry_id)
+    if body.status == "posted" and entry.status != "posted":
+        await check_open(session, _org(principal), entry.entry_date)
     if entry.status == "posted" and body.status == "draft":
         raise HTTPException(400, "a posted journal entry cannot be reverted to draft")
     status_now = body.status
@@ -423,3 +428,6 @@ app.include_router(bank_transactions_router)
 app.include_router(reports_router)
 app.include_router(ledger_router)
 app.include_router(webhooks_router)
+app.include_router(money_router)
+app.include_router(bills_router)
+app.include_router(periods_router)
