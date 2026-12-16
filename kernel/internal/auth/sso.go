@@ -1,9 +1,11 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -33,6 +35,19 @@ func (h *Handlers) SsoExchange(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return
 	}
+	// One exchange per link. Tokens from a Friday Host without ids (before
+	// 2026-12-16) still work, as before.
+	if c.ID != "" {
+		used, err := h.spendSsoToken(r.Context(), c)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "db error")
+			return
+		}
+		if used {
+			writeError(w, http.StatusUnauthorized, "this link was already used; open Friday again from Friday Host")
+			return
+		}
+	}
 	token, err := h.Issuer.IssueFor(r, userID, c.OrgID, role, email)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not issue token")
@@ -42,4 +57,19 @@ func (h *Handlers) SsoExchange(w http.ResponseWriter, r *http.Request) {
 		log.Printf("sso: org %s, host account %s signed in as member %s", c.OrgID, c.Subject, userID)
 	}
 	writeJSON(w, http.StatusOK, authResponse{Token: token, OrgID: c.OrgID, Role: role, Email: email})
+}
+
+// spendSsoToken records the token's id; used reports it was already spent.
+func (h *Handlers) spendSsoToken(ctx context.Context, c *Claims) (used bool, err error) {
+	expires := time.Now().Add(time.Hour)
+	if c.ExpiresAt != nil {
+		expires = c.ExpiresAt.Time
+	}
+	_, _ = h.Pool.Exec(ctx, `DELETE FROM core.sso_used WHERE expires_at < now() - interval '1 day'`)
+	tag, err := h.Pool.Exec(ctx,
+		`INSERT INTO core.sso_used (jti, expires_at) VALUES ($1, $2) ON CONFLICT (jti) DO NOTHING`, c.ID, expires)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 0, nil
 }
