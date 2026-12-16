@@ -83,8 +83,9 @@ async def _post(
     debit, credit = sum(d for _, d, _, _ in lines), sum(c for _, _, c, _ in lines)
     if debit != credit or debit <= 0:
         raise HTTPException(422, "the amounts don't balance")
-    limit = int((await spending_policy(principal.org_id)).get("manual_entry_ask_above") or 0)
-    status = "pending" if principal.role != "owner" and limit and debit > limit else "posted"
+    # Owners never wait, so only an admin's entry asks the kernel for the limit.
+    limit = 0 if principal.role == "owner" else int((await spending_policy(principal.org_id)).get("manual_entry_ask_above") or 0)
+    status = "pending" if limit and debit > limit else "posted"
     now = datetime.now(UTC)
     entry = JournalEntry(
         org_id=org, number=f"JE-{now:%Y%m}-{uuid.uuid4().hex[:6].upper()}", entry_date=day, memo=memo.strip()[:300],
