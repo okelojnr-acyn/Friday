@@ -39,7 +39,7 @@ describe("keeping a daily user signed in", () => {
 
   it("trades a token past half its life for a new one", async () => {
     const next = jwt(T0 + DAY, T0 + 2 * DAY);
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ token: next, org_id: "o", role: "owner", email: "a@b.c" })));
+    const fetch = vi.fn(async (_url: string) => new Response(JSON.stringify({ token: next, org_id: "o", role: "owner", email: "a@b.c" })));
     vi.stubGlobal("fetch", fetch);
     store.set("friday.session", JSON.stringify({ token: jwt(T0, T0 + DAY), orgId: "o", role: "owner", email: "a@b.c" }));
     const { keepSessionFresh } = await load();
