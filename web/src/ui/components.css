@@ -4563,3 +4563,16 @@ button.flow-row:focus-visible { outline: 2px solid var(--accent); outline-offset
 .needs-you a { display: inline-flex; min-height: 36px; align-items: center; padding: 6px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-weight: 600; text-decoration: none; color: inherit; }
 .needs-you a:hover { border-color: var(--accent); }
 .needs-you a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Accounting > Money and Bills. */
+.success-banner { padding: 10px 14px; border-radius: var(--radius); background: color-mix(in srgb, var(--success, #2f9e63) 14%, var(--surface)); margin-bottom: var(--space-3); }
+.money-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 var(--space-4); }
+.money-table { width: 100%; max-width: 640px; border-collapse: collapse; margin-bottom: var(--space-3); }
+.money-table th, .money-table td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+.money-table .num, .money-bills .num { text-align: right; font-variant-numeric: tabular-nums; }
+.money-total th, .money-total td { font-weight: 700; }
+.money-bills { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 760px; }
+.money-bills li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); }
+.money-bills li p { margin: 2px 0 0; }
+.money-bills li.is-late { border-color: var(--danger); }
+@media (max-width: 560px) { .money-bills li { grid-template-columns: 1fr auto; } .money-bills li > :last-child { grid-column: 1 / -1; justify-self: start; } }

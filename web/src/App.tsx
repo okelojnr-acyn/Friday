@@ -28,6 +28,8 @@ import { TreasuryPage } from "./apps/web3/TreasuryPage";
 import { MarketPage } from "./apps/web3/MarketPage";
 import { ReportsPage } from "./apps/accounting/ReportsPage";
 import { OverviewPage as AccountingOverviewPage } from "./apps/accounting/OverviewPage";
+import { MoneyPage } from "./apps/accounting/MoneyPage";
+import { BillsPage } from "./apps/accounting/BillsPage";
 import { PipelinePage } from "./apps/crm/PipelinePage";
 import { ReceivablesPage } from "./apps/invoicing/ReceivablesPage";
 import { InvoiceEditorPage } from "./apps/invoicing/InvoiceEditorPage";
@@ -90,6 +92,8 @@ export default function App() {
             <Route path="/invoicing/quote/new" element={<InvoiceEditorPage kind="quote" />} />
             <Route path="/web3/treasury" element={<TreasuryPage />} />
             <Route path="/accounting" element={<AccountingOverviewPage />} />
+            <Route path="/accounting/money" element={<MoneyPage />} />
+            <Route path="/accounting/bills" element={<BillsPage />} />
             <Route path="/accounting/reports" element={<ReportsPage />} />
             <Route path="/web3/market" element={<MarketPage />} />
             {/* Properties: three screens in landlord words, no generic lists. */}

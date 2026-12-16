@@ -139,3 +139,22 @@ class BankTransaction(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="unmatched")
+
+
+class Bill(Base):
+    """A supplier's bill owed until paid (money.py): rent, power, a repair."""
+
+    __tablename__ = "bills"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    supplier: Mapped[str] = mapped_column(Text, nullable=False)
+    reference: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    bill_date: Mapped[date] = mapped_column(Date, nullable=False)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    expense_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("accounts.id"), nullable=False)
+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    vat_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    paid_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    memo: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

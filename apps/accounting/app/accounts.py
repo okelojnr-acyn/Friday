@@ -49,6 +49,8 @@ DEFAULT_ACCOUNTS = (
     ("2330", "SHIF payable", "liability"),
     ("2340", "Housing Levy payable", "liability"),
     ("3000", "Owner's Equity", "equity"),
+    # What the owner took out of the business for themself (money.py).
+    ("3100", "Owner's drawings", "equity"),
     ("4000", "Sales Revenue", "income"),
     # Gifts from the website's Donate form (Invoicing channel "donation").
     ("4900", "Donations", "income"),
