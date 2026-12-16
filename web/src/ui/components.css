@@ -4576,3 +4576,46 @@ button.flow-row:focus-visible { outline: 2px solid var(--accent); outline-offset
 .money-bills li p { margin: 2px 0 0; }
 .money-bills li.is-late { border-color: var(--danger); }
 @media (max-width: 560px) { .money-bills li { grid-template-columns: 1fr auto; } .money-bills li > :last-child { grid-column: 1 / -1; justify-self: start; } }
+
+/* Store settings: websites and stores (StoresAndSites). */
+.store-sites {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.store-sites li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 260px);
+  gap: 8px 16px;
+  align-items: end;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.store-site-name {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.store-row {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin: 0;
+  display: grid;
+  gap: 8px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  align-items: end;
+}
+.store-row legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+@media (max-width: 560px) {
+  .store-sites li {
+    grid-template-columns: 1fr;
+  }
+}

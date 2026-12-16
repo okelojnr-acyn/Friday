@@ -113,6 +113,8 @@ type locationView struct {
 	Name    string `json:"name"`
 	Kind    string `json:"kind"`
 	Address string `json:"address"`
+	Phone   string `json:"phone"`
+	Hours   string `json:"hours"` // as the website shows it: "Mon-Sat 8am-8pm"
 }
 
 // Locations (GET /orgs/locations): the business's stores, warehouses and
@@ -124,7 +126,7 @@ func (p *People) Locations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := p.Pool.Query(r.Context(),
-		`SELECT id::text, name, kind, address FROM core.locations WHERE org_id = $1 ORDER BY created_at, name`, c.OrgID)
+		`SELECT id::text, name, kind, address, phone, hours FROM core.locations WHERE org_id = $1 ORDER BY created_at, name`, c.OrgID)
 	if err != nil {
 		peopleError(w, http.StatusInternalServerError, "couldn't load the locations")
 		return
@@ -133,7 +135,7 @@ func (p *People) Locations(w http.ResponseWriter, r *http.Request) {
 	out := []locationView{}
 	for rows.Next() {
 		var l locationView
-		if err := rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Address); err != nil {
+		if err := rows.Scan(&l.ID, &l.Name, &l.Kind, &l.Address, &l.Phone, &l.Hours); err != nil {
 			peopleError(w, http.StatusInternalServerError, "couldn't load the locations")
 			return
 		}
@@ -163,6 +165,12 @@ func (p *People) SaveLocation(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Address = strings.TrimSpace(req.Address)
+	req.Phone = strings.TrimSpace(req.Phone)
+	req.Hours = strings.TrimSpace(req.Hours)
+	if len(req.Phone) > 40 || len(req.Hours) > 120 {
+		peopleError(w, http.StatusBadRequest, "keep the phone under 40 characters and the hours under 120")
+		return
+	}
 	if req.Kind == "" {
 		req.Kind = "store"
 	}
@@ -180,12 +188,12 @@ func (p *People) SaveLocation(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if r.PathValue("id") == "" {
 		err = p.Pool.QueryRow(r.Context(),
-			`INSERT INTO core.locations (org_id, name, kind, address) VALUES ($1, $2, $3, $4) RETURNING id::text`,
-			c.OrgID, req.Name, req.Kind, req.Address).Scan(&id)
+			`INSERT INTO core.locations (org_id, name, kind, address, phone, hours) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text`,
+			c.OrgID, req.Name, req.Kind, req.Address, req.Phone, req.Hours).Scan(&id)
 	} else {
 		err = p.Pool.QueryRow(r.Context(),
-			`UPDATE core.locations SET name = $3, kind = $4, address = $5 WHERE org_id = $1 AND id::text = $2 RETURNING id::text`,
-			c.OrgID, r.PathValue("id"), req.Name, req.Kind, req.Address).Scan(&id)
+			`UPDATE core.locations SET name = $3, kind = $4, address = $5, phone = $6, hours = $7 WHERE org_id = $1 AND id::text = $2 RETURNING id::text`,
+			c.OrgID, r.PathValue("id"), req.Name, req.Kind, req.Address, req.Phone, req.Hours).Scan(&id)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		peopleError(w, http.StatusNotFound, "no such location")

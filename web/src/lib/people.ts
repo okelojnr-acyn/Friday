@@ -37,6 +37,9 @@ export interface Location {
   name: string;
   kind: "store" | "warehouse" | "office" | "other";
   address: string;
+  /** Kernel 0038 on: the store's own phone and hours, shown on its website. */
+  phone?: string;
+  hours?: string;
 }
 
 export interface AccessRules {

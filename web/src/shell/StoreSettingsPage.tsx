@@ -13,6 +13,7 @@ import {
 import { Button } from "../ui/Button";
 import { FieldWrap, Input, Select } from "../ui/Field";
 import { SaveRow } from "./business/SaveRow";
+import { StoresAndSites } from "./StoresAndSites";
 
 // Same list as the kernel's org.StoreFonts.
 const FONTS = [
@@ -163,7 +164,7 @@ export function StoreSettingsPage() {
     <div className="page" style={{ maxWidth: 1100 }}>
       <div className="page-header">
         <h1 className="page-title">Store settings</h1>
-        <span className="field-label">Your website's colours, fonts and logo</span>
+        <span className="field-label">Your websites, your stores, and your brand</span>
       </div>
       <p className="field-label" style={{ marginTop: 0 }}>
         <a href={WEBSITE_IN_FRIDAY_HOST} target="_blank" rel="noopener noreferrer">
@@ -172,6 +173,8 @@ export function StoreSettingsPage() {
         . The name, colours, fonts and logo are the same in both places: change them here or there, and the other follows within a few minutes.
       </p>
       {oldKernel ? <div className="error-banner">Update Friday in Friday Host to save store settings.</div> : null}
+      <StoresAndSites canEdit={canEdit} owner={session?.role === "owner"} />
+      <h2 style={{ fontSize: 18, margin: "0 0 8px" }}>Brand, shared by all your websites</h2>
       {error ? (
         <div className="error-banner" role="alert">
           {error}

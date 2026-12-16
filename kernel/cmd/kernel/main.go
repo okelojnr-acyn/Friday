@@ -239,6 +239,7 @@ func main() {
 	mux.Handle("GET /orgs/shop-keys", requireAuth(http.HandlerFunc(shopHandlers.List)))
 	mux.Handle("POST /orgs/shop-keys", requireAuth(http.HandlerFunc(shopHandlers.Create)))
 	mux.Handle("DELETE /orgs/shop-keys/{id}", requireAuth(http.HandlerFunc(shopHandlers.Revoke)))
+	mux.Handle("PATCH /orgs/shop-keys/{id}", requireAuth(http.HandlerFunc(shopHandlers.SetLocation)))
 	mux.HandleFunc("GET /public/catalog", shopHandlers.Catalog)
 	mux.HandleFunc("GET /public/catalog/products/{id}/image", shopHandlers.Image)
 	mux.HandleFunc("GET /public/storefront", shopHandlers.Storefront)

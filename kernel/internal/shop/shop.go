@@ -71,6 +71,8 @@ type KeyView struct {
 	Key       string    `json:"key"`
 	Origins   []string  `json:"origins"`
 	CreatedAt time.Time `json:"created_at"`
+	// The branch this website sells from ("" = the business's stock as a whole).
+	LocationID string `json:"location_id"`
 }
 
 func owner(w http.ResponseWriter, r *http.Request) (*auth.Claims, bool) {
@@ -88,7 +90,7 @@ func (h *Handlers) List(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := h.Pool.Query(r.Context(), `SELECT id::text, name, key, origins, created_at FROM core.shop_keys
+	rows, err := h.Pool.Query(r.Context(), `SELECT id::text, name, key, origins, created_at, coalesce(location_id::text, '') FROM core.shop_keys
 		WHERE org_id::text = $1 AND revoked_at IS NULL ORDER BY created_at`, c.OrgID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
@@ -96,7 +98,7 @@ func (h *Handlers) List(w http.ResponseWriter, r *http.Request) {
 	}
 	keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (KeyView, error) {
 		var k KeyView
-		return k, row.Scan(&k.ID, &k.Name, &k.Key, &k.Origins, &k.CreatedAt)
+		return k, row.Scan(&k.ID, &k.Name, &k.Key, &k.Origins, &k.CreatedAt, &k.LocationID)
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
@@ -157,8 +159,11 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	k := KeyView{Name: name, Key: "fpk_" + hex.EncodeToString(b), Origins: origins}
-	if err := h.Pool.QueryRow(r.Context(), `INSERT INTO core.shop_keys (org_id, name, key, origins) VALUES ($1::uuid, $2, $3, $4)
-		RETURNING id::text, created_at`, c.OrgID, k.Name, k.Key, origins).Scan(&k.ID, &k.CreatedAt); err != nil {
+	if err := h.Pool.QueryRow(r.Context(), `INSERT INTO core.shop_keys (org_id, name, key, origins, location_id) VALUES ($1::uuid, $2, $3, $4,
+		  -- a new key for the same site (another domain) keeps its branch
+		  (SELECT location_id FROM core.shop_keys WHERE org_id = $1::uuid AND origins && $4 AND location_id IS NOT NULL
+		   ORDER BY created_at DESC LIMIT 1))
+		RETURNING id::text, created_at, coalesce(location_id::text, '')`, c.OrgID, k.Name, k.Key, origins).Scan(&k.ID, &k.CreatedAt, &k.LocationID); err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return
 	}
@@ -186,6 +191,7 @@ func (h *Handlers) Revoke(w http.ResponseWriter, r *http.Request) {
 
 type keyInfo struct {
 	id, orgID, currency string
+	location            string // the branch it sells from, or ""
 	origins             []string
 	suspended           bool
 }
@@ -193,9 +199,9 @@ type keyInfo struct {
 func (h *Handlers) lookup(ctx context.Context, key string) (keyInfo, error) {
 	var k keyInfo
 	err := h.Pool.QueryRow(ctx, `
-		SELECT k.id::text, k.org_id::text, k.origins, o.currency, o.suspended_at IS NOT NULL
+		SELECT k.id::text, k.org_id::text, k.origins, o.currency, o.suspended_at IS NOT NULL, coalesce(k.location_id::text, '')
 		FROM core.shop_keys k JOIN core.orgs o ON o.id = k.org_id
-		WHERE k.key = $1 AND k.revoked_at IS NULL`, key).Scan(&k.id, &k.orgID, &k.origins, &k.currency, &k.suspended)
+		WHERE k.key = $1 AND k.revoked_at IS NULL`, key).Scan(&k.id, &k.orgID, &k.origins, &k.currency, &k.suspended, &k.location)
 	return k, err
 }
 
@@ -286,6 +292,9 @@ func (h *Handlers) app(ctx context.Context, k keyInfo, base, path string, body .
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if k.location != "" { // the app trusts it only on a shop token (via "shop")
+		req.Header.Set("Friday-Location", k.location)
+	}
 	if rd != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -403,7 +412,61 @@ func (h *Handlers) Storefront(w http.ResponseWriter, r *http.Request) {
 	json.Unmarshal(raw, &s) // fields stored win; missing ones keep the default
 	org.WithLogo(r.Context(), h.Pool, h.PublicURL, k.orgID, &s)
 	w.Header().Set("Cache-Control", "public, max-age=60")
-	writeJSON(w, http.StatusOK, s)
+	if k.location == "" {
+		writeJSON(w, http.StatusOK, s)
+		return
+	}
+	// The branch this website sells from: where to find it, and when.
+	var out map[string]any
+	b, _ := json.Marshal(s)
+	json.Unmarshal(b, &out)
+	var st struct {
+		Name    string `json:"name"`
+		Address string `json:"address"`
+		Phone   string `json:"phone"`
+		Hours   string `json:"hours"`
+	}
+	if h.Pool.QueryRow(r.Context(), `SELECT name, address, phone, hours FROM core.locations WHERE id::text = $1 AND org_id::text = $2`,
+		k.location, k.orgID).Scan(&st.Name, &st.Address, &st.Phone, &st.Hours) == nil {
+		out["store"] = st
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// SetLocation (PATCH /orgs/shop-keys/{id} {"location_id"}): which branch a
+// website sells from; "" for the business's stock as a whole.
+func (h *Handlers) SetLocation(w http.ResponseWriter, r *http.Request) {
+	c, ok := owner(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		LocationID string `json:"location_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	var loc *string
+	if req.LocationID != "" {
+		var n int
+		if err := h.Pool.QueryRow(r.Context(), `SELECT count(*) FROM core.locations WHERE org_id::text = $1 AND id::text = $2`, c.OrgID, req.LocationID).Scan(&n); err != nil || n == 0 {
+			writeError(w, http.StatusBadRequest, "no such location in this business")
+			return
+		}
+		loc = &req.LocationID
+	}
+	tag, err := h.Pool.Exec(r.Context(), `UPDATE core.shop_keys SET location_id = $3::uuid WHERE org_id::text = $1 AND id::text = $2 AND revoked_at IS NULL`,
+		c.OrgID, r.PathValue("id"), loc)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeError(w, http.StatusNotFound, "no such shop key")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // orderPerMinute caps orders placed per key: a fake-order flood stays small.

@@ -849,15 +849,24 @@ async def pos_sale_recorded(body: dict, session: AsyncSession = Depends(get_sess
             await announce(session, await session.get(ShopOrder, paid_id))
     # Sold at a till in a location: the stock leaves that location's
     # warehouse (the default one there first); otherwise the product's own.
+    # An online order: its website's branch (My Store settings).
+    sold_at = payload.get("location_id")
+    if not sold_at and payload.get("shop_order_id"):
+        sold_at = (
+            await session.execute(
+                text("SELECT location_id::text FROM shop_orders WHERE org_id = :org AND id::text = :id"),
+                {"org": org_id, "id": str(payload["shop_order_id"])},
+            )
+        ).scalar()
     sold_from = None
-    if payload.get("location_id"):
+    if sold_at:
         sold_from = (
             await session.execute(
                 text(
                     "SELECT id FROM warehouses WHERE org_id = :org AND location_id::text = :loc"
                     " ORDER BY is_default DESC, created_at LIMIT 1"
                 ),
-                {"org": org_id, "loc": str(payload["location_id"])},
+                {"org": org_id, "loc": str(sold_at)},
             )
         ).scalar()
 
