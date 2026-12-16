@@ -6,6 +6,7 @@ import { Button } from "../../ui/Button";
 import { Checkbox, FieldWrap, Input, Select, Textarea } from "../../ui/Field";
 import { Modal } from "../../ui/Modal";
 import { amountInputToCents, centsToAmountInput, fullDate } from "../../ui/resource/fieldFormat";
+import { Photos } from "./Photos";
 import "./hospitality.css";
 
 const HOUSEKEEPING: Record<Room["housekeeping"], string> = { clean: "Clean", dirty: "Needs cleaning", out_of_order: "Out of order" };
@@ -35,6 +36,7 @@ export function RoomsPage() {
   const [editRoom, setEditRoom] = useState<Room | "new" | null>(null);
   const [booking, setBooking] = useState<Room | null | "any">(null);
   const [folio, setFolio] = useState<Folio | null>(null);
+  const [deposit, setDeposit] = useState<{ booking: Booking; amount: string } | null>(null);
   const today = isoDay();
 
   const load = useCallback(() => {
@@ -59,6 +61,10 @@ export function RoomsPage() {
       setBusy(null);
     }
   }
+  const takeDeposit = (b: Booking, amount: string) =>
+    act(b.id, async () =>
+      payAtTill(await api.get<TillBill>(`${H}/bookings/${b.id}/deposit?amount_cents=${amountInputToCents(amount)}`)),
+    );
   const openFolio = (b: Booking) => act(b.id, async () => setFolio(await api.get<Folio>(`${H}/bookings/${b.id}/folio`)));
 
   const live = bookings.filter((b) => b.status !== "cancelled" && b.status !== "checked_out");
@@ -157,9 +163,17 @@ export function RoomsPage() {
               <li key={b.id} className="hosp-booking">
                 <div>
                   <strong>{day(b.check_in)}</strong> · {b.guest_name} · room {b.room_name} · {b.nights} night{b.nights > 1 ? "s" : ""}
-                  <p className="hosp-muted">{[STATUS[b.status], b.source === "website" ? "from website" : "", b.phone].filter(Boolean).join(" · ")}</p>
+                  <p className="hosp-muted">
+                    {[STATUS[b.status], b.source === "website" ? "from website" : "", b.phone,
+                      b.deposit_paid_cents ? `deposit ${formatMoney(b.deposit_paid_cents)} paid` : ""].filter(Boolean).join(" · ")}
+                  </p>
                 </div>
                 <div className="hosp-inline">
+                  {b.deposit_paid_cents !== undefined ? (
+                    <Button size="sm" disabled={busy === b.id} onClick={() => setDeposit({ booking: b, amount: centsToAmountInput(b.rate_cents) })}>
+                      Take deposit
+                    </Button>
+                  ) : null}
                   {b.check_in <= today ? (
                     <Button size="sm" variant="primary" disabled={busy === b.id} onClick={() => void act(b.id, () => api.post(`${H}/bookings/${b.id}/check-in`))}>
                       Check in
@@ -177,6 +191,16 @@ export function RoomsPage() {
       {editRoom ? <RoomEditor room={editRoom === "new" ? null : editRoom} onClose={() => setEditRoom(null)} onSaved={() => { setEditRoom(null); load(); }} /> : null}
       {booking && rooms ? (
         <BookingForm rooms={rooms} room={booking === "any" ? null : booking} onClose={() => setBooking(null)} onSaved={() => { setBooking(null); load(); }} />
+      ) : null}
+      {deposit ? (
+        <Modal title={`Deposit from ${deposit.booking.guest_name}`} onClose={() => setDeposit(null)}>
+          <form className="hosp-form" onSubmit={(e) => { e.preventDefault(); void takeDeposit(deposit.booking, deposit.amount); }}>
+            <FieldWrap label="Amount" hint="Paid at the till now; check-out charges only what's left of the room.">
+              <Input autoFocus required inputMode="decimal" value={deposit.amount} onChange={(e) => setDeposit({ ...deposit, amount: e.target.value })} />
+            </FieldWrap>
+            <Button type="submit" variant="primary" busy={busy === deposit.booking.id}>Take payment</Button>
+          </form>
+        </Modal>
       ) : null}
       {folio ? (
         <Modal title={`${folio.booking.guest_name}, room ${folio.booking.room_name}`} onClose={() => setFolio(null)}>
@@ -221,6 +245,7 @@ function RoomEditor({ room, onClose, onSaved }: { room: Room | null; onClose: ()
   const [sleeps, setSleeps] = useState(String(room?.sleeps ?? 2));
   const [description, setDescription] = useState(room?.description ?? "");
   const [listed, setListed] = useState(room?.listed ?? false);
+  const [photos, setPhotos] = useState(room?.photos ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function save(e: FormEvent) {
@@ -273,6 +298,7 @@ function RoomEditor({ room, onClose, onSaved }: { room: Room | null; onClose: ()
         <label className="hosp-check">
           <Checkbox checked={listed} onChange={(e) => setListed(e.target.checked)} /> Show on website (guests can ask to book it)
         </label>
+        {room?.photos ? <Photos what="rooms" id={room.id} name={`Room ${room.name}`} photos={photos} onChange={setPhotos} /> : null}
         <div className="hosp-inline">
           <Button type="submit" variant="primary" busy={busy}>Save</Button>
           {room ? (

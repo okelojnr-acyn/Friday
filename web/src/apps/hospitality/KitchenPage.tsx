@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
-import { H, minutesSince, msg, type Ticket } from "../../lib/hospitality";
+import { H, minutesSince, msg, ticketText, type Ticket } from "../../lib/hospitality";
+import { addDevice, connectedRoles, devicesSupported, paperCols, printTextDirect } from "../pos/devices";
 import { Button } from "../../ui/Button";
 import "./hospitality.css";
 
@@ -18,6 +19,19 @@ export function KitchenPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [, tick] = useState(0);
+  // The till's receipt printer (connected in this browser) prints new tickets by itself.
+  const [printer, setPrinter] = useState(false);
+  const [autoPrint, setAutoPrint] = useState(() => {
+    try {
+      return localStorage.getItem("friday.kitchen.print") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const seen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    void connectedRoles().then((r) => setPrinter(r.printer), () => setPrinter(false));
+  }, []);
   const [params, setParams] = useSearchParams();
   const station = STATIONS.find(([s]) => s === params.get("station"))?.[0] ?? "";
 
@@ -27,9 +41,15 @@ export function KitchenPage() {
       .then((t) => {
         setTickets(t);
         setError(null);
+        // Tickets already waiting when the screen opened aren't printed again.
+        const keys = t.map((x) => `${x.order_id}-${x.sent_at}`);
+        if (seen.current && autoPrint && printer) {
+          t.filter((_, i) => !seen.current!.has(keys[i])).forEach((x) => void printTextDirect(ticketText(x, paperCols())).catch(() => undefined));
+        }
+        seen.current = new Set([...(seen.current ?? []), ...keys]);
       })
       .catch((err) => setError(err instanceof ApiError && err.status === 404 ? "Update Friday to use Hospitality." : msg(err)));
-  }, [station]);
+  }, [station, autoPrint, printer]);
   useEffect(() => {
     load();
     const t = window.setInterval(() => {
@@ -38,6 +58,32 @@ export function KitchenPage() {
     }, 10_000);
     return () => window.clearInterval(t);
   }, [load]);
+
+  async function print(t: Ticket) {
+    try {
+      if (printer && (await printTextDirect(ticketText(t, paperCols())))) return;
+    } catch (err) {
+      setError(msg(err));
+      return;
+    }
+    // No ticket printer here: the browser's print, of this ticket only.
+    const w = window.open("", "_blank", "width=380,height=520");
+    if (!w) return setError("Allow pop-ups for Friday to print tickets.");
+    const pre = w.document.createElement("pre");
+    pre.style.font = "16px/1.4 monospace";
+    pre.textContent = ticketText(t, 32);
+    w.document.body.appendChild(pre);
+    w.print();
+    w.close();
+  }
+  function toggleAuto(on: boolean) {
+    setAutoPrint(on);
+    try {
+      localStorage.setItem("friday.kitchen.print", on ? "1" : "0");
+    } catch {
+      // private mode: on for this visit only
+    }
+  }
 
   async function ready(lineIds: string[]) {
     setBusy(lineIds.join());
@@ -65,6 +111,19 @@ export function KitchenPage() {
         </div>
       </div>
       {error ? <div className="error-banner" role="alert">{error}</div> : null}
+      {devicesSupported() ? (
+        <div className="hosp-inline">
+          {printer ? (
+            <label className="hosp-check">
+              <input type="checkbox" checked={autoPrint} onChange={(e) => toggleAuto(e.target.checked)} /> Print new tickets on the ticket printer
+            </label>
+          ) : (
+            <Button size="sm" onClick={() => void addDevice("printer").then(() => connectedRoles()).then((r) => setPrinter(r.printer), (err) => setError(msg(err)))}>
+              Connect a ticket printer
+            </Button>
+          )}
+        </div>
+      ) : null}
       {tickets && tickets.length === 0 ? <p className="field-label">Nothing waiting. New orders appear here by themselves.</p> : null}
       <ul className="hosp-tickets" aria-live="polite">
         {tickets?.map((t) => {
@@ -89,11 +148,14 @@ export function KitchenPage() {
                   </li>
                 ))}
               </ul>
-              {ids.length > 1 ? (
-                <Button variant="primary" disabled={busy !== null} onClick={() => void ready(ids)}>
-                  All ready
-                </Button>
-              ) : null}
+              <div className="hosp-inline">
+                {ids.length > 1 ? (
+                  <Button variant="primary" disabled={busy !== null} onClick={() => void ready(ids)}>
+                    All ready
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="ghost" onClick={() => void print(t)}>Print</Button>
+              </div>
             </li>
           );
         })}

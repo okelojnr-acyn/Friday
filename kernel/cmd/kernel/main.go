@@ -257,6 +257,8 @@ func main() {
 	mux.HandleFunc("GET /public/rooms", shopHandlers.Rooms)
 	mux.HandleFunc("GET /public/rooms/availability", shopHandlers.RoomsFree)
 	mux.HandleFunc("POST /public/stays", shopHandlers.Stay)
+	mux.HandleFunc("GET /public/menu/{id}/photos/{n}", shopHandlers.HospitalityPhoto("menu"))
+	mux.HandleFunc("GET /public/rooms/{id}/photos/{n}", shopHandlers.HospitalityPhoto("rooms"))
 	mux.Handle("GET /orgs/settings", requireAuth(http.HandlerFunc(orgSettings.Get)))
 	mux.Handle("PUT /orgs/settings", requireAuth(http.HandlerFunc(orgSettings.Put)))
 	mux.Handle("PUT /orgs/storefront/logo", requireAuth(http.HandlerFunc(orgLogo.Put)))

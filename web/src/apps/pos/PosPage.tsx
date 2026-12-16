@@ -36,7 +36,7 @@ interface TillJob {
   payload: Record<string, unknown>;
 }
 import { BuyerPin, type Buyer } from "./BuyerPin";
-import { lineTotalCents, tillTotals } from "./tax";
+import { lineTotalCents, tillTotals, type TaxableLine } from "./tax";
 import { fmtQty, unitLabel, useUnits } from "../../lib/units";
 import { ProductTile, VariantPicker } from "./ProductTile";
 import { ProductEditor } from "../inventory/ProductEditor";
@@ -156,7 +156,7 @@ export function PosPage({
   const [approving, setApproving] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   // A table's or guest's bill handed over by Hospitality's "Take payment".
-  const [bill, setBill] = useState<{ ref: string; title: string } | null>(null);
+  const [bill, setBill] = useState<{ ref: string; title: string; tax: Map<string, string> } | null>(null);
   const [customName, setCustomName] = useState("");
   const [customPrice, setCustomPrice] = useState("");
   const [drawer, setDrawer] = useState<DrawerMode>(drawerMode());
@@ -361,9 +361,10 @@ export function PosPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, engineRate]);
 
+  // A product's tax type; a bill's line keeps the dish's own (by its text,
+  // which the bill made unique enough: the same dish has the same type).
+  const taxCodeOf = (l: TaxableLine) => (l.product_id ? byId.get(l.product_id)?.tax_code ?? "" : bill?.tax.get(l.description ?? "") ?? "");
   // Hospitality's "Take payment": its bill becomes this order (an empty till only).
-  // shortcut: bill lines take the business's default tax type, as a custom
-  // line does; a zero-rated dish needs its own tax type carried here.
   useEffect(() => {
     if (!ready || !cartRef.current) return;
     const waiting = takeTillBill();
@@ -372,7 +373,7 @@ export function PosPage({
     const cart = cartRef.current;
     waiting.lines.forEach((l) => cart.add_line(l.description, l.quantity, BigInt(l.unit_price_cents), undefined, undefined));
     refreshCart();
-    setBill({ ref: waiting.bill_ref, title: waiting.title });
+    setBill({ ref: waiting.bill_ref, title: waiting.title, tax: new Map(waiting.lines.map((l) => [l.description, l.tax_code || ""])) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, engineRate]);
   // An emptied order isn't that bill any more.
@@ -582,7 +583,7 @@ export function PosPage({
   /** What the engine's sale doesn't know: each line's tax type, VAT and
    * eTIMS item details, the total with VAT, and the buyer's KRA PIN. */
   function annotate(sale: Sale): Sale {
-    const t = tillTotals(sale.lines, (id) => (id ? byId.get(id)?.tax_code ?? "" : ""), settings);
+    const t = tillTotals(sale.lines, taxCodeOf, settings);
     const out: Sale = {
       ...sale,
       ...(approval && approval.key === overridesKey && overrides.length ? { override_approval: approval.token } : {}),
@@ -873,8 +874,8 @@ export function PosPage({
   }, [products]);
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const totals = useMemo(
-    () => tillTotals(lines, (id) => (id ? byId.get(id)?.tax_code ?? "" : ""), settings),
-    [lines, byId, settings],
+    () => tillTotals(lines, taxCodeOf, settings),
+    [lines, byId, settings, bill],
   );
   const registered = settings.tax ? settings.tax.vat_registered : true;
   const taxLabel = !registered

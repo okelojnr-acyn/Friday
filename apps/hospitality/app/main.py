@@ -20,11 +20,13 @@ is the other apps', reached by events only:
 on website", which rooms are free, and stay requests from the site.
 """
 
+import hashlib
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import Request as HttpRequest
 from friday_common import (
     Principal,
     create_app,
@@ -39,10 +41,21 @@ from friday_common import (
 from friday_common.access import Scope, require
 from friday_common.clock import business_tz, local_date
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import HOLDING, HOUSEKEEPING, STATIONS, Booking, DiningTable, MenuItem, Order, OrderLine, Room
+from .models import (
+    HOLDING,
+    HOUSEKEEPING,
+    STATIONS,
+    Booking,
+    DiningTable,
+    MenuItem,
+    Order,
+    OrderLine,
+    Photo,
+    Room,
+)
 
 app = create_app("friday-hospitality")
 
@@ -75,10 +88,12 @@ class TableIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     area: str = Field(default="", max_length=60)
     seats: int = Field(default=4, ge=1, le=100)
+    # The selling point it belongs to (Restaurant, Bar, Pool): its prices.
+    outlet: str = Field(default="", max_length=60)
 
 
 def _table_out(t: DiningTable) -> dict:
-    return {"id": str(t.id), "name": t.name, "area": t.area, "seats": t.seats}
+    return {"id": str(t.id), "name": t.name, "area": t.area, "seats": t.seats, "outlet": t.outlet}
 
 
 @router.get("/tables")
@@ -100,7 +115,8 @@ async def add_table(
     _scope: Scope = Depends(require(WRITE)),
     session: AsyncSession = Depends(get_org_session),
 ):
-    t = DiningTable(org_id=_org(principal), name=body.name.strip(), area=body.area.strip(), seats=body.seats, created_at=_now())
+    t = DiningTable(org_id=_org(principal), name=body.name.strip(), area=body.area.strip(), seats=body.seats,
+                    outlet=body.outlet.strip(), created_at=_now())
     session.add(t)
     await session.commit()
     return _table_out(t)
@@ -115,7 +131,7 @@ async def update_table(
     session: AsyncSession = Depends(get_org_session),
 ):
     t = await _owned(session, DiningTable, principal, table_id, "table")
-    t.name, t.area, t.seats = body.name.strip(), body.area.strip(), body.seats
+    t.name, t.area, t.seats, t.outlet = body.name.strip(), body.area.strip(), body.seats, body.outlet.strip()
     await session.commit()
     return _table_out(t)
 
@@ -147,6 +163,13 @@ class Ingredient(BaseModel):
     unit_cost_cents: int | None = Field(default=None, ge=0)
 
 
+class Option(BaseModel):
+    """A priced add-on: "Extra cheese", +100.00."""
+
+    name: str = Field(min_length=1, max_length=60)
+    price_cents: int = Field(default=0, ge=0)
+
+
 class MenuIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     category: str = Field(default="", max_length=60)
@@ -157,6 +180,9 @@ class MenuIn(BaseModel):
     available: bool = True
     listed: bool = False
     recipe: list[Ingredient] = Field(default_factory=list, max_length=40)
+    # A price per outlet ({"Bar": 35000}); null: not sold there. Missing: the price above.
+    outlet_prices: dict[str, int | None] = Field(default_factory=dict, max_length=20)
+    options: list[Option] = Field(default_factory=list, max_length=20)
 
 
 def _recipe_json(recipe: list[Ingredient]) -> list[dict]:
@@ -173,7 +199,12 @@ def _cost(recipe: list[dict]) -> int | None:
     return round(sum(Decimal(i["quantity"]) * i["unit_cost_cents"] for i in recipe))
 
 
-def _menu_out(m: MenuItem) -> dict:
+def _price(m: MenuItem, outlet: str) -> int | None:
+    """The dish's price at an outlet; None when it isn't sold there."""
+    return m.outlet_prices[outlet] if outlet in (m.outlet_prices or {}) else m.price_cents
+
+
+def _menu_out(m: MenuItem, photos: list | None = None) -> dict:
     return {
         "id": str(m.id),
         "name": m.name,
@@ -186,14 +217,22 @@ def _menu_out(m: MenuItem) -> dict:
         "listed": m.listed,
         "recipe": m.recipe,
         "cost_cents": _cost(m.recipe),
+        "outlet_prices": m.outlet_prices or {},
+        "options": m.options or [],
+        "photos": photos or [],
     }
 
 
 def _menu_fields(body: MenuIn) -> dict:
     if body.station not in STATIONS:
         raise HTTPException(422, f"station must be one of {STATIONS}")
+    prices = {k.strip()[:60]: v for k, v in body.outlet_prices.items() if k.strip()}
+    if any(v is not None and v < 0 for v in prices.values()):
+        raise HTTPException(422, "an outlet's price can't be below zero")
     return {
-        **body.model_dump(exclude={"recipe"}),
+        **body.model_dump(exclude={"recipe", "outlet_prices", "options"}),
+        "outlet_prices": prices,
+        "options": [{"name": o.name.strip(), "price_cents": o.price_cents} for o in body.options],
         "name": body.name.strip(),
         "category": body.category.strip(),
         "tax_code": body.tax_code.strip().upper(),
@@ -207,10 +246,10 @@ async def list_menu(
     _scope: Scope = Depends(require(READ)),
     session: AsyncSession = Depends(get_org_session),
 ):
-    rows = await session.execute(
-        select(MenuItem).where(MenuItem.org_id == _org(principal)).order_by(MenuItem.category, MenuItem.name)
-    )
-    return [_menu_out(m) for m in rows.scalars()]
+    q = select(MenuItem).where(MenuItem.org_id == _org(principal)).order_by(MenuItem.category, MenuItem.name)
+    items = list((await session.execute(q)).scalars())
+    photos = await _photo_refs(session, "dish", [m.id for m in items])
+    return [_menu_out(m, photos[m.id]) for m in items]
 
 
 @router.post("/menu", status_code=201)
@@ -239,7 +278,7 @@ async def update_menu_item(
         setattr(m, k, v)
     m.updated_at = _now()
     await session.commit()
-    return _menu_out(m)
+    return _menu_out(m, (await _photo_refs(session, "dish", [m.id]))[m.id])
 
 
 @router.delete("/menu/{item_id}", status_code=204)
@@ -251,6 +290,7 @@ async def remove_menu_item(
 ):
     """Old bills keep their lines (name, price and recipe are copied onto them)."""
     m = await _owned(session, MenuItem, principal, item_id, "dish")
+    await _drop_photos(session, "dish", m.id)
     await session.delete(m)
     await session.commit()
 
@@ -264,6 +304,8 @@ class OrderIn(BaseModel):
     guests: int = Field(default=1, ge=1, le=500)
     label: str = Field(default="", max_length=60)
     service_bp: int = Field(default=0, ge=0, le=3000)
+    # A takeaway's outlet (a table's comes from the table).
+    outlet: str = Field(default="", max_length=60)
 
 
 class OrderPatch(BaseModel):
@@ -277,6 +319,12 @@ class LineIn(BaseModel):
     menu_item_id: uuid.UUID
     quantity: int = Field(default=1, ge=1, le=999)
     note: str = Field(default="", max_length=200)
+    # The add-ons chosen, by name.
+    options: list[str] = Field(default_factory=list, max_length=10)
+
+
+class SplitIn(BaseModel):
+    line_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
 
 
 class VoidIn(BaseModel):
@@ -310,6 +358,7 @@ def _line_out(ln: OrderLine) -> dict:
         "tax_code": ln.tax_code,
         "station": ln.station,
         "note": ln.note,
+        "options": ln.options or [],
         "sent_at": ln.sent_at,
         "ready_at": ln.ready_at,
         "voided_at": ln.voided_at,
@@ -326,6 +375,7 @@ def _order_out(o: Order, lines: list[OrderLine], table: DiningTable | None = Non
         "table_name": table.name if table else "",
         "guests": o.guests,
         "label": o.label,
+        "outlet": o.outlet,
         "status": o.status,
         "service_bp": o.service_bp,
         "booking_id": str(o.booking_id) if o.booking_id else None,
@@ -397,11 +447,13 @@ async def open_order(
 ):
     if body.kind not in ("table", "takeaway"):
         raise HTTPException(422, "kind must be table or takeaway")
+    outlet = body.outlet.strip()
     if body.kind == "table":
         if body.table_id is None:
             raise HTTPException(422, "pick a table")
-        await _owned(session, DiningTable, principal, body.table_id, "table")
+        outlet = (await _owned(session, DiningTable, principal, body.table_id, "table")).outlet
     o = Order(
+        outlet=outlet,
         org_id=_org(principal),
         kind=body.kind,
         table_id=body.table_id if body.kind == "table" else None,
@@ -438,7 +490,8 @@ async def update_order(
     o = await _open_order(session, principal, order_id)
     changes = body.model_dump(exclude_unset=True)
     if changes.get("table_id") is not None:
-        await _owned(session, DiningTable, principal, changes["table_id"], "table")
+        # Prices already on the bill stay; new dishes take the new outlet's.
+        o.outlet = (await _owned(session, DiningTable, principal, changes["table_id"], "table")).outlet
         o.kind = "table"
     for k, v in changes.items():
         if v is not None:
@@ -460,10 +513,21 @@ async def add_line(
     m = await _owned(session, MenuItem, principal, body.menu_item_id, "dish")
     if not m.available:
         raise HTTPException(409, f"{m.name} is off the menu right now")
+    price = _price(m, o.outlet)
+    if price is None:
+        raise HTTPException(409, f"{m.name} isn't sold at the {o.outlet}")
+    offered = {x["name"]: x["price_cents"] for x in (m.options or [])}
+    chosen = list(dict.fromkeys(n.strip() for n in body.options if n.strip()))
+    unknown = [n for n in chosen if n not in offered]
+    if unknown:
+        raise HTTPException(422, f"{m.name} has no add-on called {unknown[0]}")
     session.add(
         OrderLine(
-            org_id=o.org_id, order_id=o.id, menu_item_id=m.id, name=m.name, quantity=body.quantity,
-            price_cents=m.price_cents, tax_code=m.tax_code, station=m.station, note=body.note.strip(),
+            org_id=o.org_id, order_id=o.id, menu_item_id=m.id, quantity=body.quantity,
+            name=m.name + (f" + {', '.join(chosen)}" if chosen else ""),
+            price_cents=price + sum(offered[n] for n in chosen), tax_code=m.tax_code, station=m.station,
+            note=body.note.strip(), options=[{"name": n, "price_cents": offered[n]} for n in chosen],
+            # shortcut: an add-on takes no stock of its own; give add-ons recipes when a business counts cheese.
             recipe=m.recipe, created_at=_now(),
             # Nothing to cook: it's "sent" and ready as it's rung up.
             **({"sent_at": _now(), "ready_at": _now()} if m.station == "none" else {}),
@@ -497,6 +561,37 @@ async def remove_line(
         ln.voided_at, ln.void_reason = _now(), reason
     await session.commit()
     return await _full(session, o)
+
+
+@router.post("/orders/{order_id}/split", status_code=201)
+async def split_order(
+    order_id: uuid.UUID,
+    body: SplitIn,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Moves some of a bill's dishes onto a new bill at the same table, so
+    each person pays (and gets a receipt) for their own."""
+    o = await _open_order(session, principal, order_id)
+    live = _live((await _lines(session, [o.id]))[o.id])
+    wanted = set(body.line_ids)
+    moving = [ln for ln in live if ln.id in wanted]
+    if len(moving) != len(wanted):
+        raise HTTPException(422, "pick dishes that are on this bill")
+    if len(moving) == len(live):
+        raise HTTPException(422, "leave at least one dish on this bill")
+    label = f"{o.label or 'Takeaway'} (split)" if o.kind == "takeaway" else o.label
+    new = Order(
+        org_id=o.org_id, kind=o.kind, table_id=o.table_id, outlet=o.outlet, guests=1, service_bp=o.service_bp,
+        label=label, opened_by=principal.email, opened_at=_now(),
+    )
+    session.add(new)
+    await session.flush()
+    for ln in moving:
+        ln.order_id = new.id
+    await session.commit()
+    return await _full(session, new)
 
 
 @router.post("/orders/{order_id}/send")
@@ -621,6 +716,105 @@ async def charge_to_room(
     return await _full(session, o)
 
 
+# --- photos of dishes and rooms ----------------------------------------------
+
+IMAGE_TYPES = {"image/webp", "image/jpeg", "image/png"}
+MAX_PHOTO_BYTES = 800 * 1024  # the web shrinks a photo to 1600 px first
+MAX_PHOTOS = 6
+OWNERS = {"menu": ("dish", MenuItem, "dish"), "rooms": ("room", Room, "room")}
+
+
+async def _photo_refs(session: AsyncSession, kind: str, ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict]]:
+    """Each dish's or room's photos, without their bytes: {n, sha}."""
+    out: dict[uuid.UUID, list[dict]] = {i: [] for i in ids}
+    if ids:
+        rows = await session.execute(
+            select(Photo.owner_id, Photo.n, Photo.sha)
+            .where(Photo.owner_kind == kind, Photo.owner_id.in_(ids))
+            .order_by(Photo.owner_id, Photo.n)
+        )
+        for owner, n, sha in rows:
+            out[owner].append({"n": n, "sha": sha})
+    return out
+
+
+async def _drop_photos(session: AsyncSession, kind: str, owner_id: uuid.UUID) -> None:
+    for ph in (await session.execute(select(Photo).where(Photo.owner_kind == kind, Photo.owner_id == owner_id))).scalars():
+        await session.delete(ph)
+
+
+async def _photo_owner(session: AsyncSession, principal: Principal, what: str, owner_id: uuid.UUID, lock: bool = False):
+    if what not in OWNERS:
+        raise HTTPException(404, "no such thing")
+    kind, model, label = OWNERS[what]
+    return kind, await _owned(session, model, principal, owner_id, label, lock=lock)
+
+
+@router.put("/{what}/{owner_id}/photos", status_code=201)
+async def add_photo(
+    what: str,
+    owner_id: uuid.UUID,
+    request: HttpRequest,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """A dish's or room's photo as the raw image body (/menu/{id}/photos, /rooms/{id}/photos)."""
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type not in IMAGE_TYPES:
+        raise HTTPException(415, "send a WebP, JPEG or PNG image")
+    data = await request.body()
+    if not data:
+        raise HTTPException(422, "the photo is empty")
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(413, "the photo is too big; it should be resized before upload")
+    kind, owner = await _photo_owner(session, principal, what, owner_id, lock=True)
+    count, last = (
+        await session.execute(
+            select(func.count(), func.coalesce(func.max(Photo.n), 0)).where(Photo.owner_kind == kind, Photo.owner_id == owner.id)
+        )
+    ).one()
+    if count >= MAX_PHOTOS:
+        raise HTTPException(409, f"at most {MAX_PHOTOS} photos; remove one first")
+    ph = Photo(owner_kind=kind, owner_id=owner.id, n=last + 1, org_id=owner.org_id, content_type=content_type, data=data,
+               sha=hashlib.sha256(data).hexdigest()[:16])
+    session.add(ph)
+    await session.commit()
+    return {"n": ph.n, "sha": ph.sha}
+
+
+@router.get("/{what}/{owner_id}/photos/{n}")
+async def get_photo(
+    what: str,
+    owner_id: uuid.UUID,
+    n: int,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(READ)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    kind, _ = await _photo_owner(session, principal, what, owner_id)
+    ph = await session.get(Photo, (kind, owner_id, n))
+    if ph is None:
+        raise HTTPException(404, "no photo")
+    return Response(content=ph.data, media_type=ph.content_type, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.delete("/{what}/{owner_id}/photos/{n}", status_code=204)
+async def remove_photo(
+    what: str,
+    owner_id: uuid.UUID,
+    n: int,
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(WRITE)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    kind, _ = await _photo_owner(session, principal, what, owner_id)
+    ph = await session.get(Photo, (kind, owner_id, n))
+    if ph is not None:
+        await session.delete(ph)
+        await session.commit()
+
+
 # --- the kitchen ------------------------------------------------------------
 
 
@@ -711,10 +905,10 @@ class BookingPatch(BaseModel):
     status: str | None = None
 
 
-def _room_out(r: Room) -> dict:
+def _room_out(r: Room, photos: list | None = None) -> dict:
     return {
         "id": str(r.id), "name": r.name, "room_type": r.room_type, "rate_cents": r.rate_cents, "sleeps": r.sleeps,
-        "housekeeping": r.housekeeping, "description": r.description, "listed": r.listed,
+        "housekeeping": r.housekeeping, "description": r.description, "listed": r.listed, "photos": photos or [],
     }
 
 
@@ -728,6 +922,7 @@ def _booking_out(b: Booking, room: Room | None = None) -> dict:
         "phone": b.phone, "email": b.email, "guests": b.guests, "check_in": b.check_in, "check_out": b.check_out,
         "nights": _nights(b), "rate_cents": b.rate_cents, "status": b.status, "source": b.source, "note": b.note,
         "invoice_number": b.invoice_number, "paid_at": b.paid_at,
+        "deposit_paid_cents": b.deposit_paid_cents, "deposit_invoice": b.deposit_invoice,
     }
 
 
@@ -773,8 +968,9 @@ async def list_rooms(
     _scope: Scope = Depends(require(READ)),
     session: AsyncSession = Depends(get_org_session),
 ):
-    rows = await session.execute(select(Room).where(Room.org_id == _org(principal)).order_by(Room.name))
-    return [_room_out(r) for r in rows.scalars()]
+    rooms = list((await session.execute(select(Room).where(Room.org_id == _org(principal)).order_by(Room.name))).scalars())
+    photos = await _photo_refs(session, "room", [r.id for r in rooms])
+    return [_room_out(r, photos[r.id]) for r in rooms]
 
 
 @router.post("/rooms", status_code=201)
@@ -917,8 +1113,15 @@ async def _folio(session: AsyncSession, b: Booking) -> tuple[list[dict], list[di
     """The stay's bill: the nights, then each meal or drink charged to the room."""
     room = await session.get(Room, b.room_id)
     nights = _nights(b)
-    lines = [{"description": f"Room {room.name}, {nights} night{'s' if nights != 1 else ''}", "quantity": nights,
-              "unit_price_cents": b.rate_cents, "tax_code": ""}]
+    stay = f"Room {room.name}, {nights} night{'s' if nights != 1 else ''}"
+    if b.deposit_paid_cents:
+        # The deposit was its own sale: this bill charges the rest of the room,
+        # never a negative line (eTIMS takes none).
+        # shortcut: a deposit above the room charge isn't carried to meals; refund the difference by hand.
+        lines = [{"description": f"{stay}, less the deposit paid ({b.deposit_invoice})", "quantity": 1,
+                  "unit_price_cents": max(0, nights * b.rate_cents - b.deposit_paid_cents), "tax_code": ""}]
+    else:
+        lines = [{"description": stay, "quantity": nights, "unit_price_cents": b.rate_cents, "tax_code": ""}]
     charged = list(
         (await session.execute(select(Order).where(Order.booking_id == b.id, Order.status == "charged").order_by(Order.closed_at))).scalars()
     )
@@ -954,6 +1157,31 @@ async def folio(
     }
 
 
+@router.get("/bookings/{booking_id}/deposit")
+async def deposit_bill(
+    booking_id: uuid.UUID,
+    amount_cents: int = Query(gt=0),
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require(READ)),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """What the till loads for "Take deposit": part of the room paid ahead.
+    Check-out then charges only what's left of the room."""
+    b = await _owned(session, Booking, principal, booking_id, "booking")
+    if b.status not in ("requested", "booked", "in_house") or b.paid_at is not None:
+        raise HTTPException(409, "this stay takes no deposit now")
+    left = _nights(b) * b.rate_cents - b.deposit_paid_cents
+    if amount_cents > left:
+        raise HTTPException(422, "a deposit can't be more than what's left of the room charge")
+    room = await session.get(Room, b.room_id)
+    return {
+        "bill_ref": f"hospitality:deposit:{b.id}",
+        "title": f"{b.guest_name}, deposit",
+        "lines": [{"description": f"Deposit: room {room.name}, {b.check_in:%d %b} to {b.check_out:%d %b}", "quantity": 1,
+                   "unit_price_cents": amount_cents, "tax_code": ""}],
+    }
+
+
 @router.post("/bookings/{booking_id}/check-out")
 async def check_out(
     booking_id: uuid.UUID,
@@ -981,8 +1209,9 @@ hooks = APIRouter(prefix="/internal/webhooks", tags=["webhooks"])
 @hooks.post("/bill-paid", dependencies=[Depends(require_kernel_token)], status_code=204)
 async def bill_paid(body: dict, session: AsyncSession = Depends(get_session)):
     """invoicing.bill.paid: the till took payment for one of this app's bills
-    (bill_ref "hospitality:order:<id>" or "hospitality:booking:<id>"). A bill
-    closes; its dishes' ingredients leave the till's store."""
+    (bill_ref "hospitality:order:<id>", "hospitality:booking:<id>" or
+    "hospitality:deposit:<id>"). A bill closes; its dishes' ingredients
+    leave the till's store; a deposit counts against the stay."""
     org_id = body["org_id"]
     await set_org_context(session, org_id)
     if not await first_delivery(session, body):
@@ -1005,6 +1234,12 @@ async def bill_paid(body: dict, session: AsyncSession = Depends(get_session)):
         b = await session.get(Booking, ref, with_for_update=True)
         if b is not None and str(b.org_id) == org_id and b.paid_at is None:
             b.paid_at, b.invoice_number, b.updated_at = now, number, now
+    elif kind == "deposit":
+        b = await session.get(Booking, ref, with_for_update=True)
+        if b is not None and str(b.org_id) == org_id:
+            b.deposit_paid_cents += max(0, int(p.get("amount_cents") or 0))
+            b.deposit_invoice = ", ".join(x for x in (b.deposit_invoice, number) if x)[:200]
+            b.updated_at = now
     await session.commit()
 
 
@@ -1035,14 +1270,20 @@ class StayIn(BaseModel):
 @shop.get("/menu")
 async def shop_menu(principal: Principal = Depends(shop_only), session: AsyncSession = Depends(get_org_session)):
     """Dishes marked "Show on website" that are on today. No costs or recipes."""
-    rows = await session.execute(
-        select(MenuItem)
-        .where(MenuItem.org_id == _org(principal), MenuItem.listed, MenuItem.available)
-        .order_by(MenuItem.category, MenuItem.name)
+    items = list(
+        (
+            await session.execute(
+                select(MenuItem)
+                .where(MenuItem.org_id == _org(principal), MenuItem.listed, MenuItem.available)
+                .order_by(MenuItem.category, MenuItem.name)
+            )
+        ).scalars()
     )
+    photos = await _photo_refs(session, "dish", [m.id for m in items])
     return [
-        {"id": str(m.id), "name": m.name, "category": m.category, "price_cents": m.price_cents, "description": m.description}
-        for m in rows.scalars()
+        {"id": str(m.id), "name": m.name, "category": m.category, "price_cents": m.price_cents, "description": m.description,
+         "options": m.options or [], "photos": photos[m.id]}
+        for m in items
     ]
 
 
@@ -1055,11 +1296,30 @@ async def _listed_rooms(session: AsyncSession, principal: Principal) -> list[Roo
 
 @shop.get("/rooms")
 async def shop_rooms(principal: Principal = Depends(shop_only), session: AsyncSession = Depends(get_org_session)):
+    rooms = await _listed_rooms(session, principal)
+    photos = await _photo_refs(session, "room", [r.id for r in rooms])
     return [
         {"id": str(r.id), "name": r.name, "room_type": r.room_type, "rate_cents": r.rate_cents, "sleeps": r.sleeps,
-         "description": r.description}
-        for r in await _listed_rooms(session, principal)
+         "description": r.description, "photos": photos[r.id]}
+        for r in rooms
     ]
+
+
+@shop.get("/{what}/{owner_id}/photos/{n}")
+async def shop_photo(
+    what: str, owner_id: uuid.UUID, n: int, principal: Principal = Depends(shop_only), session: AsyncSession = Depends(get_org_session)
+):
+    """A listed dish's or room's photo for the website."""
+    if what not in OWNERS:
+        raise HTTPException(404, "no photo")
+    kind, model, _ = OWNERS[what]
+    owner = await session.get(model, owner_id)
+    if owner is None or owner.org_id != _org(principal) or not owner.listed:
+        raise HTTPException(404, "no photo")
+    ph = await session.get(Photo, (kind, owner_id, n))
+    if ph is None:
+        raise HTTPException(404, "no photo")
+    return Response(content=ph.data, media_type=ph.content_type)
 
 
 @shop.get("/rooms/availability")

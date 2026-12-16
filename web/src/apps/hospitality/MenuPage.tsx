@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, ApiError } from "../../lib/api";
-import { formatMoney } from "../../lib/orgSettings";
-import { H, msg, type Ingredient, type MenuItem } from "../../lib/hospitality";
+import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
+import { H, msg, type Ingredient, type MenuItem, type Table } from "../../lib/hospitality";
+import { Photos } from "./Photos";
 import { fetchProductCatalog, type Product } from "../../lib/inventory";
 import { unitLabel, useUnits } from "../../lib/units";
 import { Button } from "../../ui/Button";
@@ -16,6 +17,7 @@ import "./hospitality.css";
 export function MenuPage() {
   const [items, setItems] = useState<MenuItem[] | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
+  const [outlets, setOutlets] = useState<string[]>([]);
   const [editing, setEditing] = useState<MenuItem | "new" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,6 +31,7 @@ export function MenuPage() {
     load();
     // No Inventory (or no right to see it): dishes work, recipes can't be set.
     fetchProductCatalog().then((p) => setProducts(p.filter((x) => x.kind === "product")), () => setProducts([]));
+    api.get<Table[]>(`${H}/tables`).then((t) => setOutlets([...new Set(t.map((x) => x.outlet ?? "").filter(Boolean))]), () => setOutlets([]));
   }, [load]);
 
   const groups = useMemo(() => {
@@ -86,6 +89,7 @@ export function MenuPage() {
       {editing ? (
         <DishEditor
           item={editing === "new" ? null : editing}
+          outlets={outlets}
           products={products}
           categories={groups.map(([c]) => c)}
           onClose={() => setEditing(null)}
@@ -99,7 +103,8 @@ export function MenuPage() {
   );
 }
 
-function DishEditor({ item, products, categories, onClose, onSaved }: {
+function DishEditor({ item, products, categories, outlets, onClose, onSaved }: {
+  outlets: string[];
   item: MenuItem | null;
   products: Product[];
   categories: string[];
@@ -107,6 +112,9 @@ function DishEditor({ item, products, categories, onClose, onSaved }: {
   onSaved: () => void;
 }) {
   const { byId: units } = useUnits();
+  const settings = useOrgSettings();
+  const rates = settings.tax?.rates ?? [];
+  const [taxCode, setTaxCode] = useState(item?.tax_code ?? "");
   const [name, setName] = useState(item?.name ?? "");
   const [category, setCategory] = useState(item?.category ?? "");
   const [price, setPrice] = useState(item ? centsToAmountInput(item.price_cents) : "");
@@ -114,6 +122,15 @@ function DishEditor({ item, products, categories, onClose, onSaved }: {
   const [description, setDescription] = useState(item?.description ?? "");
   const [listed, setListed] = useState(item?.listed ?? false);
   const [recipe, setRecipe] = useState<Ingredient[]>(item?.recipe ?? []);
+  const [options, setOptions] = useState((item?.options ?? []).map((o) => ({ name: o.name, price: centsToAmountInput(o.price_cents) })));
+  // Per outlet: "" = the usual price, "off" = not sold there, else a price.
+  const [atOutlet, setAtOutlet] = useState<Record<string, string>>(() =>
+    Object.fromEntries(outlets.map((o) => {
+      const v = item?.outlet_prices?.[o];
+      return [o, v === undefined ? "" : v === null ? "off" : centsToAmountInput(v)];
+    })),
+  );
+  const [photos, setPhotos] = useState(item?.photos ?? []);
   const [pick, setPick] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,10 +149,14 @@ function DishEditor({ item, products, categories, onClose, onSaved }: {
     setBusy(true);
     setError(null);
     const body = {
-      name: name.trim(), category: category.trim(), price_cents: amountInputToCents(price), tax_code: item?.tax_code ?? "",
+      name: name.trim(), category: category.trim(), price_cents: amountInputToCents(price), tax_code: taxCode,
       station, description: description.trim(), available: item?.available ?? true, listed,
       // Cost follows Inventory's latest cost for each ingredient when saved.
       recipe: recipe.map((r) => ({ ...r, unit_cost_cents: byId.get(r.product_id)?.cost_cents ?? r.unit_cost_cents })),
+      options: options.filter((o) => o.name.trim()).map((o) => ({ name: o.name.trim(), price_cents: amountInputToCents(o.price || "0") })),
+      outlet_prices: Object.fromEntries(
+        Object.entries(atOutlet).filter(([, v]) => v !== "").map(([k, v]) => [k, v === "off" ? null : amountInputToCents(v)]),
+      ),
     };
     try {
       if (item) await api.put(`${H}/menu/${item.id}`, body);
@@ -176,6 +197,14 @@ function DishEditor({ item, products, categories, onClose, onSaved }: {
           <FieldWrap label="Price" required>
             <Input required inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
           </FieldWrap>
+          <FieldWrap label="Tax type">
+            <Select value={taxCode} onChange={(e) => setTaxCode(e.target.value)}>
+              <option value="">Business default</option>
+              {rates.map((r) => (
+                <option key={r.code} value={r.code}>{`${r.code} · ${r.name} (${r.rate_bp / 100}%)`}</option>
+              ))}
+            </Select>
+          </FieldWrap>
           <FieldWrap label="Ticket goes to">
             <Select value={station} onChange={(e) => setStation(e.target.value as MenuItem["station"])}>
               <option value="kitchen">Kitchen</option>
@@ -190,6 +219,46 @@ function DishEditor({ item, products, categories, onClose, onSaved }: {
         <label className="hosp-check">
           <Checkbox checked={listed} onChange={(e) => setListed(e.target.checked)} /> Show on website
         </label>
+
+        <h3 className="hosp-h3">Add-ons</h3>
+        <ul className="hosp-list">
+          {options.map((o, i) => (
+            <li key={i} className="hosp-option-row">
+              <Input aria-label="Add-on" value={o.name} maxLength={60} placeholder="Extra cheese"
+                onChange={(e) => setOptions(options.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+              <Input aria-label={`Price of ${o.name || "the add-on"}`} inputMode="decimal" value={o.price} placeholder="0"
+                onChange={(e) => setOptions(options.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))} />
+              <Button size="sm" variant="ghost" onClick={() => setOptions(options.filter((_, j) => j !== i))}>Remove</Button>
+            </li>
+          ))}
+        </ul>
+        {options.length < 20 ? (
+          <Button size="sm" onClick={() => setOptions([...options, { name: "", price: "" }])}>Add an add-on</Button>
+        ) : null}
+
+        {outlets.length ? (
+          <>
+            <h3 className="hosp-h3">Price by outlet</h3>
+            <div className="hosp-row">
+              {outlets.map((o) => (
+                <FieldWrap key={o} label={o}>
+                  <Select value={atOutlet[o] === "" || atOutlet[o] === "off" ? atOutlet[o] : "own"}
+                    onChange={(e) => setAtOutlet({ ...atOutlet, [o]: e.target.value === "own" ? price : e.target.value })}>
+                    <option value="">The usual price</option>
+                    <option value="own">Its own price</option>
+                    <option value="off">Not sold here</option>
+                  </Select>
+                  {atOutlet[o] !== "" && atOutlet[o] !== "off" ? (
+                    <Input aria-label={`Price at ${o}`} inputMode="decimal" value={atOutlet[o]}
+                      onChange={(e) => setAtOutlet({ ...atOutlet, [o]: e.target.value })} />
+                  ) : null}
+                </FieldWrap>
+              ))}
+            </div>
+          </>
+        ) : null}
+
+        {item ? <Photos what="menu" id={item.id} name={item.name} photos={photos} onChange={setPhotos} /> : null}
 
         <h3 className="hosp-h3">What one serving uses</h3>
         {products.length === 0 ? (

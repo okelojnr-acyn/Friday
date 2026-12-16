@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { addDays, minutesSince, takeTillBill, TILL_BILL_KEY } from "./hospitality";
+import { addDays, minutesSince, takeTillBill, ticketText, TILL_BILL_KEY } from "./hospitality";
 
 const bill = {
   bill_ref: "hospitality:order:1",
@@ -43,5 +43,16 @@ describe("dates and waits", () => {
   it("counts whole minutes, never negative", () => {
     expect(minutesSince("2026-12-16T10:00:00Z", Date.parse("2026-12-16T10:12:30Z"))).toBe(12);
     expect(minutesSince("2026-12-16T10:00:00Z", Date.parse("2026-12-16T09:00:00Z"))).toBe(0);
+  });
+});
+
+describe("a kitchen ticket on paper", () => {
+  it("names the table, then each dish with its note", () => {
+    const t = { order_id: "o", sent_at: "", where: "Table 4", lines: [
+      { id: "1", menu_item_id: null, name: "Burger + Extra cheese", quantity: 2, price_cents: 0, station: "kitchen", note: "well done", sent_at: null, ready_at: null, voided_at: null, void_reason: "" },
+    ] };
+    const text = ticketText(t, 32, new Date(2026, 11, 16, 13, 5));
+    expect(text.split("\n").slice(0, 1)).toEqual(["TABLE 4"]);
+    expect(text).toContain("2 x Burger + Extra cheese\n    well done");
   });
 });

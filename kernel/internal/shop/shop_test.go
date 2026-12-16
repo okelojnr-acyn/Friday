@@ -604,6 +604,9 @@ func TestPublicMenuRoomsAndStays(t *testing.T) {
 		case r.URL.Path == "/shop/rooms/availability":
 			query = r.URL.RawQuery
 			w.Write([]byte(`{"free":["r1"]}`))
+		case r.URL.Path == "/shop/menu/11111111-2222-3333-4444-555555555555/photos/1":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write([]byte("PNG"))
 		case r.Method == "POST" && r.URL.Path == "/shop/stays":
 			w.WriteHeader(201)
 			w.Write([]byte(`{"id":"b1","status":"requested"}`))
@@ -635,6 +638,14 @@ func TestPublicMenuRoomsAndStays(t *testing.T) {
 	w = call(h.Stay, "POST", "/public/stays?key="+key, `{"room_id":"r1","check_in":"2026-12-20","check_out":"2026-12-22","name":"A","phone":"0700"}`)
 	if w.Code != 201 || !strings.Contains(w.Body.String(), `"requested"`) {
 		t.Fatalf("stay: %d %s", w.Code, w.Body)
+	}
+	pr := httptest.NewRequest("GET", "/public/menu/11111111-2222-3333-4444-555555555555/photos/1?key="+key, nil)
+	pr.SetPathValue("id", "11111111-2222-3333-4444-555555555555")
+	pr.SetPathValue("n", "1")
+	pw := httptest.NewRecorder()
+	h.HospitalityPhoto("menu")(pw, pr)
+	if pw.Code != 200 || pw.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("dish photo: %d %v", pw.Code, pw.Header())
 	}
 	h.HospitalityURL = ""
 	if w := call(h.Menu, "GET", "/public/menu?key="+key, ""); w.Code != 404 {

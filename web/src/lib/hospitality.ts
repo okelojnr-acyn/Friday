@@ -3,6 +3,12 @@
  * the till's: "Take payment" hands the bill to the POS with a bill_ref,
  * and the bill closes when the till's sale is recorded. */
 
+import { useEffect, useState } from "react";
+import { ApiError } from "./api";
+import { shrinkPhoto } from "./productImages";
+import { KERNEL_URL } from "./runtimeConfig";
+import { loadSession } from "./session";
+
 export const H = "/api/hospitality";
 
 export interface Table {
@@ -10,6 +16,8 @@ export interface Table {
   name: string;
   area: string;
   seats: number;
+  /** Older Hospitality doesn't send it. */
+  outlet?: string;
 }
 export interface Ingredient {
   product_id: string;
@@ -30,6 +38,9 @@ export interface MenuItem {
   listed: boolean;
   recipe: Ingredient[];
   cost_cents: number | null;
+  outlet_prices?: Record<string, number | null>;
+  options?: { name: string; price_cents: number }[];
+  photos?: Photo[];
 }
 export interface OrderLine {
   id: string;
@@ -51,6 +62,7 @@ export interface Order {
   table_name: string;
   guests: number;
   label: string;
+  outlet?: string;
   status: "open" | "paid" | "charged" | "void";
   service_bp: number;
   booking_id: string | null;
@@ -76,6 +88,7 @@ export interface Room {
   housekeeping: "clean" | "dirty" | "out_of_order";
   description: string;
   listed: boolean;
+  photos?: Photo[];
 }
 export interface Booking {
   id: string;
@@ -94,6 +107,7 @@ export interface Booking {
   note: string;
   invoice_number: string;
   paid_at: string | null;
+  deposit_paid_cents?: number;
 }
 export interface TillBill {
   bill_ref: string;
@@ -155,3 +169,56 @@ export function addDays(day: string, n: number): string {
 }
 
 export const msg = (err: unknown) => (err instanceof Error ? err.message : "That didn't work");
+
+// --- photos of dishes and rooms ------------------------------------------
+
+export interface Photo {
+  n: number;
+  sha: string;
+}
+
+/** A dish's or room's photo, fetched with the sign-in token. */
+export function usePhoto(what: "menu" | "rooms", id: string, photo: Photo | undefined): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!photo) return;
+    let live = true;
+    let made: string | null = null;
+    const token = loadSession()?.token;
+    fetch(`${KERNEL_URL}${H}/${what}/${id}/photos/${photo.n}?v=${photo.sha}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => {
+        if (b && live) setUrl((made = URL.createObjectURL(b)));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [what, id, photo?.n, photo?.sha]);
+  return url;
+}
+
+/** Resizes a photo to 1600 px and adds it after the others. */
+export async function addPhoto(what: "menu" | "rooms", id: string, file: File): Promise<Photo> {
+  const body = await shrinkPhoto(file, 1600);
+  const token = loadSession()?.token;
+  const res = await fetch(`${KERNEL_URL}${H}/${what}/${id}/photos`, {
+    method: "PUT",
+    body,
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": body.type },
+  });
+  if (!res.ok) {
+    const text = await res.json().then((b) => b.detail ?? b.error).catch(() => res.statusText);
+    throw new ApiError(res.status, String(text));
+  }
+  return res.json();
+}
+
+/** A kitchen ticket as printer text (32 or 48 columns). */
+export function ticketText(t: Ticket, cols: number, now = new Date()): string {
+  const rule = "-".repeat(cols);
+  const time = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const lines = t.lines.map((l) => `${l.quantity} x ${l.name}${l.note ? `\n    ${l.note}` : ""}`);
+  return [t.where.toUpperCase(), time, rule, ...lines, rule, "", ""].join("\n");
+}

@@ -69,18 +69,27 @@ checks for overlap.
 `GET /public/rooms/availability?check_in&check_out` and `POST
 /public/stays` for shop keys, like `/public/listings`.
 
-## 4. Not in v1
+## 4. Added on 2026-12-16 (second pass), and still not done
 
-- Splitting one bill into separate receipts by item (the till's split
-  payment covers paying one bill several ways).
-- Modifiers with prices ("extra cheese +100"), menu times, courses.
-- A ticket printer for the kitchen (the send answers the ticket, ready for
-  it); the kitchen screen is the default.
-- Per-outlet menus and prices; room types with shared availability; rate
-  plans and seasons; online deposits for a stay; OTA channel sync.
-- Photos for dishes and rooms (websites use their own gallery for now).
-- A bill line's own tax type in the till: bill lines take the business's
-  default tax type, as a custom line does. Zero-rated dishes need it.
+Added:
+- A bill line's own tax type at the till (the dish's, set in Menu).
+- Split a bill by dish: the chosen dishes move to a new bill at the same
+  table, paid and receipted on its own.
+- Priced add-ons per dish ("Extra cheese +100"), chosen when the dish is
+  tapped; the line's name and price carry them.
+- Kitchen tickets on the till's receipt printer (connected in that
+  browser), printed by themselves when ticked, or Print per ticket.
+- Outlets: a table belongs to an outlet (Restaurant, Bar, Pool bar); a
+  dish has its usual price, its own price there, or isn't sold there.
+- A stay's deposit, taken at the till as its own sale; check-out charges
+  only what's left of the room (no negative lines: eTIMS takes none).
+- Photos of dishes and rooms, on the website when they're listed.
+
+Still not done:
+- Menu times and courses; rate plans and seasons; online deposits for a
+  website request (Flow fit log); OTA channel sync.
+- An add-on's own stock (an add-on has no recipe yet).
+- A deposit above the room charge isn't carried to meals.
 - The 2% Tourism Levy return (on the establishment, from Accounting).
 
 ## 5. Wiring (a new app's checklist)
