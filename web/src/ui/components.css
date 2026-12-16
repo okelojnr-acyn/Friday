@@ -4640,3 +4640,19 @@ button.flow-row:focus-visible { outline: 2px solid var(--accent); outline-offset
     grid-template-columns: 1fr;
   }
 }
+
+/* A photo in a list (menu, rooms), like product photos in Inventory. */
+.list-thumb {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  background: var(--surface-raised);
+}
+.list-thumb-empty {
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-muted);
+  font-weight: 600;
+}

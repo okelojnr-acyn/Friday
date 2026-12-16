@@ -77,6 +77,7 @@ export function UnitsPage() {
               {mine.map((u) => (
                 <li key={u.id}>
                   <button type="button" className="props-unit" onClick={() => setOpenId(u.id)}>
+                    <UnitCover unit={u} />
                     <strong className="props-unit-label">{u.label}</strong>
                     <Badge tone={STATUS[u.status].tone}>{STATUS[u.status].label}</Badge>
                     <span className="props-num">
@@ -558,5 +559,18 @@ function LetForm({ unit, title, onClose, onDone }: { unit: Unit; title: string; 
         <ErrorLine error={error} />
       </form>
     </Drawer>
+  );
+}
+
+/** The unit's first photo, small, at the start of its row (a letting
+ * agent picks units by look); its first letter when it has none. */
+function UnitCover({ unit }: { unit: Unit }) {
+  const url = useUnitPhoto(unit.id, unit.photos?.[0]);
+  return url ? (
+    <img className="list-thumb" src={url} alt="" width={44} height={44} />
+  ) : (
+    <span className="list-thumb list-thumb-empty" aria-hidden="true">
+      {unit.label.trim().charAt(0).toUpperCase()}
+    </span>
   );
 }
