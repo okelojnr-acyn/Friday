@@ -26,6 +26,7 @@ export function UnitsPage() {
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<"building" | Building | null>(null);
+  const [editing, setEditing] = useState<Building | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -62,9 +63,14 @@ export function UnitsPage() {
                 {b.name}
                 {b.area ? <span className="field-label"> · {b.area}</span> : null}
               </h2>
-              <Button size="sm" onClick={() => setAdding(b)}>
-                Add unit
-              </Button>
+              <div className="props-inline">
+                <Button size="sm" variant="ghost" onClick={() => setEditing(b)} aria-label={`Rename or remove ${b.name}`}>
+                  Edit
+                </Button>
+                <Button size="sm" onClick={() => setAdding(b)}>
+                  Add unit
+                </Button>
+              </div>
             </div>
             {mine.length === 0 ? <p className="field-label">No units yet.</p> : null}
             <ul className="props-units">
@@ -86,6 +92,7 @@ export function UnitsPage() {
         );
       })}
       {adding === "building" ? <AddBuilding onClose={() => setAdding(null)} onDone={load} /> : null}
+      {editing ? <AddBuilding building={editing} onClose={() => setEditing(null)} onDone={load} /> : null}
       {adding && adding !== "building" ? <AddUnit building={adding} onClose={() => setAdding(null)} onDone={load} /> : null}
       {open ? <UnitDrawer unit={open} onClose={() => setOpenId(null)} onChange={load} /> : null}
     </div>
@@ -115,21 +122,34 @@ function ErrorLine({ error }: { error: string | null }) {
   return error ? <p role="alert" className="props-error">{error}</p> : null;
 }
 
-function AddBuilding({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [name, setName] = useState("");
-  const [area, setArea] = useState("");
-  const { busy, error, submit } = useSubmit(() => api.post(`${P}/properties`, { name, area }), () => {
+/** Add a building, or (given one) rename it or remove it while it has no units. */
+function AddBuilding({ building, onClose, onDone }: { building?: Building; onClose: () => void; onDone: () => void }) {
+  const [name, setName] = useState(building?.name ?? "");
+  const [area, setArea] = useState(building?.area ?? "");
+  const finish = () => {
     onDone();
     onClose();
-  });
+  };
+  const { busy, error, submit } = useSubmit(
+    () => (building ? api.patch(`${P}/properties/${building.id}`, { name, area }) : api.post(`${P}/properties`, { name, area })),
+    finish,
+  );
+  const remove = useSubmit(() => api.del(`${P}/properties/${building!.id}`), finish);
   return (
     <Modal
-      title="Add building"
+      title={building ? `Edit ${building.name}` : "Add building"}
       onClose={onClose}
       footer={
-        <Button variant="primary" type="submit" form="add-building" disabled={busy}>
-          {busy ? "Saving…" : "Add building"}
-        </Button>
+        <>
+          {building ? (
+            <Button variant="ghost" disabled={remove.busy} onClick={() => void remove.submit()}>
+              {remove.busy ? "Removing…" : "Remove building"}
+            </Button>
+          ) : null}
+          <Button variant="primary" type="submit" form="add-building" disabled={busy}>
+            {busy ? "Saving…" : building ? "Save" : "Add building"}
+          </Button>
+        </>
       }
     >
       <form id="add-building" className="props-form" onSubmit={submit}>
@@ -139,7 +159,7 @@ function AddBuilding({ onClose, onDone }: { onClose: () => void; onDone: () => v
         <FieldWrap label="Area" hint="Shown on your website with each unit, so people searching by area find it.">
           <Input name="area" autoComplete="off" value={area} onChange={(e) => setArea(e.target.value)} placeholder="Kilimani…" />
         </FieldWrap>
-        <ErrorLine error={error} />
+        <ErrorLine error={error ?? remove.error} />
       </form>
     </Modal>
   );
@@ -302,6 +322,11 @@ function UnitDrawer({ unit, onClose, onChange }: { unit: Unit; onClose: () => vo
     api.get<Lease[]>(`${P}/leases?unit_id=${unit.id}`).then(setHistory).catch(() => setHistory([]));
   }, [unit.id, unit.status]);
   const save = useSubmit(() => api.patch(`${P}/units/${unit.id}`, bodyOf(f)), onChange);
+  // Only a unit never let: one with history keeps it (the API says so too).
+  const remove = useSubmit(() => api.del(`${P}/units/${unit.id}`), () => {
+    onChange();
+    onClose();
+  });
   const title = `${unit.label}, ${unit.property_name}`;
 
   if (letting) return <LetForm unit={unit} title={title} onClose={() => setLetting(false)} onDone={onChange} />;
@@ -312,6 +337,11 @@ function UnitDrawer({ unit, onClose, onChange }: { unit: Unit; onClose: () => vo
       onClose={onClose}
       footer={
         <>
+          {unit.status === "vacant" && !unit.lease && history.length === 0 ? (
+            <Button variant="ghost" disabled={remove.busy} onClick={() => void remove.submit()}>
+              {remove.busy ? "Removing…" : "Remove unit"}
+            </Button>
+          ) : null}
           {unit.status === "vacant" && unit.kind === "rent" ? (
             <Button variant="primary" onClick={() => setLetting(true)}>
               Let this unit
@@ -331,7 +361,7 @@ function UnitDrawer({ unit, onClose, onChange }: { unit: Unit; onClose: () => vo
       <Photos unit={unit} onChange={onChange} />
       <h3 className="props-h3">Details</h3>
       <UnitForm id="edit-unit" f={f} set={setF} onSubmit={save.submit} />
-      <ErrorLine error={save.error} />
+      <ErrorLine error={save.error ?? remove.error} />
       {past.length ? (
         <>
           <h3 className="props-h3">History</h3>

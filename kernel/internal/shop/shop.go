@@ -728,6 +728,19 @@ func (h *Handlers) RoomsFree(w http.ResponseWriter, r *http.Request) {
 	h.relay(w, k, resp)
 }
 
+// HospitalityPhoto (GET /public/menu/{id}/photos/{n} and
+// /public/rooms/{id}/photos/{n}, ?key=&v=<sha>): a listed dish's or room's photo.
+func (h *Handlers) HospitalityPhoto(what string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.Atoi(r.PathValue("n"))
+		if err != nil || n < 1 || n > 1000 {
+			writeError(w, http.StatusNotFound, "no photo")
+			return
+		}
+		h.photo(w, r, h.HospitalityURL, "/shop/"+what+"/"+url.PathEscape(r.PathValue("id"))+"/photos/"+strconv.Itoa(n))
+	}
+}
+
 // Stay (POST /public/stays?key=): {"room_id", "check_in", "check_out",
 // "guests", "name", "phone" or "email", "note"?}: "Book a stay" on a site.
 // Holds the room until the business confirms; capped like orders.

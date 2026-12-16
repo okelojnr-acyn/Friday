@@ -22,11 +22,11 @@ import (
 // The link is valid 7 days and used once; joining applies the role,
 // permissions, locations and reporting line decided here.
 
-var invitePerms = []string{"cashier", "warehouse", "logistics", "purchasing", "sales", "accounting", "hr"}
+var invitePerms = []string{"cashier", "warehouse", "logistics", "purchasing", "sales", "accounting", "hr", "service"}
 
 // What a branch manager may hand out.
 var managerInviteRoles = []string{"team_leader", "member"}
-var managerInvitePerms = []string{"cashier", "warehouse", "logistics", "purchasing", "sales"}
+var managerInvitePerms = []string{"cashier", "warehouse", "logistics", "purchasing", "sales", "service"}
 
 type inviteLinkRequest struct {
 	Email     string   `json:"email"`

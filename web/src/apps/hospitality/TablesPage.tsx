@@ -46,7 +46,10 @@ export function TablesPage() {
 
   const areas = useMemo(() => {
     const by = new Map<string, Table[]>();
-    for (const t of tables ?? []) by.set(t.area || "Tables", [...(by.get(t.area || "Tables") ?? []), t]);
+    for (const t of tables ?? []) {
+      const where = [t.outlet, t.area].filter(Boolean).join(" · ") || "Tables";
+      by.set(where, [...(by.get(where) ?? []), t]);
+    }
     return [...by];
   }, [tables]);
   const takeaways = orders.filter((o) => o.kind === "takeaway");
@@ -120,6 +123,7 @@ export function TablesPage() {
           menu={menu}
           tables={tables ?? []}
           onChange={(o) => setOrders((cur) => (o.status === "open" ? cur.map((x) => (x.id === o.id ? o : x)) : cur.filter((x) => x.id !== o.id)))}
+          onSplit={(o) => setOrders((cur) => [...cur, o])}
           onClose={() => setOpen(null)}
         />
       ) : null}
@@ -136,13 +140,23 @@ function lineState(l: OrderLine): string {
   return "New";
 }
 
-function BillPanel({ order, menu, tables, onChange, onClose }: {
+/** A dish's price where this bill is; null when that outlet doesn't sell it. */
+export function priceAt(m: MenuItem, outlet: string): number | null {
+  const own = m.outlet_prices ?? {};
+  return outlet && outlet in own ? own[outlet] ?? null : m.price_cents;
+}
+
+function BillPanel({ order, menu, tables, onChange, onSplit, onClose }: {
   order: Order;
   menu: MenuItem[];
   tables: Table[];
   onChange: (o: Order) => void;
+  onSplit: (o: Order) => void;
   onClose: () => void;
 }) {
+  const [choosing, setChoosing] = useState<MenuItem | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [splitting, setSplitting] = useState<string[] | null>(null);
   const [cat, setCat] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -153,7 +167,8 @@ function BillPanel({ order, menu, tables, onChange, onClose }: {
   const [guests, setGuests] = useState<Booking[] | null>(null);
 
   const cats = [...new Set(menu.filter((m) => m.available).map((m) => m.category || "Other"))];
-  const shown = menu.filter((m) => m.available && (!cat || (m.category || "Other") === cat));
+  const outlet = order.outlet ?? "";
+  const shown = menu.filter((m) => m.available && priceAt(m, outlet) !== null && (!cat || (m.category || "Other") === cat));
   const fresh = order.lines.filter((l) => !l.sent_at && !l.voided_at).length;
   const live = order.lines.filter((l) => !l.voided_at);
 
@@ -169,10 +184,20 @@ function BillPanel({ order, menu, tables, onChange, onClose }: {
       setBusy(false);
     }
   }
-  const add = (m: MenuItem) =>
+  const add = (m: MenuItem, options: string[] = []) =>
     run(async () => {
-      onChange(await api.post<Order>(`${H}/orders/${order.id}/lines`, { menu_item_id: m.id, quantity: 1, note: note.trim() }));
+      onChange(await api.post<Order>(`${H}/orders/${order.id}/lines`, { menu_item_id: m.id, quantity: 1, note: note.trim(), options }));
       setNote("");
+      setChoosing(null);
+      setPicked([]);
+    });
+  // A dish with add-ons asks which ones first.
+  const tap = (m: MenuItem) => (m.options?.length ? setChoosing(m) : void add(m));
+  const split = (ids: string[]) =>
+    run(async () => {
+      onSplit(await api.post<Order>(`${H}/orders/${order.id}/split`, { line_ids: ids }));
+      onChange(await api.get<Order>(`${H}/orders/${order.id}`));
+      setSplitting(null);
     });
   const send = () => run(async () => onChange(await api.post<Order>(`${H}/orders/${order.id}/send`)));
   const patch = (body: object) => run(async () => onChange(await api.patch<Order>(`${H}/orders/${order.id}`, body)));
@@ -228,9 +253,9 @@ function BillPanel({ order, menu, tables, onChange, onClose }: {
           <ul className="hosp-menu-grid">
             {shown.map((m) => (
               <li key={m.id}>
-                <button type="button" className="hosp-dish" disabled={busy} onClick={() => void add(m)}>
+                <button type="button" className="hosp-dish" disabled={busy} onClick={() => tap(m)}>
                   <span>{m.name}</span>
-                  <span className="hosp-muted hosp-num">{formatMoney(m.price_cents)}</span>
+                  <span className="hosp-muted hosp-num">{formatMoney(priceAt(m, outlet) ?? 0)}</span>
                 </button>
               </li>
             ))}
@@ -240,8 +265,13 @@ function BillPanel({ order, menu, tables, onChange, onClose }: {
         <div className="hosp-lines">
           <ul>
             {order.lines.map((l) => (
-              <li key={l.id} className={l.voided_at ? "is-void" : ""}>
-                <span className="hosp-num">{l.quantity}×</span>
+              <li key={l.id} className={l.voided_at ? "is-void" : splitting?.includes(l.id) ? "is-picked" : ""}>
+                {splitting && !l.voided_at ? (
+                  <input type="checkbox" className="hosp-pick" aria-label={`Move ${l.name} to a new bill`} checked={splitting.includes(l.id)}
+                    onChange={(e) => setSplitting(e.target.checked ? [...splitting, l.id] : splitting.filter((x) => x !== l.id))} />
+                ) : (
+                  <span className="hosp-num">{l.quantity}×</span>
+                )}
                 <span>
                   {l.name}
                   {l.note ? <em className="hosp-muted"> · {l.note}</em> : null}
@@ -257,6 +287,16 @@ function BillPanel({ order, menu, tables, onChange, onClose }: {
             ))}
           </ul>
           {live.length === 0 ? <p className="field-label">Tap dishes to add them.</p> : null}
+          {splitting ? (
+            <div className="hosp-inline">
+              <Button variant="primary" disabled={busy || splitting.length === 0 || splitting.length >= live.length} onClick={() => void split(splitting)}>
+                {`Move ${splitting.length} to a new bill`}
+              </Button>
+              <Button variant="ghost" onClick={() => setSplitting(null)}>Cancel</Button>
+            </div>
+          ) : live.length > 1 ? (
+            <Button size="sm" variant="ghost" onClick={() => setSplitting([])}>Split the bill</Button>
+          ) : null}
           <dl className="hosp-totals">
             <dt>Subtotal</dt>
             <dd className="hosp-num">{formatMoney(order.subtotal_cents)}</dd>
@@ -319,6 +359,23 @@ function BillPanel({ order, menu, tables, onChange, onClose }: {
           </form>
         </Modal>
       ) : null}
+      {choosing ? (
+        <Modal title={choosing.name} onClose={() => setChoosing(null)}>
+          <div className="hosp-form">
+            {choosing.options?.map((o) => (
+              <label key={o.name} className="hosp-check">
+                <input type="checkbox" checked={picked.includes(o.name)}
+                  onChange={(e) => setPicked(e.target.checked ? [...picked, o.name] : picked.filter((x) => x !== o.name))} />
+                {o.name}
+                {o.price_cents ? <span className="hosp-muted hosp-num"> +{formatMoney(o.price_cents)}</span> : null}
+              </label>
+            ))}
+            <Button variant="primary" busy={busy} onClick={() => void add(choosing, picked)}>
+              {`Add for ${formatMoney((priceAt(choosing, outlet) ?? 0) + (choosing.options ?? []).filter((o) => picked.includes(o.name)).reduce((s, o) => s + o.price_cents, 0))}`}
+            </Button>
+          </div>
+        </Modal>
+      ) : null}
       {charging ? (
         <Modal title="Charge to which room?" onClose={() => setCharging(false)}>
           {guests === null ? <p className="field-label">Loading…</p> : null}
@@ -340,6 +397,7 @@ function AddTable({ onClose, onAdded }: { onClose: () => void; onAdded: (t: Tabl
   const [name, setName] = useState("");
   const [area, setArea] = useState("");
   const [seats, setSeats] = useState("4");
+  const [outlet, setOutlet] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function save(e: FormEvent) {
@@ -347,7 +405,7 @@ function AddTable({ onClose, onAdded }: { onClose: () => void; onAdded: (t: Tabl
     setBusy(true);
     setError(null);
     try {
-      onAdded(await api.post<Table>(`${H}/tables`, { name: name.trim(), area: area.trim(), seats: Number(seats) || 4 }));
+      onAdded(await api.post<Table>(`${H}/tables`, { name: name.trim(), area: area.trim(), seats: Number(seats) || 4, outlet: outlet.trim() }));
       setName("");
     } catch (err) {
       setError(msg(err));
@@ -368,6 +426,9 @@ function AddTable({ onClose, onAdded }: { onClose: () => void; onAdded: (t: Tabl
           </FieldWrap>
           <FieldWrap label="Seats">
             <Input type="number" min={1} max={100} value={seats} onChange={(e) => setSeats(e.target.value)} />
+          </FieldWrap>
+          <FieldWrap label="Outlet" hint="Only if prices differ here: Bar, Pool bar.">
+            <Input value={outlet} maxLength={60} placeholder="Restaurant" onChange={(e) => setOutlet(e.target.value)} />
           </FieldWrap>
         </div>
         <p className="field-label">Saved tables stay here; add the next one or close.</p>

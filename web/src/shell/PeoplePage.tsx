@@ -46,8 +46,8 @@ type Tab = (typeof TABS)[number][0];
 const ROLES_BELOW_OWNER = ["admin", "branch_manager", "team_leader", "member", "viewer"];
 // What a branch manager may hand out (kernel invite_links.go).
 const MANAGER_ROLES = ["team_leader", "member"];
-const MANAGER_PERMS = ["cashier", "warehouse", "logistics", "purchasing", "sales"];
-const PERMS = ["cashier", "warehouse", "logistics", "purchasing", "sales", "accounting", "hr"];
+const MANAGER_PERMS = ["cashier", "warehouse", "logistics", "purchasing", "sales", "service"];
+const PERMS = ["cashier", "warehouse", "logistics", "purchasing", "sales", "accounting", "hr", "service"];
 
 function errText(err: unknown, fallback: string) {
   return err instanceof ApiError ? err.message : fallback;

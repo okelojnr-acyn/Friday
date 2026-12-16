@@ -107,6 +107,7 @@ export const PERM_LABEL: Record<string, string> = {
   sales: "Sales: owns customers and deals",
   accounting: "Accounting: the books, VAT and eTIMS",
   hr: "HR: staff records and pay",
+  service: "Service: tables, kitchen and rooms (waiters, cooks, front desk)",
 };
 
 /** Plain words for a rule, for "what can this role do?". */

@@ -31,7 +31,7 @@ RULES: dict[str, dict[str, str]] = {
     for k, v in json.loads((Path(__file__).parent / "access_rules.json").read_text(encoding="utf-8")).items()
     if not k.startswith("_")
 }
-PERMS = ("cashier", "warehouse", "logistics", "purchasing", "sales", "accounting", "hr")
+PERMS = ("cashier", "warehouse", "logistics", "purchasing", "sales", "accounting", "hr", "service")
 # Stands in for a team too big to list in a token (kernel access.TeamByLocation).
 TEAM_BY_LOCATION = "*loc"
 

@@ -41,7 +41,7 @@ var Rules = func() map[string]map[string]string {
 var Roles = []string{"owner", "admin", "branch_manager", "team_leader", "member", "viewer"}
 
 // Perms a person can hold (owners and admins hold them all).
-var Perms = []string{"cashier", "warehouse", "logistics", "purchasing", "sales", "accounting", "hr"}
+var Perms = []string{"cashier", "warehouse", "logistics", "purchasing", "sales", "accounting", "hr", "service"}
 
 // Rank orders roles; -1 for an unknown one.
 func Rank(role string) int {

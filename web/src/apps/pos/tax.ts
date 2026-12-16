@@ -6,6 +6,7 @@ import type { OrgSettings } from "../../lib/orgSettings";
  * VAT is worked out of each line; without, it is added on top. */
 
 export interface TaxableLine {
+  description?: string;
   quantity: number;
   unit_price_cents: number;
   discount_bp: number;
@@ -34,7 +35,8 @@ export function lineTotalCents(line: TaxableLine): number {
 
 export function tillTotals(
   lines: TaxableLine[],
-  taxCodeOf: (productId: string | null) => string,
+  /** A line's tax type: its product's, or (a bill from Hospitality) its own. */
+  taxCodeOf: (line: TaxableLine) => string,
   settings: Pick<OrgSettings, "tax" | "tax_rate_bp" | "prices_include_tax">,
 ): TillTotals {
   const registered = settings.tax ? settings.tax.vat_registered : true;
@@ -44,7 +46,7 @@ export function tillTotals(
   const out: LineTax[] = lines.map((l) => {
     const total = lineTotalCents(l);
     // Not VAT-registered: every sale is non-VAT (D) and charges none.
-    const code = registered ? taxCodeOf(l.product_id) || defaultCode : "D";
+    const code = registered ? taxCodeOf(l) || defaultCode : "D";
     const rate = !registered ? 0 : rates.get(code)?.rate_bp ?? (code === defaultCode ? settings.tax_rate_bp : 0);
     const vat = inclusive ? Math.round((total * rate) / (10_000 + rate)) : Math.round((total * rate) / 10_000);
     return { code, rate_bp: rate, total_cents: total, vat_cents: vat };

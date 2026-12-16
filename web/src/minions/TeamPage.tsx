@@ -31,15 +31,10 @@ interface TeamMember {
  * with its receipt on the card, and who's on my team. The server decides
  * what's mine (routing up the reporting line, my limit); refusals say who can. */
 export function TeamPage() {
-  const [claims, setClaims] = useState<ExpenseClaim[] | null>(null);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [tasks, setTasks] = useState<TeamTask[]>([]);
-  const [error, setError] = useState<string | null>(null);
 
   function load() {
-    fetchClaimsWaitingForMe()
-      .then(setClaims)
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load the claims"));
     api
       .get<TeamMember[]>("/api/minions/employees")
       .then(setTeam)
@@ -50,7 +45,6 @@ export function TeamPage() {
       .catch(() => {});
   }
   useEffect(load, []);
-  const nameOf = (employeeId: string) => team.find((t) => t.id === employeeId)?.name ?? "Someone";
 
   return (
     <div className="page minions-page">
@@ -58,6 +52,62 @@ export function TeamPage() {
       <WhosIn />
       <TeamSales />
       <SendAnnouncements />
+      <WaitingForYou />
+
+      <section aria-label="Give a task">
+        <h2 className="minions-group">Give a task</h2>
+        <GiveTask
+          people={team.filter((t) => t.user_id && t.status !== "terminated").map((t) => ({ user_id: t.user_id, name: t.name }))}
+          onGiven={load}
+        />
+      </section>
+
+      <section aria-label="My team">
+        <h2 className="minions-group">My team</h2>
+        {team.length === 0 ? (
+          <p className="field-label">Nobody reports to you yet. An owner or admin sets that in People.</p>
+        ) : (
+          <ul className="minions-rows">
+            {team.map((t) => (
+              <li key={t.id} className="minions-row">
+                <div className="minions-row-main">
+                  <span className="minions-row-title">{t.name}</span>
+                  <span className="field-label">{t.department || t.email}</span>
+                </div>
+                <TaskCounts tasks={tasks.filter((k) => k.assignee_user_id && k.assignee_user_id === t.user_id)} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** Everything waiting for my decision: claims (with their receipts),
+ * spend and trip requests, trips to pay out or settle, advances and time
+ * off. The server decides what's mine (my reporting line, my limit; owners
+ * and admins see what nobody else can approve). In the staff app's Team
+ * page and in People > Approvals. */
+export function WaitingForYou() {
+  const [claims, setClaims] = useState<ExpenseClaim[] | null>(null);
+  const [team, setTeam] = useState<TeamMember[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  function load() {
+    fetchClaimsWaitingForMe()
+      .then(setClaims)
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load the claims"));
+    api
+      .get<TeamMember[]>("/api/minions/employees")
+      .then(setTeam)
+      .catch(() => {});
+  }
+  useEffect(load, []);
+  const nameOf = (employeeId: string) => team.find((t) => t.id === employeeId)?.name ?? "Someone";
+
+  return (
+    <>
       {error ? (
         <div className="error-banner" role="alert">
           {error}
@@ -109,34 +159,7 @@ export function TeamPage() {
       <WaitingTimeOff
         Decision={({ item, onDone }) => <ClaimDecision claim={item} onDone={onDone} base="/api/minions/time_off" />}
       />
-
-      <section aria-label="Give a task">
-        <h2 className="minions-group">Give a task</h2>
-        <GiveTask
-          people={team.filter((t) => t.user_id && t.status !== "terminated").map((t) => ({ user_id: t.user_id, name: t.name }))}
-          onGiven={load}
-        />
-      </section>
-
-      <section aria-label="My team">
-        <h2 className="minions-group">My team</h2>
-        {team.length === 0 ? (
-          <p className="field-label">Nobody reports to you yet. An owner or admin sets that in People.</p>
-        ) : (
-          <ul className="minions-rows">
-            {team.map((t) => (
-              <li key={t.id} className="minions-row">
-                <div className="minions-row-main">
-                  <span className="minions-row-title">{t.name}</span>
-                  <span className="field-label">{t.department || t.email}</span>
-                </div>
-                <TaskCounts tasks={tasks.filter((k) => k.assignee_user_id && k.assignee_user_id === t.user_id)} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </div>
+    </>
   );
 }
 

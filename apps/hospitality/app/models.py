@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -32,6 +32,7 @@ class DiningTable(Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     area: Mapped[str] = mapped_column(Text, nullable=False, default="")
     seats: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
+    outlet: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -49,6 +50,8 @@ class MenuItem(Base):
     available: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     listed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     recipe: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    outlet_prices: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    options: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -87,6 +90,8 @@ class Booking(Base):
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     invoice_number: Mapped[str] = mapped_column(Text, nullable=False, default="")
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deposit_paid_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    deposit_invoice: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -100,6 +105,7 @@ class Order(Base):
     table_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("dining_tables.id"), nullable=True)
     guests: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     label: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    outlet: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(8), nullable=False, default="open")
     service_bp: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     booking_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("bookings.id"), nullable=True)
@@ -126,8 +132,23 @@ class OrderLine(Base):
     station: Mapped[str] = mapped_column(String(8), nullable=False, default="kitchen")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     recipe: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    options: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     void_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Photo(Base):
+    """A dish's or a room's photo (owner_kind "dish" or "room")."""
+
+    __tablename__ = "photos"
+
+    owner_kind: Mapped[str] = mapped_column(String(4), primary_key=True)
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    n: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    content_type: Mapped[str] = mapped_column(Text, nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    sha: Mapped[str] = mapped_column(Text, nullable=False)
