@@ -1582,7 +1582,8 @@
 .dashboard-layout::before {
   content: "";
   position: absolute;
-  inset: -20% -8% -20% -8%;
+  /* No wider than the row: -8% sideways made the page scroll sideways (My Store, 2026-12-16). */
+  inset: -20% 0;
   background: var(--gradient-ambient);
   filter: blur(40px);
   opacity: 0.7;
