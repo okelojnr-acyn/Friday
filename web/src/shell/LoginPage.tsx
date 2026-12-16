@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { useDemoRoles } from "../lib/demo";
 import { Button } from "../ui/Button";
@@ -14,10 +14,9 @@ import { useLoginFlow } from "./useLoginFlow";
  * shared with Minions' own sign-in screen. */
 export function LoginPage() {
   const demo = useDemoRoles();
-  const navigate = useNavigate();
   const {
     mode, setMode, email, setEmail, code, setCode, error, submitting,
-    onDemo, onPasskeyLogin, onRequestCode, onVerifyCode, onAddPasskey,
+    onDemo, onPasskeyLogin, onRequestCode, onVerifyCode, onAddPasskey, skip,
   } = useLoginFlow();
 
   return (
@@ -61,14 +60,21 @@ export function LoginPage() {
             <Button type="button" variant="primary" onClick={onAddPasskey} disabled={submitting} autoFocus>
               <Icon name="key" size={14} /> {submitting ? "Adding..." : "Add a passkey"}
             </Button>
-            <Button type="button" onClick={() => navigate("/")}>
+            <Button type="button" onClick={skip}>
               Not now
             </Button>
           </div>
         ) : mode === "code-email" ? (
           <form onSubmit={onRequestCode} className="form-grid">
             <FieldWrap label="Email" required>
-              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+              <Input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username webauthn"
+                required
+                autoFocus
+              />
             </FieldWrap>
             <Button type="submit" variant="primary" disabled={submitting}>
               {submitting ? "Sending..." : "Email me a code"}
