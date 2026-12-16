@@ -1,11 +1,14 @@
 package main
 
-// `kernel bootstrap "<org name>" <owner email> [full name]`: creates the
-// first organisation and its owner on a fresh install, the same rows a
-// sign-up makes (every app enabled), and prints the org's id on stdout.
-// Idempotent: if that email already belongs to an org, it prints that
-// org's id and changes nothing. Friday Host runs it after a customer
-// server install to learn the install's kernel_org_id.
+// `kernel bootstrap "<org name>" <owner email> [full name] [--key=<id>]`:
+// creates an organisation and its owner, the same rows a sign-up makes
+// (every app enabled), and prints the org's id on stdout. Friday Host runs
+// it after a customer server install, and for each Friday Cloud business.
+//
+// Idempotent. With --key (Friday Host's id for the business), once per key:
+// the same owner may own several businesses here, each its own org, and a
+// retry finds the one it made. Without a key (older Friday Host), once per
+// email: an email that already belongs to an org gets that org back.
 
 import (
 	"context"
@@ -30,9 +33,13 @@ func runBootstrap(args []string) error {
 		return errors.New(`usage: kernel bootstrap "<org name>" <owner email> [full name]`)
 	}
 	orgName, email := strings.TrimSpace(args[0]), strings.ToLower(strings.TrimSpace(args[1]))
-	fullName := ""
-	if len(args) > 2 {
-		fullName = strings.TrimSpace(args[2])
+	fullName, key := "", ""
+	for _, a := range args[2:] {
+		if k, ok := strings.CutPrefix(a, "--key="); ok {
+			key = strings.TrimSpace(k)
+		} else if fullName == "" {
+			fullName = strings.TrimSpace(a)
+		}
 	}
 
 	ctx := context.Background()
@@ -48,13 +55,16 @@ func runBootstrap(args []string) error {
 		return fmt.Errorf("seed apps: %w", err)
 	}
 
-	orgID, created, err := bootstrap(ctx, pool, orgName, email, fullName)
+	orgID, created, err := bootstrapKeyed(ctx, pool, orgName, email, fullName, key)
 	if err != nil {
 		return err
 	}
-	if created {
+	switch {
+	case created:
 		fmt.Fprintf(os.Stderr, "created %q with owner %s\n", orgName, email)
-	} else {
+	case key != "":
+		fmt.Fprintf(os.Stderr, "this business is already here; nothing changed\n")
+	default:
 		fmt.Fprintf(os.Stderr, "%s already has an organisation; nothing changed\n", email)
 	}
 	fmt.Println(orgID)
@@ -62,10 +72,19 @@ func runBootstrap(args []string) error {
 }
 
 func bootstrap(ctx context.Context, pool *pgxpool.Pool, orgName, email, fullName string) (string, bool, error) {
+	return bootstrapKeyed(ctx, pool, orgName, email, fullName, "")
+}
+
+func bootstrapKeyed(ctx context.Context, pool *pgxpool.Pool, orgName, email, fullName, key string) (string, bool, error) {
 	var existing string
-	err := pool.QueryRow(ctx, `
-		SELECT m.org_id FROM core.memberships m JOIN core.users u ON u.id = m.user_id
-		WHERE lower(u.email) = $1 ORDER BY m.created_at LIMIT 1`, email).Scan(&existing)
+	var err error
+	if key != "" {
+		err = pool.QueryRow(ctx, `SELECT id::text FROM core.orgs WHERE external_key = $1`, key).Scan(&existing)
+	} else {
+		err = pool.QueryRow(ctx, `
+			SELECT m.org_id FROM core.memberships m JOIN core.users u ON u.id = m.user_id
+			WHERE lower(u.email) = $1 ORDER BY m.created_at LIMIT 1`, email).Scan(&existing)
+	}
 	if err == nil {
 		return existing, false, nil
 	}
@@ -93,8 +112,8 @@ func bootstrap(ctx context.Context, pool *pgxpool.Pool, orgName, email, fullName
 			slug = fmt.Sprintf("%s-%d", base, i+1)
 		}
 		err = tx.QueryRow(ctx,
-			`INSERT INTO core.orgs (name, slug) VALUES ($1, $2) ON CONFLICT (slug) DO NOTHING RETURNING id`,
-			orgName, slug).Scan(&orgID)
+			`INSERT INTO core.orgs (name, slug, external_key) VALUES ($1, $2, NULLIF($3, '')) ON CONFLICT (slug) DO NOTHING RETURNING id`,
+			orgName, slug, key).Scan(&orgID)
 		if err == nil {
 			break
 		}
