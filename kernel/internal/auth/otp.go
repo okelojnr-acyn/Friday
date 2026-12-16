@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,17 @@ const (
 	otpTTL         = 10 * time.Minute
 	otpCooldown    = 60 * time.Second
 	otpMaxAttempts = 5
+	// Per email, over any rolling 24 hours, across every purpose. A new
+	// code every minute used to give 5 more guesses each time, about
+	// 7,200 a day against one address; now it's 20 (a 1-in-50,000 chance
+	// a day for a 6-digit code). The cap is loose enough that a person
+	// mistyping never meets it, and a passkey still signs in when it's hit.
+	otpDailyWrongMax = 20
+	otpDailySendMax  = 10
 )
+
+// errOtpLocked: too many wrong codes for this email today.
+var errOtpLocked = errors.New("too many wrong codes for this email today -- sign in with a passkey, or try again tomorrow")
 
 // OtpStore is the emailed-one-time-code fallback -- the only way into an
 // account that isn't a passkey ceremony, matching Acyn Wallet's model
@@ -61,6 +72,15 @@ func (s *OtpStore) Request(ctx context.Context, email, purpose string, payload m
 	if err == nil && time.Since(recentAt) < otpCooldown {
 		return "", errors.New("a code was already sent recently -- wait a moment before requesting another")
 	}
+	var sentToday int
+	if err := s.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM core.otp_codes WHERE email = $1 AND created_at > now() - interval '24 hours'
+	`, email).Scan(&sentToday); err != nil {
+		return "", err
+	}
+	if sentToday >= otpDailySendMax {
+		return "", errors.New("too many codes sent to this email today -- try again tomorrow")
+	}
 
 	code, err := generateOtpCode()
 	if err != nil {
@@ -88,31 +108,46 @@ func (s *OtpStore) Verify(ctx context.Context, email, purpose, code string) (map
 	email = strings.ToLower(strings.TrimSpace(email))
 
 	var id, codeHash string
-	var attempts int
 	var expiresAt time.Time
 	var consumedAt *time.Time
 	var payloadRaw []byte
 
+	if locked, err := s.lockedToday(ctx, email); err != nil {
+		return nil, err
+	} else if locked {
+		return nil, errOtpLocked
+	}
+
 	err := s.Pool.QueryRow(ctx, `
-		SELECT id, code_hash, attempts, expires_at, consumed_at, payload
+		SELECT id, code_hash, expires_at, consumed_at, payload
 		FROM core.otp_codes WHERE email = $1 AND purpose = $2 ORDER BY created_at DESC LIMIT 1
-	`, email, purpose).Scan(&id, &codeHash, &attempts, &expiresAt, &consumedAt, &payloadRaw)
+	`, email, purpose).Scan(&id, &codeHash, &expiresAt, &consumedAt, &payloadRaw)
 	if err != nil {
 		return nil, errors.New("invalid or expired code")
 	}
 	if consumedAt != nil || time.Now().After(expiresAt) {
 		return nil, errors.New("invalid or expired code")
 	}
-	if attempts >= otpMaxAttempts {
+	// Count the try before comparing, in one statement, so parallel
+	// requests can't each get a guess past the cap.
+	tag, err := s.Pool.Exec(ctx,
+		`UPDATE core.otp_codes SET attempts = attempts + 1 WHERE id = $1 AND attempts < $2`, id, otpMaxAttempts)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
 		return nil, errors.New("too many attempts -- request a new code")
 	}
-	if hashOtp(email, code) != codeHash {
-		_, _ = s.Pool.Exec(ctx, `UPDATE core.otp_codes SET attempts = attempts + 1 WHERE id = $1`, id)
+	if subtle.ConstantTimeCompare([]byte(hashOtp(email, code)), []byte(codeHash)) != 1 {
 		return nil, errors.New("invalid or expired code")
 	}
-
-	if _, err := s.Pool.Exec(ctx, `UPDATE core.otp_codes SET consumed_at = now() WHERE id = $1`, id); err != nil {
+	// Spend it once, even if two right answers race.
+	tag, err = s.Pool.Exec(ctx, `UPDATE core.otp_codes SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL`, id)
+	if err != nil {
 		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, errors.New("invalid or expired code")
 	}
 
 	var payload map[string]any
@@ -120,4 +155,15 @@ func (s *OtpStore) Verify(ctx context.Context, email, purpose, code string) (map
 		_ = json.Unmarshal(payloadRaw, &payload)
 	}
 	return payload, nil
+}
+
+// lockedToday reports whether this email has had otpDailyWrongMax wrong
+// codes in the last 24 hours. A used code's last try was the right one.
+func (s *OtpStore) lockedToday(ctx context.Context, email string) (bool, error) {
+	var wrong int
+	err := s.Pool.QueryRow(ctx, `
+		SELECT coalesce(sum(attempts - CASE WHEN consumed_at IS NULL THEN 0 ELSE 1 END), 0)
+		FROM core.otp_codes WHERE email = $1 AND created_at > now() - interval '24 hours'
+	`, email).Scan(&wrong)
+	return wrong >= otpDailyWrongMax, err
 }

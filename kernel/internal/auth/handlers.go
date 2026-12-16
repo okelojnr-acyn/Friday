@@ -149,8 +149,13 @@ func (h *Handlers) OtpVerify(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	if userID, _, ok := findUserByEmail(ctx, h.Pool, req.Email); ok {
-		if _, err := h.Otp.Verify(ctx, req.Email, "login", req.Code); err == nil {
+		_, err := h.Otp.Verify(ctx, req.Email, "login", req.Code)
+		if err == nil {
 			h.issueSessionForUser(w, r, userID, req.Email)
+			return
+		}
+		if errors.Is(err, errOtpLocked) {
+			writeError(w, http.StatusTooManyRequests, err.Error())
 			return
 		}
 	}
@@ -272,7 +277,10 @@ func (h *Handlers) issueSessionForUser(w http.ResponseWriter, r *http.Request, u
 // PasskeyRegisterOptions' WithResidentKeyRequirement, matching Acyn
 // Wallet's own `residentKey: 'preferred'` registration setting.
 func (h *Handlers) PasskeyLoginOptions(w http.ResponseWriter, r *http.Request) {
-	assertion, session, err := h.WebAuthn.BeginDiscoverableLogin()
+	// A passkey is the only factor, so the authenticator must check the
+	// person (fingerprint, face, PIN), not just a tap. Guss step-up uses
+	// these same options.
+	assertion, session, err := h.WebAuthn.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not start passkey login: "+err.Error())
 		return
@@ -408,7 +416,11 @@ func (h *Handlers) PasskeyRegisterOptions(w http.ResponseWriter, r *http.Request
 	// "Scan to clock in," the exact bug PosClockIn.tsx's "New cashier?
 	// Set up your fingerprint" flow was supposed to prevent a second
 	// trip to the register for.
-	registrationOpt := webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired)
+	registrationOpt := webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
+		ResidentKey:        protocol.ResidentKeyRequirementRequired,
+		RequireResidentKey: protocol.ResidentKeyRequired(),
+		UserVerification:   protocol.VerificationRequired,
+	})
 	if r.URL.Query().Get("purpose") == "pos" {
 		registrationOpt = webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
 			AuthenticatorAttachment: protocol.Platform,
