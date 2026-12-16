@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
+import { switchBusiness, useBusinessFromLink, type OtherBusiness } from "../lib/businesses";
 import { chime, setSound, soundOn } from "../lib/chime";
 import { Icon } from "./Icon";
 
@@ -38,10 +39,14 @@ export function NotificationBell() {
   const box = useRef<HTMLDivElement>(null);
   const newest = useRef<number | null>(null);
   const [sound, setSoundState] = useState(soundOn);
+  // My other businesses with something unread: an owner of two sees the
+  // other's approvals without switching first.
+  const [others, setOthers] = useState<OtherBusiness[]>([]);
+  useBusinessFromLink();
 
   const load = useCallback(() => {
     api
-      .get<{ unread: number; items: Notice[] }>("/me/notifications")
+      .get<{ unread: number; items: Notice[]; other_businesses?: OtherBusiness[] }>("/me/notifications")
       .then((r) => {
         // A chime when a notice newer than any seen arrives (not on first load).
         const top = r.items.reduce((m, n) => Math.max(m, n.id), 0);
@@ -49,6 +54,7 @@ export function NotificationBell() {
         newest.current = Math.max(newest.current ?? 0, top);
         setItems(r.items);
         setUnread(r.unread);
+        setOthers(r.other_businesses ?? []);
         setAvailable(true);
       })
       .catch(() => setAvailable(false));
@@ -107,12 +113,16 @@ export function NotificationBell() {
       <button
         type="button"
         className="bell-button"
-        aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
+        aria-label={unread ? `Notifications, ${unread} unread` : others.length ? "Notifications, unread in your other businesses" : "Notifications"}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
         <Icon name="bell" size={20} />
-        {unread > 0 ? <span className="bell-count">{unread > 9 ? "9+" : unread}</span> : null}
+        {unread > 0 ? (
+          <span className="bell-count">{unread > 9 ? "9+" : unread}</span>
+        ) : others.length > 0 ? (
+          <span className="bell-dot" aria-hidden="true" />
+        ) : null}
       </button>
       {open ? (
         <div className="bell-panel" role="dialog" aria-label="Notifications">
@@ -150,6 +160,19 @@ export function NotificationBell() {
               ))}
             </ul>
           )}
+          {others.length > 0 ? (
+            <div className="bell-others">
+              <span className="bell-others-label">Your other businesses</span>
+              {others.map((o) => (
+                <button key={o.org_id} type="button" className="bell-item" onClick={() => void switchBusiness(o.org_id, "/").catch(() => load())}>
+                  <span className="bell-title">{o.name}</span>
+                  <span className="bell-body">
+                    {o.unread} unread · switch to see
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

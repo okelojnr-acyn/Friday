@@ -28,6 +28,20 @@ func telegramText(m inbox.Message, role, webURL string) string {
 	return m.Title + ": " + m.Body + "\n" + strings.TrimRight(webURL, "/") + m.Path(role)
 }
 
+// telegramTextIn: for someone in several businesses, the message names the
+// business, and its link carries it (?org=) so Friday opens that business.
+func telegramTextIn(m inbox.Message, role, webURL, orgName, orgID string, several bool) string {
+	if !several {
+		return telegramText(m, role, webURL)
+	}
+	path := m.Path(role)
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	return orgName + " · " + m.Title + ": " + m.Body + "\n" + strings.TrimRight(webURL, "/") + path + sep + "org=" + orgID
+}
+
 // Notify sends an event's message (the same one the inbox files) to the
 // people it names who have linked Telegram, through the business's Guss
 // (POST /api/notify). The kernel's event queue calls it and retries on an
@@ -45,7 +59,8 @@ func (h *Handlers) Notify(ctx context.Context, orgID, typ string, payload []byte
 		return nil
 	}
 	rows, err := h.Pool.Query(ctx,
-		`SELECT l.telegram_id, COALESCE(NULLIF(u.time_zone, ''), o.time_zone), mb.role FROM core.guss_links l
+		`SELECT l.telegram_id, COALESCE(NULLIF(u.time_zone, ''), o.time_zone), mb.role, o.name,
+		        (SELECT count(*) > 1 FROM core.memberships x WHERE x.user_id = l.user_id) FROM core.guss_links l
 		 JOIN core.users u ON u.id = l.user_id JOIN core.orgs o ON o.id = l.org_id
 		 JOIN core.memberships mb ON mb.org_id = l.org_id AND mb.user_id = l.user_id
 		 WHERE l.org_id::text = $1 AND l.user_id::text = ANY($2) ORDER BY l.telegram_id`,
@@ -56,11 +71,13 @@ func (h *Handlers) Notify(ctx context.Context, orgID, typ string, payload []byte
 	type target struct {
 		id       int64
 		tz, role string // tz: theirs, else the business's ("" = UTC)
+		org      string
+		several  bool // in more than one business: name this one
 	}
 	var targets []target
 	for rows.Next() {
 		var t target
-		if rows.Scan(&t.id, &t.tz, &t.role) == nil {
+		if rows.Scan(&t.id, &t.tz, &t.role, &t.org, &t.several) == nil {
 			targets = append(targets, t)
 		}
 	}
@@ -76,7 +93,7 @@ func (h *Handlers) Notify(ctx context.Context, orgID, typ string, payload []byte
 	// notice twice; track per person if that happens often.
 	now := time.Now()
 	for _, t := range targets {
-		body := map[string]any{"telegram_id": t.id, "text": telegramText(m, t.role, h.WebURL), "silent": quiet(now, t.tz)}
+		body := map[string]any{"telegram_id": t.id, "text": telegramTextIn(m, t.role, h.WebURL, t.org, orgID, t.several), "silent": quiet(now, t.tz)}
 		status, err := h.callJSON(ctx, c, http.MethodPost, "/api/notify", body, nil)
 		if err != nil {
 			if strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "no Telegram bot") {
