@@ -3219,6 +3219,27 @@
   line-height: 18px;
   text-align: center;
 }
+.bell-dot {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.bell-others {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  margin-top: 6px;
+}
+.bell-others-label {
+  display: block;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
 .bell-panel {
   position: absolute;
   right: 0;

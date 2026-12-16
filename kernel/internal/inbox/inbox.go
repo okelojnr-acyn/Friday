@@ -276,7 +276,34 @@ func (in *Inbox) List(w http.ResponseWriter, r *http.Request) {
 			items = append(items, it)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"unread": unread, "items": items})
+	// My other businesses with something unread (an owner of two would
+	// otherwise miss the other's approvals until switching).
+	others := []otherOrg{}
+	if c.Via == "" {
+		orows, err := in.Pool.Query(ctx, `
+			SELECT o.id::text, o.name, count(n.id) FROM core.memberships m
+			JOIN core.orgs o ON o.id = m.org_id
+			JOIN core.notifications n ON n.org_id = m.org_id AND n.user_id = m.user_id AND n.read_at IS NULL
+			WHERE m.user_id::text = $1 AND m.org_id::text <> $2
+			GROUP BY o.id, o.name ORDER BY count(n.id) DESC, o.name`, c.Subject, c.OrgID)
+		if err == nil {
+			for orows.Next() {
+				var o otherOrg
+				if orows.Scan(&o.OrgID, &o.Name, &o.Unread) == nil {
+					others = append(others, o)
+				}
+			}
+			orows.Close()
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"unread": unread, "items": items, "other_businesses": others})
+}
+
+// otherOrg: another business of mine and how much is unread there.
+type otherOrg struct {
+	OrgID  string `json:"org_id"`
+	Name   string `json:"name"`
+	Unread int    `json:"unread"`
 }
 
 // Read (POST /me/notifications/read, {"ids": [...]} or {"all": true}):
