@@ -196,7 +196,7 @@ function SignIn({ flow, onBack }: { flow: ReturnType<typeof useLoginFlow>; onBac
                   className="mw-input"
                   type="email"
                   name="email"
-                  autoComplete="email"
+                  autoComplete="username webauthn"
                   inputMode="email"
                   placeholder="you@yourbusiness.co.ke"
                   value={email}
