@@ -112,6 +112,6 @@
 .hosp-pick { width: 20px; height: 20px; }
 
 /* Food the kitchen has made, waiting for a waiter. */
-.hosp-ready { margin-top: 4px; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: #fff; }
+.hosp-ready { margin-top: 4px; white-space: nowrap; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: #fff; }
 .hosp-line-actions { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .hosp-warn { display: block; color: var(--danger); font-size: 12px; }
