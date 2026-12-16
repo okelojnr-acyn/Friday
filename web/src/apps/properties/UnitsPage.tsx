@@ -159,6 +159,8 @@ interface UnitFields {
   description: string;
   tags: string;
   listed: boolean;
+  /** Undefined when Properties is older than tour links (the field hides). */
+  tour_url?: string | undefined;
 }
 
 const fieldsOf = (u?: Unit): UnitFields => ({
@@ -175,6 +177,7 @@ const fieldsOf = (u?: Unit): UnitFields => ({
   description: u?.description ?? "",
   tags: (u?.tags ?? []).join(", "),
   listed: u?.listed ?? false,
+  tour_url: u?.tour_url,
 });
 
 const bodyOf = (f: UnitFields) => ({
@@ -192,6 +195,7 @@ const bodyOf = (f: UnitFields) => ({
   description: f.description,
   tags: f.tags.split(",").map((t) => t.trim()).filter(Boolean),
   listed: f.listed,
+  ...(f.tour_url !== undefined ? { tour_url: f.tour_url.trim() } : {}),
 });
 
 /** The unit's own fields; shared by Add unit and the drawer. */
@@ -252,6 +256,11 @@ function UnitForm({ id, f, set, onSubmit }: { id: string; f: UnitFields; set: (f
       <FieldWrap label="About this unit" hint="Shown on your website.">
         <Textarea rows={3} {...field("description")} />
       </FieldWrap>
+      {f.tour_url !== undefined ? (
+        <FieldWrap label="360 tour link" hint="A Matterport, Kuula or similar link (https). Your website shows it as Open 360 tour.">
+          <Input type="url" autoComplete="off" spellCheck={false} placeholder="https://kuula.co/share/…" pattern="https://.*" {...field("tour_url")} />
+        </FieldWrap>
+      ) : null}
       <FieldWrap label="Features" hint="Separated by commas, e.g. parking, balcony, borehole.">
         <Input autoComplete="off" placeholder="parking, balcony…" {...field("tags")} />
       </FieldWrap>

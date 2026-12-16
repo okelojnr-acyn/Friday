@@ -827,6 +827,13 @@ def _etims_line_fields(line: dict) -> dict:
     }
 
 
+def hospitality_bill(body: dict) -> str:
+    """A bill Hospitality kept open (a table, a stay) that the till is paying:
+    kept on the sale so whichever way it's paid, the bill closes there."""
+    ref = str(body.get("bill_ref") or "")[:120]
+    return ref if ref.startswith("hospitality:") else ""
+
+
 def _sale_time(body: dict) -> datetime:
     """When the sale happened: the till's created_at_ms if it's plausible
     (not in the future, not older than 30 days), else now."""
@@ -921,6 +928,7 @@ async def record_pos_sale(
         customer_id=customer.id if customer else None,
         due_at=now + timedelta(days=customer.payment_terms_days) if customer else None,
         currency=body.get("currency", "USD"),
+        bill_ref=hospitality_bill(body),
         source="pos",
         source_ref=client_sale_id,
         cashier_user_id=principal.user_id,
@@ -1033,6 +1041,7 @@ async def pay_with_pesapal(
         number=f"POS-{now:%Y%m%d}-{uuid.uuid4().hex[:6].upper()}",
         status="pending",
         currency=body.get("currency", "USD"),
+        bill_ref=hospitality_bill(body),
         source="pos",
         source_ref=body.get("client_sale_id"),
         cashier_user_id=principal.user_id,
@@ -1102,6 +1111,7 @@ async def pay_with_flow(
         number=f"POS-{now:%Y%m%d}-{uuid.uuid4().hex[:6].upper()}",
         status="pending",
         currency=body.get("currency", "USD"),
+        bill_ref=hospitality_bill(body),
         source="pos",
         source_ref=body.get("client_sale_id"),
         cashier_user_id=principal.user_id,
@@ -1163,6 +1173,7 @@ async def pay_with_paystack(
         number=f"POS-{now:%Y%m%d}-{uuid.uuid4().hex[:6].upper()}",
         status="pending",
         currency=body.get("currency", "USD"),
+        bill_ref=hospitality_bill(body),
         source="pos",
         source_ref=body.get("client_sale_id"),
         cashier_user_id=principal.user_id,

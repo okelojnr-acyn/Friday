@@ -115,6 +115,13 @@ var subscriptions = []subscription{
 	{Event: "fleets.hire.requested", App: "crm", WebhookPath: "/internal/webhooks/hire-requested"},
 	// Rent paid over to a landlord is money out in the books.
 	{Event: "properties.landlord.paid", App: "accounting", WebhookPath: "/internal/webhooks/landlord-paid"},
+	// Hospitality: a table or a stay paid at the till closes there; a dish's
+	// ingredients leave stock and are costed like a till sale's lines.
+	{Event: "invoicing.bill.paid", App: "hospitality", WebhookPath: "/internal/webhooks/bill-paid"},
+	{Event: "hospitality.ingredients.used", App: "inventory", WebhookPath: "/internal/webhooks/pos-sale"},
+	{Event: "hospitality.ingredients.used", App: "accounting", WebhookPath: "/internal/webhooks/pos-sale-cogs"},
+	// A stay asked for on the website is a deal too.
+	{Event: "hospitality.stay.requested", App: "crm", WebhookPath: "/internal/webhooks/stay-requested"},
 	// Scheduled for a rent template's next bill: Invoicing bills it and schedules the one after.
 	{Event: "invoicing.recurring.due", App: "invoicing", WebhookPath: "/internal/webhooks/recurring-due"},
 }

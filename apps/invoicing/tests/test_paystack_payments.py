@@ -640,3 +640,29 @@ async def test_return_status_answers_nothing_for_unknown_ids(client, principal, 
     for o, i in [("x", "y"), (principal.org_id, str(_uuid.uuid4())), (str(_uuid.uuid4()), str(_uuid.uuid4()))]:
         r = await client.get("/external/webhooks/return-status", params={"o": o, "i": i})
         assert r.status_code == 404
+
+
+async def test_a_hospitality_bill_paid_by_mpesa_prompt_closes_when_paystack_says_paid(client, paystack):
+    """The bill's ref rides on the pending sale, so the confirmation later
+    still tells Hospitality (invoicing.bill.paid), once."""
+    from sqlalchemy import text
+
+    from friday_common.db import make_engine
+    from friday_common.settings import get_settings
+
+    ref = "hospitality:booking:0b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9"
+    r = await client.post("/pos/sales/pay-with-paystack", json={**_sale(), "bill_ref": ref})
+    invoice_id, reference = r.json()["invoice_id"], paystack["started"][-1][2]["reference"]
+
+    async def announced():
+        async with make_engine().connect() as conn:
+            rows = await conn.execute(
+                text(f'SELECT payload FROM "{get_settings().db_schema}".event_outbox WHERE type = :t'), {"t": "invoicing.bill.paid"}
+            )
+            return [p for (p,) in rows if (p if isinstance(p, dict) else json.loads(p))["bill_ref"] == ref]
+
+    assert await announced() == []  # not paid yet
+    paystack["verified"][reference] = {"status": "success", "amount": 1000, "currency": "KES", "channel": "mobile_money"}
+    for _ in range(2):
+        assert (await client.get(f"/pos/sales/{invoice_id}/status")).json()["status"] == "paid"
+    assert len(await announced()) == 1

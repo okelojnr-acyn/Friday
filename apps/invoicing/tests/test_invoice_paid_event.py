@@ -177,3 +177,30 @@ async def test_a_till_return_event_reverses_the_vat(client, monkeypatch):
     assert len(paid) == 1
     assert paid[0]["vat_cents"] == -8000
     assert paid[0]["subtotal_cents"] + paid[0]["tax_cents"] == -58000
+
+
+async def test_a_hospitality_bill_paid_at_the_till_is_announced_once(client):
+    """The till loads a restaurant or hotel bill (apps/hospitality) and sends
+    its bill_ref with the sale; Hospitality closes the bill on this event."""
+    import json
+
+    from sqlalchemy import text
+
+    from friday_common.db import make_engine
+    from friday_common.settings import get_settings
+
+    ref = "hospitality:order:6a1f5f1e-1111-4222-8333-944455556666"
+    sale = {"client_sale_id": "till-bill-1", "bill_ref": ref, "amount_cents": 500, "method": "cash",
+            "lines": [{"description": "Chapati", "quantity": 1, "unit_price_cents": 500}]}
+    first = await client.post("/pos/sales", json=sale)
+    assert first.status_code == 201
+    assert (await client.post("/pos/sales", json=sale)).status_code in (200, 201)  # a resend
+    await client.post("/pos/sales", json={**sale, "client_sale_id": "till-plain", "bill_ref": "other:thing"})
+    async with make_engine().connect() as conn:
+        rows = await conn.execute(
+            text(f'SELECT payload FROM "{get_settings().db_schema}".event_outbox WHERE type = :t'), {"t": "invoicing.bill.paid"}
+        )
+        paid = [p if isinstance(p, dict) else json.loads(p) for (p,) in rows]
+    mine = [p for p in paid if p["bill_ref"] == ref]
+    assert len(mine) == 1 and mine[0]["invoice_number"] == first.json()["number"] and mine[0]["amount_cents"] == 500
+    assert not [p for p in paid if p["bill_ref"] == "other:thing"]

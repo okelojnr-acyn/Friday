@@ -72,6 +72,16 @@ async def publish_pos_sale_recorded(org_id: str, inv: Invoice, charged_cents: in
         },
         **({"session": session} if session is not None else {}),
     )
+    # The till paid a bill Hospitality keeps (apps/hospitality): it closes
+    # there. Every paid till sale passes here once, whichever way it's paid.
+    if getattr(inv, "bill_ref", "") and charged_cents > 0:
+        await publish_event(
+            "invoicing.bill.paid",
+            org_id,
+            {"bill_ref": inv.bill_ref, "invoice_number": inv.number, "amount_cents": charged_cents,
+             "location_id": str(inv.location_id) if inv.location_id else None},
+            **({"session": session} if session is not None else {}),
+        )
 
 
 def vat_of(inv: Invoice) -> tuple[int, dict[str, int]]:

@@ -74,6 +74,14 @@ const MARKS: Record<string, ReactNode> = {
       <rect x="19" y="29" width="10" height="14" opacity={0.55} />
     </>
   ),
+  // Hospitality: a plate under a cloche, its handle on top.
+  hospitality: (
+    <>
+      <path d="M8 32A16 16 0 0 1 40 32Z" />
+      <rect x="22" y="11" width="4" height="6" rx="2" />
+      <rect x="4" y="35" width="40" height="5" rx="2.5" opacity={0.55} />
+    </>
+  ),
   // Web3: a block in the chain, its core held inside.
   web3: (
     <path

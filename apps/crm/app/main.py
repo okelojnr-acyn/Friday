@@ -302,6 +302,14 @@ async def hire_requested(body: dict, session: AsyncSession = Depends(get_session
     await _website_deal(session, body, f"Hire request {p.get('number', '')}: {p.get('what', '')}", "Hire request")
 
 
+@hooks.post("/stay-requested", dependencies=[Depends(require_kernel_token)], status_code=204)
+async def stay_requested(body: dict, session: AsyncSession = Depends(get_session)):
+    """hospitality.stay.requested: a room asked for on the website is a deal too."""
+    p = body.get("payload", {})
+    first = f"Stay: room {p.get('room_name', '')}, {p.get('check_in', '')} to {p.get('check_out', '')}"
+    await _website_deal(session, body, first, "Stay request")
+
+
 async def _website_deal(session: AsyncSession, body: dict, first_line: str, fallback_name: str) -> None:
     org_id = body["org_id"]
     await set_org_context(session, org_id)

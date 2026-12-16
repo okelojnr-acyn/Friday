@@ -42,6 +42,8 @@ export interface AppNav {
  * - Projects: Linear/Jira/Zendesk (work, support, time);
  * - Fleets: Fleetio/Samsara (fleet, deliveries, running costs);
  * - Properties: landlord words, three screens (units, rent, requests);
+ * - Hospitality: Odoo's restaurant floor and a hotel front desk (tables,
+ *   kitchen, menu, rooms); payment is the till's;
  * - People: BambooHR/Gusto (team, pay, work), Minions' admin side;
  * - Web3: treasury first, then the market. */
 export const APP_NAV: Record<string, AppNav> = {
@@ -149,6 +151,20 @@ export const APP_NAV: Record<string, AppNav> = {
         { label: "Units", to: "/properties", icon: "home", hint: "Tap a unit to see it, add photos, or let it." },
         { label: "Rent", to: "/properties/rent", icon: "wallet", hint: "Who has paid and who owes, from the rent bills Invoicing sends." },
         { label: "Requests", to: "/properties/requests", icon: "calendar", hint: "Viewings and repairs from your website, a call or a tenant.", waiting: { path: "/api/properties/requests", statuses: ["new"] } },
+      ]],
+    ],
+  },
+  hospitality: {
+    app: "hospitality",
+    label: "Hospitality",
+    sections: [
+      ["Service", [
+        { label: "Tables", to: "/hospitality", icon: "utensils", hint: "Tap a table to open its bill, send dishes to the kitchen and take payment." },
+        { label: "Kitchen", to: "/hospitality/kitchen", icon: "flame", hint: "What's been ordered and not made yet, oldest first. Leave it open in the kitchen or at the bar." },
+        { label: "Menu", to: "/hospitality/menu", icon: "receipt", hint: "Dishes and drinks, their price, and what each one uses from Inventory." },
+      ]],
+      ["Stays", [
+        { label: "Rooms", to: "/hospitality/rooms", icon: "bed", hint: "Who's staying and arriving, bookings from your website, the guest's bill and check-out." },
       ]],
     ],
   },

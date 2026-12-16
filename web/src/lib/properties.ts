@@ -46,6 +46,8 @@ export interface Unit {
   /** Older Properties don't send these. */
   landlord_email?: string;
   commission_bp?: number;
+  /** A 360 tour elsewhere (https); older Properties don't send it. */
+  tour_url?: string;
   photos: Photo[];
   lease: Lease | null;
 }

@@ -29,9 +29,14 @@ var tradeApps = map[string][]string{
 	"liquor":      {"crm", "invoicing", "inventory", "accounting", "minions"},
 	"fashion":     {"crm", "invoicing", "inventory", "accounting", "minions"},
 	"pharmacy":    {"crm", "invoicing", "inventory", "accounting", "minions"},
-	"restaurant":  {"crm", "invoicing", "inventory", "accounting", "minions"},
-	"wholesale":   {"crm", "invoicing", "inventory", "accounting", "minions", "fleets"},
-	"services":    {"crm", "invoicing", "projects", "accounting", "minions"},
+	// Restaurants, bars and places to stay: tables, kitchen, menu and rooms
+	// in Hospitality; Inventory keeps only the stock (ingredients, drinks).
+	"restaurant": {"crm", "invoicing", "hospitality", "inventory", "accounting", "minions"},
+	"bar":        {"crm", "invoicing", "hospitality", "inventory", "accounting", "minions"},
+	"hotel":      {"crm", "invoicing", "hospitality", "inventory", "accounting", "minions"},
+	"guesthouse": {"crm", "invoicing", "hospitality", "inventory", "accounting", "minions"},
+	"wholesale":  {"crm", "invoicing", "inventory", "accounting", "minions", "fleets"},
+	"services":   {"crm", "invoicing", "projects", "accounting", "minions"},
 	// Landlords and letting agents (Friday Host's "rentals"; its realty
 	// website template also names "property" and "real estate").
 	"rentals":     {"crm", "invoicing", "properties", "accounting", "minions"},

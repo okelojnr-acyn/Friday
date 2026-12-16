@@ -232,6 +232,8 @@ func main() {
 			shopHandlers.PropertiesURL = app.BaseURL
 		case "fleets":
 			shopHandlers.FleetsURL = app.BaseURL
+		case "hospitality":
+			shopHandlers.HospitalityURL = app.BaseURL
 		}
 	}
 	mux.Handle("GET /orgs/shop-keys", requireAuth(http.HandlerFunc(shopHandlers.List)))
@@ -251,6 +253,10 @@ func main() {
 	mux.HandleFunc("GET /public/rentals", shopHandlers.Rentals)
 	mux.HandleFunc("GET /public/rentals/availability", shopHandlers.Availability)
 	mux.HandleFunc("POST /public/hire-requests", shopHandlers.HireRequest)
+	mux.HandleFunc("GET /public/menu", shopHandlers.Menu)
+	mux.HandleFunc("GET /public/rooms", shopHandlers.Rooms)
+	mux.HandleFunc("GET /public/rooms/availability", shopHandlers.RoomsFree)
+	mux.HandleFunc("POST /public/stays", shopHandlers.Stay)
 	mux.Handle("GET /orgs/settings", requireAuth(http.HandlerFunc(orgSettings.Get)))
 	mux.Handle("PUT /orgs/settings", requireAuth(http.HandlerFunc(orgSettings.Put)))
 	mux.Handle("PUT /orgs/storefront/logo", requireAuth(http.HandlerFunc(orgLogo.Put)))

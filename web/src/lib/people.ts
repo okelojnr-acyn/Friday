@@ -136,6 +136,8 @@ export const RULE_LABEL: Record<string, string> = {
   "deliveries.write": "Run deliveries",
   "properties.read": "See units and rent",
   "properties.write": "Let units, take rent",
+  "hospitality.read": "See tables, kitchen and rooms",
+  "hospitality.write": "Take orders and bookings",
   "settings.write": "Business settings",
   "tills.write": "Tills",
   "payment_methods.write": "Payment methods",
