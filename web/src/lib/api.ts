@@ -47,6 +47,32 @@ async function refreshSession(token: string): Promise<boolean> {
   }
 }
 
+/** When a token is half way through its life, as a ms timestamp (null if
+ * it can't be read). */
+export function tokenHalfLife(token: string): number | null {
+  try {
+    const part = token.split(".")[1] ?? "";
+    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(part.length / 4) * 4, "="));
+    const { iat, exp } = JSON.parse(json) as { iat?: number; exp?: number };
+    if (typeof iat !== "number" || typeof exp !== "number") return null;
+    return ((iat + exp) / 2) * 1000;
+  } catch {
+    return null;
+  }
+}
+
+/** Sign-ins last 24 hours. Past half of that, trade the token for a new
+ * one, so someone who opens Friday every day stays signed in instead of
+ * being sent to sign in daily (owner, 2026-12-16). Signing out a device
+ * still ends it: the kernel refuses a revoked session. Till PIN tokens
+ * can't be refreshed and keep their own lifetime. */
+export async function keepSessionFresh(now = Date.now()): Promise<void> {
+  const session = loadSession();
+  if (!session) return;
+  const half = tokenHalfLife(session.token);
+  if (half !== null && now >= half) await refreshSession(session.token);
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const session = loadSession();
   const headers = new Headers(init?.headers);

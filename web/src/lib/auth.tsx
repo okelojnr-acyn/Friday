@@ -5,7 +5,7 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
-import { ApiError } from "./api";
+import { ApiError, keepSessionFresh } from "./api";
 import { clearSession, loadSession, saveSession } from "./session";
 import { pinLogin } from "./posPin";
 import { rememberPasskeyOnDevice } from "./passkeyDevice";
@@ -130,6 +130,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => setSession(stored)) // network hiccup: don't log the user out for it
       .finally(() => setReady(true));
   }, []);
+
+  // Keep a daily user signed in: refresh past half-life, on load, when the
+  // tab comes back, and every half hour while it stays open.
+  useEffect(() => {
+    if (!session) return;
+    const fresh = () =>
+      void keepSessionFresh().then(() => {
+        const now = loadSession();
+        if (now && now.token !== session.token) setSession(now);
+      });
+    fresh();
+    const onVisible = () => document.visibilityState === "visible" && fresh();
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setInterval(fresh, 30 * 60_000);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.clearInterval(timer);
+    };
+  }, [session]);
 
   const applyAuthResponse = useCallback((resp: AuthResponse) => {
     const next: Session = { token: resp.token, orgId: resp.org_id, role: resp.role, email: resp.email };
