@@ -221,6 +221,8 @@ type personUpdate struct {
 	Locations *[]string `json:"locations"`
 	// "" clears it.
 	ReportsTo *string `json:"reports_to"`
+	// Job title ("Head chef"); "" clears it.
+	Title *string `json:"title"`
 }
 
 // UpdatePerson (PATCH /orgs/members/{user_id}): role, permissions,
@@ -294,6 +296,18 @@ func (p *People) UpdatePerson(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(ctx, `UPDATE core.memberships SET role = $3 WHERE org_id = $1 AND user_id::text = $2`,
 			c.OrgID, target, role); err != nil {
 			peopleError(w, http.StatusInternalServerError, "couldn't save the role")
+			return
+		}
+	}
+	if req.Title != nil {
+		title := strings.TrimSpace(*req.Title)
+		if len([]rune(title)) > 60 {
+			peopleError(w, http.StatusBadRequest, "a job title is at most 60 characters")
+			return
+		}
+		if _, err := tx.Exec(ctx, `UPDATE core.memberships SET title = $3 WHERE org_id = $1 AND user_id::text = $2`,
+			c.OrgID, target, title); err != nil {
+			peopleError(w, http.StatusInternalServerError, "couldn't save the job title")
 			return
 		}
 	}
