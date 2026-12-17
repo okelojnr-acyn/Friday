@@ -12,6 +12,7 @@ import { FieldInput } from "./FieldInput";
 import { SmartButtons } from "./SmartButtons";
 import { PayWithCardPanel } from "../../apps/invoicing/PayWithCardPanel";
 import { DocumentActionsPanel } from "../../apps/invoicing/DocumentActionsPanel";
+import { PrintDocumentBar } from "../../apps/invoicing/PrintDocumentBar";
 import { CreatePurchaseOrderPanel } from "../../apps/inventory/CreatePurchaseOrderPanel";
 import { PayPurchaseOrderPanel } from "../../apps/inventory/PayPurchaseOrderPanel";
 import { PayRequestPanel } from "../../apps/invoicing/PayRequestPanel";
@@ -153,6 +154,9 @@ export function FormView({ spec, app, schema, record, onClose, onSaved }: FormVi
           </Button>
         </div>
       </form>
+      {isEdit && app === "invoicing" && (spec.name === "invoice" || spec.name === "quote") ? (
+        <PrintDocumentBar record={record!} />
+      ) : null}
       {isEdit && app === "invoicing" && (spec.name === "invoice" || spec.name === "quote") ? (
         <DocumentActionsPanel kind={spec.name} record={record!} onChanged={onSaved} />
       ) : null}
