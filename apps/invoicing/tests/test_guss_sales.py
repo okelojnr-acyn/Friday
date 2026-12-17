@@ -122,3 +122,6 @@ async def test_payments_on_invoices_add_up_but_pos_sales_dont(client, monkeypatc
     await client.post("/pos/sales", json=guss_sale())
     window = {"start": "2000-01-01T00:00:00Z", "end": "2999-01-01T00:00:00Z"}
     assert (await client.get("/reports/payments-received", params=window)).json() == [{"currency": invoice["currency"], "total_cents": 400}]
+    lines = (await client.get("/reports/payments-received/lines", params=window)).json()
+    assert [(x["number"], x["currency"], x["amount_cents"]) for x in lines] == [(invoice["number"], invoice["currency"], 400)]
+    assert lines[0]["paid_at"]

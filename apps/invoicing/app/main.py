@@ -2017,6 +2017,43 @@ async def payments_received(
     return [{"currency": c, "total_cents": int(cents or 0)} for c, cents in rows]
 
 
+@reports_router.get("/payments-received/lines")
+async def payments_received_lines(
+    start: datetime = Query(...),
+    end: datetime = Query(...),
+    principal: Principal = Depends(get_current_principal),
+    scope: Scope = Depends(require("invoices.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Each payment /payments-received adds up, oldest first: the invoice
+    number, customer, when and how much (Guss lists them in its reports)."""
+    q = (
+        select(Invoice.number, Customer.name, Payment.received_at, Invoice.currency, Payment.amount_cents)
+        .join(Payment, Payment.invoice_id == Invoice.id)
+        .outerjoin(Customer, Customer.id == Invoice.customer_id)
+        .where(
+            Invoice.org_id == uuid.UUID(principal.org_id),
+            Invoice.kind == "invoice",
+            Invoice.source.notin_(("pos", "credit_note")),
+            Payment.received_at >= _utc(start),
+            Payment.received_at < _utc(end),
+        )
+        .order_by(Payment.received_at)
+        .limit(500)
+    )
+    rows = (await session.execute(_in_scope(q, scope))).all()
+    return [
+        {
+            "number": number,
+            "customer": customer,
+            "paid_at": received_at.isoformat(),
+            "currency": currency,
+            "amount_cents": int(cents),
+        }
+        for number, customer, received_at, currency, cents in rows
+    ]
+
+
 @reports_router.get("/ar-aging", response_model=ArAgingOut)
 async def ar_aging(
     principal: Principal = Depends(get_current_principal),
