@@ -4,7 +4,7 @@
 # image serves any domain.
 FROM node:20-alpine AS build
 WORKDIR /src/web
-COPY web/package.json web/package-lock.json ./
+COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN npm ci
 COPY web/ .
 RUN npm run build
