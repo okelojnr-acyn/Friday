@@ -738,6 +738,7 @@ export function PosPage({
         changeCents: change,
         currency: settings.currency,
         taxPin: settings.tax?.receipt_show_pin ? settings.tax.tax_pin : "",
+        logoUrl: settings.storefront?.logo_url,
         buyerPin: soldBuyer?.pin,
         buyerName: soldBuyer?.name,
         taxLines: soldTotals.byCode

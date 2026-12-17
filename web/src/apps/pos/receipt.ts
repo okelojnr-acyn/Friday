@@ -35,6 +35,8 @@ export interface Receipt {
   currency: string;
   /** From Business settings > Tax. */
   taxPin?: string;
+  /** The business's logo (Store settings), printed at the top. */
+  logoUrl?: string;
   showTax?: boolean;
   footer?: string;
   address?: string;
@@ -163,6 +165,7 @@ export function receiptHtml(r: Receipt): string {
   hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
   .big td { font-size: 14px; font-weight: 700; }
 </style></head><body>
+${/^https:\/\/[^\s"'<>]+$/.test(r.logoUrl ?? "") ? `<div class="c"><img src="${esc(r.logoUrl!)}" alt="" style="max-width:60%;max-height:48px"></div>` : ""}
 <h1>${esc(r.businessName || "Receipt")}</h1>
 ${r.address ? `<div class="c">${esc(r.address)}</div>` : ""}
 ${r.phone ? `<div class="c">Tel ${esc(r.phone)}</div>` : ""}
