@@ -2,6 +2,14 @@
 :80 {
 	root * /srv
 	encode zstd gzip
+	# Nobody may show Friday inside a frame (clickjacking); no MIME sniffing;
+	# invite tokens in URLs don't leak to other sites in Referer.
+	header {
+		X-Frame-Options DENY
+		Content-Security-Policy "frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
 	@config path /config.js
 	header @config Cache-Control "no-store"
 	try_files {path} /index.html
