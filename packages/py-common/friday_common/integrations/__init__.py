@@ -28,6 +28,7 @@ from .base import (
 from .coingecko import CoinGeckoProvider, MarketDataUnavailable
 from .config import IntegrationConfigUnavailable, get_integration_config
 from .flow import FlowError, FlowProvider
+from .fridayhost_sms import FridayHostSmsProvider
 from .google_calendar import GoogleCalendarProvider
 from .paystack import PaystackProvider
 from .pesapal import PesapalProvider
@@ -43,6 +44,7 @@ __all__ = [
     "ChatProvider",
     "CoinGeckoProvider",
     "EmailProvider",
+    "FridayHostSmsProvider",
     "FlowError",
     "FlowProvider",
     "GoogleCalendarProvider",

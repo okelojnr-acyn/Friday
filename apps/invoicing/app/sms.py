@@ -33,7 +33,7 @@ from friday_common import (
 )
 from friday_common.access import Scope, require
 from friday_common.db import get_session
-from friday_common.integrations import AfricasTalkingProvider, TalkSasaProvider
+from friday_common.integrations import AfricasTalkingProvider, FridayHostSmsProvider, TalkSasaProvider
 from friday_common.integrations.africastalking import fit_sms
 from friday_common.phone import e164
 from pydantic import BaseModel, Field
@@ -58,11 +58,20 @@ async def sms_config(org_id: str) -> dict:
     if config.get("api_token") and config.get("sender_id"):
         return {**config, "provider": "talksasa"}
     config = await get_integration_config(org_id, "africastalking")
-    return {**config, "provider": "africastalking"} if config.get("username") and config.get("api_key") else {}
+    if config.get("username") and config.get("api_key"):
+        return {**config, "provider": "africastalking"}
+    # Last: Friday Host's own account, paid from its credits (KES 1 a part).
+    config = await get_integration_config(org_id, "fridayhost_sms")
+    return {**config, "provider": "fridayhost_sms"} if config.get("api_key") else {}
 
 
 def provider(config: dict):
-    return TalkSasaProvider(config) if config.get("provider") == "talksasa" else AfricasTalkingProvider(config)
+    match config.get("provider"):
+        case "talksasa":
+            return TalkSasaProvider(config)
+        case "fridayhost_sms":
+            return FridayHostSmsProvider(config)
+    return AfricasTalkingProvider(config)
 
 
 async def business(org_id: str) -> tuple[str, str]:
