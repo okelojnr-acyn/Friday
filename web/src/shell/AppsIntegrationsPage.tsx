@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ApiError, api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { fetchCatalog, installApp, uninstallApp } from "../lib/catalog";
+import { fetchCatalog, fetchTrade, installApp, saveTrade, uninstallApp, type TradeInfo } from "../lib/catalog";
 import { listIntegrations } from "../lib/integrations";
 import { KERNEL_URL } from "../lib/runtimeConfig";
 import type { AppCatalogEntry } from "../lib/types";
@@ -10,6 +10,8 @@ import { APP_ICONS } from "../ui/AppTile";
 import { AppMark } from "../ui/AppMark";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Card } from "../ui/Card";
+import { FieldWrap, Select } from "../ui/Field";
 import { Icon, type IconName } from "../ui/Icon";
 import { Modal } from "../ui/Modal";
 import { EtimsSection } from "./business/EtimsSection";
@@ -22,6 +24,13 @@ type Item =
   | { kind: "integration"; key: string; label: string; group: string; enabled: boolean; provider: ProviderDescriptor };
 
 const APPS_GROUP = "Friday apps";
+
+/** What turning an app off does, and which apps that are on keep using it. */
+export function offNote(app: AppCatalogEntry): string {
+  const by = (app.needed_by ?? []).map((n) => APP_ICONS[n]?.label ?? n);
+  const still = by.length ? ` ${by.join(" and ")} still use${by.length === 1 ? "s" : ""} it, so that keeps working.` : "";
+  return `Turning it off hides it for everyone and keeps its records; turn it back on any time.${still}`;
+}
 // Integrations grouped by the job they do (owner, 2026-11-28). A group
 // with nothing in it isn't shown.
 const GROUPS: [typeof APPS_GROUP | ProviderGroup, IconName][] = [
@@ -52,6 +61,143 @@ function ItemIcon({ item }: { item: Item }) {
   );
 }
 
+const keptKey = (org: string | undefined) => `friday.apps.kept.${org ?? ""}`;
+function readKept(org: string | undefined): string {
+  try {
+    return localStorage.getItem(keptKey(org)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** What the business does, and turning off in one go the apps that trade
+ * doesn't usually use (records kept; owners and admins). Nothing changes
+ * until they say so: setting the trade turns no app off. */
+function TradeCard({ apps, onChanged }: { apps: AppCatalogEntry[]; onChanged: () => void }) {
+  const { session } = useAuth();
+  const [info, setInfo] = useState<TradeInfo | null>(null);
+  const [choice, setChoice] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [kept, setKept] = useState(() => readKept(session?.orgId));
+
+  function loadTrade() {
+    void fetchTrade().then((i) => {
+      setInfo(i);
+      setChoice(i?.trade ?? "");
+    });
+  }
+  useEffect(loadTrade, []);
+
+  // An older kernel can't say: nothing to suggest.
+  if (!info) return null;
+  const tradeLabel = info.trades.find((t) => t.key === info.trade)?.label ?? info.trade;
+  const unusual = apps.filter((a) => a.installed && a.usual === false);
+  const names = unusual.map((a) => APP_ICONS[a.name]?.label ?? a.label);
+  const seen = `${info.trade}:${unusual.map((a) => a.name).sort().join(",")}`;
+  const one = unusual.length === 1;
+
+  async function save() {
+    if (!choice) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await saveTrade(choice);
+      setEditing(false);
+      loadTrade();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save that");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function turnOff() {
+    setBusy(true);
+    setError(null);
+    try {
+      for (const a of unusual) await uninstallApp(a.name);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not turn them off");
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  }
+
+  function keep() {
+    try {
+      localStorage.setItem(keptKey(session?.orgId), seen);
+    } catch {
+      // A private window: it asks again next time.
+    }
+    setKept(seen);
+  }
+
+  if (!info.trade || editing) {
+    return (
+      <Card className="hub-trade">
+        <FieldWrap label="What does the business do?" hint="Friday then suggests the apps you can turn off.">
+          <Select value={choice} onChange={(e) => setChoice(e.target.value)}>
+            <option value="" disabled>
+              Choose…
+            </option>
+            {info.trades.map((t) => (
+              <option key={t.key} value={t.key}>
+                {t.label}
+              </option>
+            ))}
+          </Select>
+        </FieldWrap>
+        {error ? <div className="error-banner">{error}</div> : null}
+        <div className="hub-trade-actions">
+          <Button variant="primary" disabled={busy || !choice} onClick={save}>
+            {busy ? "Saving…" : "Save"}
+          </Button>
+          {editing ? (
+            <Button disabled={busy} onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+          ) : null}
+        </div>
+      </Card>
+    );
+  }
+  const change = (
+    <Button variant="ghost" disabled={busy} onClick={() => setEditing(true)}>
+      Change
+    </Button>
+  );
+  if (!unusual.length || kept === seen) {
+    return (
+      <div className="hub-trade-line">
+        <span className="field-label">Business: {tradeLabel}</span>
+        {change}
+      </div>
+    );
+  }
+  return (
+    <Card className="hub-trade">
+      <p style={{ margin: 0 }}>
+        A business like yours ({tradeLabel}) doesn&apos;t usually use {names.join(", ")}. Turn {one ? "it" : "them"} off? The
+        records are kept, and you can turn {one ? "it" : "them"} back on any time.
+      </p>
+      {error ? <div className="error-banner">{error}</div> : null}
+      <div className="hub-trade-actions">
+        <Button variant="primary" disabled={busy} onClick={turnOff}>
+          {busy ? "Turning off…" : one ? `Turn off ${names[0]}` : "Turn them off"}
+        </Button>
+        <Button disabled={busy} onClick={keep}>
+          Keep {one ? "it" : "them"}
+        </Button>
+        {change}
+      </div>
+    </Card>
+  );
+}
+
 /** Apps & integrations (owner's design, 2026-11-21): Friday's apps and
  * the outside services it connects to on one page. A left rail (Home,
  * All, Enabled, sections), search, and cards; a card opens Install /
@@ -62,6 +208,8 @@ export function AppsIntegrationsPage() {
   // Integrations and their keys are the owner's (owner rule 2026-12-03);
   // admins and staff connect their own accounts on their Minions page.
   const canManage = session?.role === "owner";
+  // Friday's own apps: owners and admins turn them on and off.
+  const canApps = session?.role === "owner" || session?.role === "admin";
   const [params, setParams] = useSearchParams();
   const [apps, setApps] = useState<AppCatalogEntry[] | null>(null);
   const [connected, setConnected] = useState<Set<string>>(new Set());
@@ -201,6 +349,7 @@ export function AppsIntegrationsPage() {
             <div className="error-banner">Could not connect Google Calendar. Check the client ID and secret and try again.</div>
           ) : null}
           {error ? <div className="error-banner">{error}</div> : null}
+          {canApps && apps && view === "home" && !q ? <TradeCard apps={apps} onChanged={load} /> : null}
           {apps === null ? <div className="spinner">Loading…</div> : null}
           {apps !== null && sections.length === 0 ? <p className="field-label">Nothing matches.</p> : null}
           {sections.map(([title, list]) => (
@@ -225,7 +374,7 @@ export function AppsIntegrationsPage() {
                       <span className="hub-card-label">{i.label}</span>
                       {i.kind === "integration" ? <span className="hub-card-sub">{poweredApps(i.provider)}</span> : null}
                     </span>
-                    {i.enabled ? <span className="hub-dot" title={i.kind === "app" ? "Installed" : "Connected"} /> : null}
+                    {i.enabled ? <span className="hub-dot" title={i.kind === "app" ? "On" : "Connected"} /> : null}
                   </button>
                 ))}
               </div>
@@ -243,8 +392,8 @@ export function AppsIntegrationsPage() {
                 <Badge tone={current.enabled ? "success" : "neutral"}>
                   {current.kind === "app"
                     ? current.enabled
-                      ? "Installed"
-                      : "Not installed"
+                      ? "On"
+                      : "Off"
                     : current.enabled
                       ? "Connected"
                       : "Not connected"}
@@ -254,18 +403,19 @@ export function AppsIntegrationsPage() {
             {current.kind === "app" ? (
               <>
                 <p style={{ margin: 0 }}>{current.app.description}</p>
-                {canManage ? (
+                {current.enabled ? <p className="field-label" style={{ margin: 0 }}>{offNote(current.app)}</p> : null}
+                {canApps ? (
                   <div>
                     <Button
                       variant={current.enabled ? "danger" : "primary"}
                       disabled={pending}
                       onClick={() => toggleApp(current.app)}
                     >
-                      {pending ? "Working…" : current.enabled ? "Uninstall" : "Install"}
+                      {pending ? "Working…" : current.enabled ? "Turn off" : "Turn on"}
                     </Button>
                   </div>
                 ) : (
-                  <p className="field-label">Only owners and admins install apps.</p>
+                  <p className="field-label">Only owners and admins turn apps on and off.</p>
                 )}
               </>
             ) : (

@@ -22,35 +22,6 @@ import (
 	"github.com/acyn-innovation/friday/kernel/internal/org"
 )
 
-// tradeApps: the apps each trade starts with. Web3 is never on by default.
-var tradeApps = map[string][]string{
-	"shop":        {"crm", "invoicing", "inventory", "accounting", "minions"},
-	"supermarket": {"crm", "invoicing", "inventory", "accounting", "minions"},
-	"liquor":      {"crm", "invoicing", "inventory", "accounting", "minions"},
-	"fashion":     {"crm", "invoicing", "inventory", "accounting", "minions"},
-	"pharmacy":    {"crm", "invoicing", "inventory", "accounting", "minions"},
-	// Restaurants, bars and places to stay: tables, kitchen, menu and rooms
-	// in Hospitality; Inventory keeps only the stock (ingredients, drinks).
-	"restaurant": {"crm", "invoicing", "hospitality", "inventory", "accounting", "minions"},
-	"bar":        {"crm", "invoicing", "hospitality", "inventory", "accounting", "minions"},
-	"hotel":      {"crm", "invoicing", "hospitality", "inventory", "accounting", "minions"},
-	"guesthouse": {"crm", "invoicing", "hospitality", "inventory", "accounting", "minions"},
-	"wholesale":  {"crm", "invoicing", "inventory", "accounting", "minions", "fleets"},
-	"services":   {"crm", "invoicing", "projects", "accounting", "minions"},
-	// Landlords and letting agents (Friday Host's "rentals"; its realty
-	// website template also names "property" and "real estate").
-	"rentals":     {"crm", "invoicing", "properties", "accounting", "minions"},
-	"property":    {"crm", "invoicing", "properties", "accounting", "minions"},
-	"real estate": {"crm", "invoicing", "properties", "accounting", "minions"},
-	// Boat, jetski and bike hire: machines in Fleets, packages sold as
-	// Inventory service items (the voyage template's "boat hire", "water sports").
-	"hire":         {"crm", "invoicing", "inventory", "fleets", "accounting", "minions"},
-	"boat hire":    {"crm", "invoicing", "inventory", "fleets", "accounting", "minions"},
-	"water sports": {"crm", "invoicing", "inventory", "fleets", "accounting", "minions"},
-	"ngo":          {"crm", "invoicing", "projects", "accounting", "minions"},
-	"other":        {"crm", "invoicing", "projects", "inventory", "accounting", "minions", "fleets"},
-}
-
 // countryDefaults: currency, standard VAT rate (basis points) and time zone.
 // shortcut: the standard rate only; reduced and zero rates stay per product.
 var countryDefaults = map[string]struct {
@@ -104,10 +75,8 @@ func runPreset(args []string) error {
 }
 
 func preset(ctx context.Context, pool *pgxpool.Pool, orgID, trade, country string, stores, staff int) error {
-	apps, ok := tradeApps[trade]
-	if !ok {
-		return fmt.Errorf("unknown trade %q", trade)
-	}
+	trade = org.KnownTrade(strings.ToLower(strings.TrimSpace(trade)))
+	apps := org.TradeApps[trade]
 	c, ok := countryDefaults[country]
 	if !ok {
 		c = countryDefaults["OTHER"]
@@ -121,8 +90,8 @@ func preset(ctx context.Context, pool *pgxpool.Pool, orgID, trade, country strin
 	}
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, `
-		UPDATE core.orgs SET currency = $2, tax_rate_bp = $3, time_zone = $4, spending_policy = $5 WHERE id::text = $1`,
-		orgID, c.currency, c.vatBP, c.zone, policy)
+		UPDATE core.orgs SET currency = $2, tax_rate_bp = $3, time_zone = $4, spending_policy = $5, trade = $6 WHERE id::text = $1`,
+		orgID, c.currency, c.vatBP, c.zone, policy, trade)
 	if err != nil {
 		return err
 	}

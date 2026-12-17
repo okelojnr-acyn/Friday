@@ -34,6 +34,9 @@ type Handlers struct {
 	// Demo: role -> email of the demo business's people (demo.go); empty
 	// on every real Friday.
 	Demo map[string]string
+	// StartApps: the apps a business signing up here starts with (the
+	// "other" trade; Apps & integrations then asks what it does). nil: all.
+	StartApps []string
 }
 
 type registerRequest struct {
@@ -220,11 +223,12 @@ func (h *Handlers) completeSignup(w http.ResponseWriter, r *http.Request, email,
 		return
 	}
 
-	// New orgs get every app in the catalog enabled by default -- nobody
-	// should land on an empty launcher after signing up.
+	// New orgs start with a general set of apps (never an empty launcher,
+	// never Properties or Web3 for a shop); the owner turns on the rest.
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO core.app_installs (org_id, app_name) SELECT $1, name FROM core.apps`,
-		orgID,
+		`INSERT INTO core.app_installs (org_id, app_name)
+		 SELECT $1, name FROM core.apps WHERE $2::text[] IS NULL OR name = ANY($2)`,
+		orgID, h.StartApps,
 	); err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return

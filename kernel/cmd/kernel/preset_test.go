@@ -27,7 +27,7 @@ func TestSpendingForSize(t *testing.T) {
 			t.Fatalf("%d stores %d staff: %s, want %s", c.stores, c.staff, got, c.want)
 		}
 	}
-	for trade, apps := range tradeApps {
+	for trade, apps := range org.TradeApps {
 		for _, a := range apps {
 			if a == "web3" {
 				t.Fatalf("%s starts with web3", trade)
@@ -40,7 +40,7 @@ func TestSpendingForSize(t *testing.T) {
 // (packages), under Friday Host's trade names.
 func TestRentalAndHireTrades(t *testing.T) {
 	has := func(trade, app string) bool {
-		for _, a := range tradeApps[trade] {
+		for _, a := range org.TradeApps[trade] {
 			if a == app {
 				return true
 			}
@@ -122,8 +122,20 @@ func TestPresetShapesANewBusiness(t *testing.T) {
 	if stores != 3 {
 		t.Fatalf("stores: %d", stores)
 	}
-	if err := preset(ctx, pool, orgID, "casino", "UG", 1, 1); err == nil {
-		t.Fatal("an unknown trade was accepted")
+	var trade string
+	pool.QueryRow(ctx, `SELECT trade FROM core.orgs WHERE id::text = $1`, orgID).Scan(&trade)
+	if trade != "wholesale" {
+		t.Fatalf("trade: %q", trade)
+	}
+	// A trade Friday doesn't know yet is "other", never every app.
+	if err := preset(ctx, pool, orgID, "casino", "UG", 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	pool.QueryRow(ctx, `SELECT trade FROM core.orgs WHERE id::text = $1`, orgID).Scan(&trade)
+	var n int
+	pool.QueryRow(ctx, `SELECT count(*) FROM core.app_installs WHERE org_id::text = $1 AND app_name IN ('properties', 'web3', 'hospitality')`, orgID).Scan(&n)
+	if trade != "other" || n != 0 {
+		t.Fatalf("unknown trade: %q with %d trade-only apps on", trade, n)
 	}
 }
 

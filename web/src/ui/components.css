@@ -2168,6 +2168,22 @@
   font: inherit;
   cursor: pointer;
 }
+/* What the business does, and the apps it doesn't usually use. */
+.hub-trade {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.hub-trade-actions,
+.hub-trade-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.hub-trade-line {
+  margin-bottom: var(--space-2);
+}
 .hub-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

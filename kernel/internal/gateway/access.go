@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -57,4 +58,23 @@ func Allows(have, need string) bool {
 	default:
 		return false
 	}
+}
+
+// RequireOn refuses an app this business has turned off, unless an app
+// that's on uses it (the till reads Inventory's products). reaches is
+// org.AppsOn.Reaches.
+func RequireOn(app, label string, reaches func(ctx context.Context, orgID, app string) bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := auth.FromContext(r.Context())
+		if ok && claims.OrgID != "" && !reaches(r.Context(), claims.OrgID, app) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(map[string]string{
+				"error": label + " is off for this business. An owner or admin turns it on in Apps & integrations.",
+				"code":  "app_off",
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

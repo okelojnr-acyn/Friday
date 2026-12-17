@@ -52,6 +52,11 @@ export interface AppCatalogEntry {
   icon: string;
   category: string;
   installed: boolean;
+  /** The business's trade usually uses it; null or missing when the trade
+   * isn't known (or the kernel is older). */
+  usual?: boolean | null;
+  /** Apps that are on and use this one: it keeps working for them when off. */
+  needed_by?: string[];
 }
 
 export interface Session {
