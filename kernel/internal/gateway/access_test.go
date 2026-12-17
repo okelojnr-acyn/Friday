@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/acyn-innovation/friday/kernel/internal/auth"
@@ -61,5 +63,29 @@ func TestEnforceAccess(t *testing.T) {
 		if got := run(viewer, "invoicing", m); got != http.StatusForbidden {
 			t.Errorf("a viewer can't %s, got %d", m, got)
 		}
+	}
+}
+
+// An app that's off answers 403 app_off; on, or with no session, it passes.
+func TestRequireOn(t *testing.T) {
+	on := func(_ context.Context, _, app string) bool { return app != "properties" }
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	call := func(app string, signedIn bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/api/"+app+"/x", nil)
+		if signedIn {
+			r = r.WithContext(auth.WithClaims(r.Context(), &auth.Claims{OrgID: "o", Role: "owner"}))
+		}
+		w := httptest.NewRecorder()
+		RequireOn(app, "Properties", on, next).ServeHTTP(w, r)
+		return w
+	}
+	if w := call("properties", true); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"app_off"`) {
+		t.Fatalf("off: %d %s", w.Code, w.Body)
+	}
+	if w := call("crm", true); w.Code != http.StatusTeapot {
+		t.Fatalf("on: %d", w.Code)
+	}
+	if w := call("properties", false); w.Code != http.StatusTeapot {
+		t.Fatalf("no session: %d", w.Code)
 	}
 }

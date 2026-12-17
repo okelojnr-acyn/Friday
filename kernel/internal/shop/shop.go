@@ -46,6 +46,9 @@ type Handlers struct {
 	// HospitalityURL are the apps' own addresses (registry).
 	InventoryURL, InvoicingURL, PropertiesURL, FleetsURL, HospitalityURL string
 	HTTP                                                                 *http.Client
+	// Reaches says whether a business has an app on (org.AppsOn); a
+	// website can't book a stay in an app its owner turned off. nil: all.
+	Reaches func(ctx context.Context, orgID, app string) bool
 	// PublicURL is the kernel's public address (the uploaded logo's URL).
 	PublicURL string
 
@@ -279,6 +282,14 @@ func (h *Handlers) inventory(ctx context.Context, k keyInfo, path string, body .
 
 // app asks an app's /shop/* (Inventory, Invoicing) for the key's business.
 func (h *Handlers) app(ctx context.Context, k keyInfo, base, path string, body ...[]byte) (*http.Response, error) {
+	if name := h.appAt(base); h.Reaches != nil && name != "" && !h.Reaches(ctx, k.orgID, name) {
+		return &http.Response{
+			StatusCode: http.StatusNotFound,
+			Status:     "404 Not Found",
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"error":"this business doesn't offer that online"}`)),
+		}, nil
+	}
 	token, err := h.Issuer.IssueVia("shop:"+k.id, k.orgID, Via, "", Via, nil, time.Minute) // role "shop" matches no staff permission
 	if err != nil {
 		return nil, err
@@ -303,6 +314,25 @@ func (h *Handlers) app(ctx context.Context, k keyInfo, base, path string, body .
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
 	return client.Do(req)
+}
+
+// appAt names the app at base ("" for none known).
+func (h *Handlers) appAt(base string) string {
+	switch base {
+	case "":
+		return ""
+	case h.InventoryURL:
+		return "inventory"
+	case h.InvoicingURL:
+		return "invoicing"
+	case h.PropertiesURL:
+		return "properties"
+	case h.FleetsURL:
+		return "fleets"
+	case h.HospitalityURL:
+		return "hospitality"
+	}
+	return ""
 }
 
 // Catalog (GET /public/catalog?key=fpk_...): what the shop sells.

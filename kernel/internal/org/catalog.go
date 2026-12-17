@@ -18,6 +18,8 @@ import (
 type Catalog struct {
 	Pool *pgxpool.Pool
 	Apps []registry.App
+	// On is told when a business's apps change (the gateway's cache).
+	On *AppsOn
 }
 
 // SeedApps upserts the registry's app list into core.apps so the catalog
@@ -47,6 +49,11 @@ type appView struct {
 	Icon        string `json:"icon"`
 	Category    string `json:"category"`
 	Installed   bool   `json:"installed"`
+	// Usual: the business's trade uses it; null when the trade isn't known.
+	Usual *bool `json:"usual"`
+	// NeededBy: apps that are on and use this one (it stays reachable
+	// for them when it's off).
+	NeededBy []string `json:"needed_by"`
 }
 
 func (c *Catalog) List(w http.ResponseWriter, r *http.Request) {
@@ -76,13 +83,34 @@ func (c *Catalog) List(w http.ResponseWriter, r *http.Request) {
 	// in practice today, but the fix costs nothing and the failure mode
 	// if it ever did is a silently-stuck loading spinner, not an error.
 	apps := []appView{}
+	var on []string
 	for rows.Next() {
 		var a appView
 		if err := rows.Scan(&a.Name, &a.Label, &a.Description, &a.Icon, &a.Category, &a.Installed); err != nil {
 			http.Error(w, "db error", http.StatusInternalServerError)
 			return
 		}
+		if a.Installed {
+			on = append(on, a.Name)
+		}
 		apps = append(apps, a)
+	}
+	rows.Close()
+	var trade string
+	if err := c.Pool.QueryRow(r.Context(), `SELECT trade FROM core.orgs WHERE id = $1`, claims.OrgID).Scan(&trade); err != nil {
+		http.Error(w, "db error", http.StatusInternalServerError)
+		return
+	}
+	usual := map[string]bool{}
+	for _, a := range TradeApps[trade] {
+		usual[a] = true
+	}
+	for i := range apps {
+		if trade != "" {
+			u := usual[apps[i].Name]
+			apps[i].Usual = &u
+		}
+		apps[i].NeededBy = NeededBy(apps[i].Name, on)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(apps)
@@ -100,6 +128,10 @@ func (c *Catalog) SetInstalled(installed bool) http.HandlerFunc {
 			return
 		}
 		appName := r.PathValue("app")
+		if !c.known(appName) {
+			http.Error(w, "no such app", http.StatusNotFound)
+			return
+		}
 
 		var err error
 		if installed {
@@ -116,6 +148,62 @@ func (c *Catalog) SetInstalled(installed bool) http.HandlerFunc {
 			http.Error(w, "db error", http.StatusInternalServerError)
 			return
 		}
+		c.On.Forget(claims.OrgID)
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+func (c *Catalog) known(name string) bool {
+	for _, a := range c.Apps {
+		if a.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// Trade (GET /orgs/trade): what the business does, and the choices.
+func (c *Catalog) Trade(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var trade string
+	if err := c.Pool.QueryRow(r.Context(), `SELECT trade FROM core.orgs WHERE id = $1`, claims.OrgID).Scan(&trade); err != nil {
+		http.Error(w, "db error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"trade": trade, "trades": Trades})
+}
+
+// SetTrade (PUT /orgs/trade {"trade": "pharmacy"}): owners and admins.
+// It changes no app: the Apps page then suggests which to turn off.
+func (c *Catalog) SetTrade(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.FromContext(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !(claims.Role == "owner" || claims.Role == "admin") {
+		http.Error(w, "requires admin or owner", http.StatusForbidden)
+		return
+	}
+	var in struct {
+		Trade string `json:"trade"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, "send {\"trade\": \"...\"}", http.StatusBadRequest)
+		return
+	}
+	if _, ok := TradeApps[in.Trade]; !ok {
+		http.Error(w, "unknown trade", http.StatusBadRequest)
+		return
+	}
+	if _, err := c.Pool.Exec(r.Context(), `UPDATE core.orgs SET trade = $2 WHERE id = $1`, claims.OrgID, in.Trade); err != nil {
+		http.Error(w, "db error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

@@ -13,7 +13,12 @@ export interface MyPermissions {
   staff_id: string | null;
   /** rule -> scope ("all" | "loc" | "team" | "own"); missing = no. */
   rules: Record<string, string>;
+  /** The apps on for the business; missing from an older kernel. */
+  apps?: string[];
 }
+
+/** Whether the business has `app` on (true when the kernel can't say). */
+export const appOn = (me: MyPermissions | null, app: string) => !me?.apps || me.apps.includes(app);
 
 let cached: Promise<MyPermissions> | null = null;
 

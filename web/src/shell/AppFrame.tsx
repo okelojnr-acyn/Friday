@@ -7,6 +7,8 @@ import { AppMark } from "../ui/AppMark";
 import { Icon } from "../ui/Icon";
 import { countWaiting, navFor, navForPath, waitingUrl, type NavItem } from "./appNav";
 import { useMyPermissions } from "../lib/permissions";
+import { useAuth } from "../lib/auth";
+import { fetchCatalog } from "../lib/catalog";
 import { AppRail } from "./AppRail";
 
 const ActiveNav = createContext<NavItem | null>(null);
@@ -28,7 +30,32 @@ export function AppHint() {
 export function AppFrame() {
   const { pathname, search } = useLocation();
   const me = useMyPermissions();
+  const { session } = useAuth();
+  // Apps the business turned off: their pages say so instead of failing.
+  const [off, setOff] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    fetchCatalog().then(
+      (c) => setOff(new Set(c.filter((a) => !a.installed).map((a) => a.name))),
+      () => setOff(null),
+    );
+  }, [pathname]);
   const fullNav = navForPath(pathname);
+  if (fullNav && off?.has(fullNav.app)) {
+    const manage = session?.role === "owner" || session?.role === "admin";
+    return (
+      <div className="page">
+        <h1 className="page-title">{fullNav.label} is off</h1>
+        <p>This business has {fullNav.label} turned off. Its records are kept.</p>
+        {manage ? (
+          <p>
+            <Link to={`/apps?item=${fullNav.app}`}>Turn it on in Apps & integrations</Link>
+          </p>
+        ) : (
+          <p className="field-label">An owner or admin can turn it on in Apps & integrations.</p>
+        )}
+      </div>
+    );
+  }
   // Only the screens this person can use (least privilege).
   const nav = fullNav ? navFor(fullNav, me?.rules ?? null) : null;
   if (!nav || nav.sections.length === 0)

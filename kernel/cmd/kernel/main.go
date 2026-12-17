@@ -131,7 +131,8 @@ func main() {
 	}
 
 	apps := registry.Load()
-	catalog := &org.Catalog{Pool: pool, Apps: apps}
+	appsOn := &org.AppsOn{Pool: pool}
+	catalog := &org.Catalog{Pool: pool, Apps: apps, On: appsOn}
 	if err := catalog.SeedApps(ctx); err != nil {
 		log.Fatalf("seed apps: %v", err)
 	}
@@ -154,7 +155,8 @@ func main() {
 		Otp:      &auth.OtpStore{Pool: pool},
 		WebURL:   corsOrigin,
 		// The demo Friday only (deploy/demo): "owner=...,cashier=...".
-		Demo: auth.ParseDemoUsers(os.Getenv("FRIDAY_DEMO_USERS")),
+		Demo:      auth.ParseDemoUsers(os.Getenv("FRIDAY_DEMO_USERS")),
+		StartApps: org.TradeApps["other"],
 	}
 	requireAuth := auth.RequireAuth(issuer)
 
@@ -221,7 +223,7 @@ func main() {
 	orgSettings := &org.Settings{Pool: pool, PublicURL: kernelPublicURL}
 	orgLogo := &org.Logo{Pool: pool, PublicURL: kernelPublicURL}
 	// Online shop (internal/shop): keys for owners, a public catalogue.
-	shopHandlers := &shop.Handlers{Pool: pool, Issuer: issuer, PublicURL: kernelPublicURL}
+	shopHandlers := &shop.Handlers{Pool: pool, Issuer: issuer, PublicURL: kernelPublicURL, Reaches: appsOn.Reaches}
 	for _, app := range apps {
 		switch app.Name {
 		case "inventory":
@@ -273,6 +275,8 @@ func main() {
 	mux.Handle("GET /orgs/apps", requireAuth(http.HandlerFunc(catalog.List)))
 	mux.Handle("POST /orgs/apps/{app}/install", requireAuth(catalog.SetInstalled(true)))
 	mux.Handle("DELETE /orgs/apps/{app}/install", requireAuth(catalog.SetInstalled(false)))
+	mux.Handle("GET /orgs/trade", requireAuth(http.HandlerFunc(catalog.Trade)))
+	mux.Handle("PUT /orgs/trade", requireAuth(http.HandlerFunc(catalog.SetTrade)))
 
 	members := &org.Members{Pool: pool}
 	mux.Handle("GET /orgs/members", requireAuth(http.HandlerFunc(members.List)))
@@ -421,7 +425,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("configure proxy for %s: %v", app.Name, err)
 		}
-		mux.Handle("/api/"+app.Name+"/", requireAuth(gateway.EnforceAccess(app.Name, proxy)))
+		mux.Handle("/api/"+app.Name+"/", requireAuth(gateway.RequireOn(app.Name, app.Label, appsOn.Reaches, gateway.EnforceAccess(app.Name, proxy))))
 		if app.Name == "invoicing" {
 			// Payment providers' webhooks (each checks its own signature or asks
 			// the provider) at this Friday's own address, on whatever domain:

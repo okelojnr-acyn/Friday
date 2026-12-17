@@ -81,6 +81,13 @@ func (p *People) MyPermissions(w http.ResponseWriter, r *http.Request) {
 	p.Pool.QueryRow(r.Context(),
 		`SELECT staff_id FROM core.memberships WHERE org_id = $1 AND user_id::text = $2`, c.OrgID, c.Subject,
 	).Scan(&staffID)
+	// The apps on for the business, so a screen hides work for an app
+	// that's off (a driver's deliveries when Fleets is off).
+	on, err := InstalledApps(r.Context(), p.Pool, c.OrgID)
+	if err != nil {
+		peopleError(w, http.StatusInternalServerError, "couldn't load the business's apps")
+		return
+	}
 	peopleJSON(w, http.StatusOK, map[string]any{
 		"role":      c.Role,
 		"perms":     orEmpty(c.Perms),
@@ -88,6 +95,7 @@ func (p *People) MyPermissions(w http.ResponseWriter, r *http.Request) {
 		"team_size": len(c.Team),
 		"staff_id":  staffID,
 		"rules":     access.All(c.Role, c.Perms),
+		"apps":      on,
 	})
 }
 

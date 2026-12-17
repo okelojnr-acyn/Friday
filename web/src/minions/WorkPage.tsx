@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "../lib/auth";
 import { api, ApiError } from "../lib/api";
 import { localDay } from "../lib/localTime";
-import { useMyPermissions } from "../lib/permissions";
+import { appOn, useMyPermissions } from "../lib/permissions";
 import { Button } from "../ui/Button";
 import { FieldWrap, Input, Select } from "../ui/Field";
 
@@ -14,9 +14,10 @@ const errorText = (err: unknown, fallback: string) => (err instanceof ApiError ?
  * warehouse (sales next). */
 export function WorkPage() {
   const me = useMyPermissions();
-  const driver = Boolean(me?.rules["deliveries.write"]);
-  const warehouse = Boolean(me?.rules["stock.write"]);
-  const sales = Boolean(me?.rules["crm.write"]);
+  // Only jobs whose app is on: no deliveries when Fleets is off.
+  const driver = Boolean(me?.rules["deliveries.write"]) && appOn(me, "fleets");
+  const warehouse = Boolean(me?.rules["stock.write"]) && appOn(me, "inventory");
+  const sales = Boolean(me?.rules["crm.write"]) && appOn(me, "crm");
   const jobs = [driver, warehouse, sales].filter(Boolean).length;
   return (
     <div className="page minions-page">

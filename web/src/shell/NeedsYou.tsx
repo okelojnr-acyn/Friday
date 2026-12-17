@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
+import { fetchCatalog } from "../lib/catalog";
 import { isoDay, readyToServe, type Booking, type Order } from "../lib/hospitality";
 
 interface Item {
@@ -13,8 +14,13 @@ type Row = { status?: string; [k: string]: unknown };
 
 /** A list an app may not have (not installed, older, or not this person's to
  * see): an empty list, never an error on the page. */
-const rows = <T = Row,>(path: string): Promise<T[]> =>
+const ask = <T = Row,>(path: string): Promise<T[]> =>
   api.get<T[]>(path).then((r) => (Array.isArray(r) ? r : []), () => []);
+
+/** Asks only apps the business has on ("/api/<app>/..."); all of them when
+ * the catalog can't be read. */
+const askOn = (on: Set<string> | null) => <T = Row,>(path: string): Promise<T[]> =>
+  on && !on.has(path.split("/")[2]) ? Promise.resolve([]) : ask<T>(path);
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -27,6 +33,8 @@ export function NeedsYou() {
   useEffect(() => {
     let live = true;
     const today = isoDay();
+    const on = fetchCatalog().then((c) => new Set(c.filter((a) => a.installed).map((a) => a.name)), () => null);
+    const rows = <T = Row,>(path: string): Promise<T[]> => on.then((set) => askOn(set)<T>(path));
     void Promise.all([
       rows("/api/minions/expense_claims?waiting=true"),
       rows("/api/minions/salary_advances?waiting=true"),
