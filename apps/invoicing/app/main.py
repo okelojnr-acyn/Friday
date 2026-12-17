@@ -27,7 +27,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import leases, pay_requests, sms, statements
+from . import doc_share, leases, pay_requests, sms, statements
 from .credit import _owed, _unpaid
 from .credit import customer_by_name, rebook_ref
 from .credit import router as credit_router
@@ -2141,6 +2141,8 @@ app.include_router(statements.router)
 app.include_router(statements.hooks)
 app.include_router(leases.hooks)
 app.include_router(sms.router)
+app.include_router(doc_share.router)
+app.include_router(doc_share.external_router)
 app.include_router(webhooks_router)
 app.include_router(external_router)
 app.include_router(etims_digitax.hooks)

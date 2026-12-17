@@ -97,3 +97,55 @@ func TestFirstSignInSetsTheBusinessZone(t *testing.T) {
 		t.Fatalf("owner's own zone: %q", mine)
 	}
 }
+
+// Apps read the business's look and tax details with its name and
+// currency, for documents its customers receive (a shared invoice).
+func TestInternalOrgCarriesBrandAndTax(t *testing.T) {
+	dsn := os.Getenv("KERNEL_TEST_DATABASE_URL")
+	if dsn == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KERNEL_TEST_DATABASE_URL must be set on CI")
+		}
+		t.Skip("KERNEL_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	var orgID string
+	if err := pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug, storefront, tax_profile) VALUES ('Duka', 'duka-' || gen_random_uuid(),
+		'{"store_name":"Duka Fresh","primary_color":"#0a7d3b"}', '{"tax_pin":"P051234567Q","receipt_address":"Moi Ave","receipt_phone":"+254700","receipt_footer":"Asante"}')
+		RETURNING id::text`).Scan(&orgID); err != nil {
+		t.Fatal(err)
+	}
+	p := &People{Pool: pool, InternalToken: "svc"}
+	get := func(token string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/internal/orgs/"+orgID+"/time-zone", nil)
+		r.SetPathValue("org_id", orgID)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		p.OrgTimeZone(w, r)
+		return w
+	}
+	if w := get("nope"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("without the service token: %d", w.Code)
+	}
+	body := get("svc").Body.String()
+	for _, want := range []string{`"store_name":"Duka Fresh"`, `"primary_color":"#0a7d3b"`, `"tax_pin":"P051234567Q"`, `"address":"Moi Ave"`, `"footer":"Asante"`, `"name":"Duka"`} {
+		if !bytes.Contains([]byte(body), []byte(want)) {
+			t.Fatalf("missing %s in %s", want, body)
+		}
+	}
+	if bytes.Contains([]byte(body), []byte("logo_sha")) {
+		t.Fatal("logo_sha without an uploaded logo")
+	}
+	pool.Exec(ctx, `INSERT INTO core.org_logos (org_id, content_type, data, sha) VALUES ($1, 'image/png', '\x89', 'abc')`, orgID)
+	if body := get("svc").Body.String(); !bytes.Contains([]byte(body), []byte(`"logo_sha":"abc"`)) {
+		t.Fatalf("uploaded logo: %s", body)
+	}
+}
