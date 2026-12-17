@@ -55,7 +55,7 @@ func (h *Handlers) verifyState(raw, provider string) (orgID string, err error) {
 	claims := &oauthStateClaims{}
 	_, err = jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (interface{}, error) {
 		return []byte(h.JWTSecret), nil
-	})
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 	if err != nil {
 		return "", err
 	}
