@@ -7,7 +7,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from friday_common.integrations import AfricasTalkingProvider, TalkSasaProvider
+from friday_common.integrations import AfricasTalkingProvider, FridayHostSmsProvider, TalkSasaProvider
 from friday_common.integrations.africastalking import fit_sms
 from friday_common.phone import e164
 
@@ -139,6 +139,44 @@ async def test_the_connected_provider_sends_and_talk_sasa_wins_when_both_are(mon
     assert ts["provider"] == "talksasa" and isinstance(sms.provider(ts), TalkSasaProvider)
     del stored["africastalking"]
     assert (await sms.sms_config("o"))["provider"] == "talksasa"
+
+
+async def test_friday_host_sms_is_used_only_without_the_business_own_account(monkeypatch):
+    stored = {"fridayhost_sms": {"api_key": "fhk_x", "base_url": "https://api.test"}}
+
+    async def integration(org_id, provider):
+        return stored.get(provider, {})
+
+    monkeypatch.setattr(sms, "get_integration_config", integration)
+    fh = await sms.sms_config("o")
+    assert fh["provider"] == "fridayhost_sms" and isinstance(sms.provider(fh), FridayHostSmsProvider)
+    stored["africastalking"] = {"username": "duka", "api_key": "k"}
+    assert (await sms.sms_config("o"))["provider"] == "africastalking", "their own account comes first"
+
+
+async def test_friday_host_sms_posts_with_its_key_and_says_when_credits_ran_out():
+    seen = []
+
+    def handler(req: httpx.Request):
+        seen.append(req)
+        return httpx.Response(200, json={"parts": 2, "charged_micros": 15400, "balance_micros": 1})
+
+    out = await FridayHostSmsProvider(
+        {"api_key": "fhk_x", "base_url": "https://api.test/"}, transport=httpx.MockTransport(handler)
+    ).send("+254712345678", "hello")
+    req = seen[0]
+    assert str(req.url) == "https://api.test/messaging/sms" and req.headers["Authorization"] == "Bearer fhk_x"
+    assert json.loads(req.content) == {"to": "+254712345678", "message": "hello"}
+    assert out["status"] == "sent" and out["cost"] == "2 part(s)"
+
+    broke = httpx.MockTransport(lambda r: httpx.Response(402, json={"error": "not enough credits"}))
+    with pytest.raises(RuntimeError, match="credits ran out"):
+        await FridayHostSmsProvider({"api_key": "k"}, transport=broke).send("+254712345678", "x")
+    calls = []
+    down = httpx.MockTransport(lambda r: calls.append(r) or httpx.Response(502, json={"error": "provider down"}))
+    with pytest.raises(RuntimeError, match="provider down"):
+        await FridayHostSmsProvider({"api_key": "k"}, transport=down).send("+254712345678", "x")
+    assert len(calls) == 1, "no retry: a timed-out send may have gone out"
 
 
 @pytest.fixture
