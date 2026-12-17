@@ -1,6 +1,7 @@
 import { SupplierPage } from "./shell/SupplierPage";
 import { PaidPage } from "./shell/PaidPage";
 import { PayUsdcPage } from "./shell/PayUsdcPage";
+import { InvoiceViewPage } from "./shell/InvoiceViewPage";
 import { AccountPage } from "./shell/AccountPage";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { AuthProvider } from "./lib/auth";
@@ -60,6 +61,7 @@ export default function App() {
         <Route path="/supplier" element={<SupplierPage />} />
         <Route path="/paid" element={<PaidPage />} />
         <Route path="/pay/usdc" element={<PayUsdcPage />} />
+        <Route path="/invoice" element={<InvoiceViewPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/join" element={<AcceptInvitePage />} />

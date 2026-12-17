@@ -89,9 +89,25 @@ func (p *People) OrgTimeZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var tz, name, currency string
-	if err := p.Pool.QueryRow(r.Context(), `SELECT time_zone, name, currency FROM core.orgs WHERE id::text = $1`, r.PathValue("org_id")).Scan(&tz, &name, &currency); err != nil {
+	var sfRaw, taxRaw []byte
+	var logoSHA *string
+	if err := p.Pool.QueryRow(r.Context(), `SELECT o.time_zone, o.name, o.currency, o.storefront, o.tax_profile,
+		(SELECT l.sha FROM core.org_logos l WHERE l.org_id = o.id)
+		FROM core.orgs o WHERE o.id::text = $1`, r.PathValue("org_id")).Scan(&tz, &name, &currency, &sfRaw, &taxRaw, &logoSHA); err != nil {
 		peopleError(w, http.StatusNotFound, "organisation not found")
 		return
 	}
-	peopleJSON(w, http.StatusOK, map[string]string{"time_zone": tz, "name": name, "currency": currency})
+	// The business's look and tax details, for documents its customers
+	// receive (invoicing's shared invoice): what the printed invoice shows.
+	var sf Storefront
+	json.Unmarshal(sfRaw, &sf)
+	tax := DefaultTaxProfile()
+	json.Unmarshal(taxRaw, &tax)
+	out := map[string]string{"time_zone": tz, "name": name, "currency": currency,
+		"store_name": sf.StoreName, "logo_url": sf.LogoURL, "primary_color": sf.Primary,
+		"tax_pin": tax.TaxPIN, "address": tax.ReceiptAddress, "phone": tax.ReceiptPhone, "footer": tax.ReceiptFooter}
+	if logoSHA != nil {
+		out["logo_sha"] = *logoSHA
+	}
+	peopleJSON(w, http.StatusOK, out)
 }

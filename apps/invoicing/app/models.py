@@ -96,6 +96,8 @@ class Invoice(Base):
     pay_request_provider: Mapped[str] = mapped_column(Text, nullable=False, default="")
     pay_request_ref: Mapped[str] = mapped_column(Text, nullable=False, default="")
     pay_request_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The customer link's token (app/doc_share.py); None until shared.
+    share_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     pay_request_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     # "" means this invoice isn't a recurring template. A non-empty value
     # makes generate_recurring_invoices (see main.py) clone this invoice's
