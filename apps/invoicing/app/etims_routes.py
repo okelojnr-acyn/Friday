@@ -60,11 +60,17 @@ def is_credit_note(inv: Invoice) -> bool:
 def _in_scope():
     """Documents KRA expects an eTIMS invoice for: issued invoices and
     till sales (a till sale later returned is still a sale), not drafts,
-    quotes or unpaid gateway checkouts."""
+    quotes or unpaid gateway checkouts. Never trial sample data."""
     return and_(
         Invoice.kind == "invoice",
+        Invoice.etims_status != "sample",
         or_(Invoice.status.in_(("sent", "paid")), and_(Invoice.status == "void", Invoice.source == "pos")),
     )
+
+
+def _refuse_sample(inv: Invoice) -> None:
+    if inv.etims_status == "sample":
+        raise HTTPException(409, "this is sample data; it is never filed with KRA")
 
 
 def _inclusive(inv: Invoice) -> bool:
@@ -368,6 +374,7 @@ async def record_filed(
 ):
     """Filed by hand in the eTIMS portal: keep the invoice number KRA gave."""
     inv = await _owned(session, principal, invoice_id)
+    _refuse_sample(inv)
     if inv.etims_status == "submitted" and inv.etims_via not in ("", "manual"):
         raise HTTPException(409, "this one was sent to KRA by Friday; its number came from KRA")
     if inv.etims_status == "pending":
@@ -391,6 +398,7 @@ async def undo_filed(
 ):
     """Undo a number recorded by mistake (manual filings only)."""
     inv = await _owned(session, principal, invoice_id)
+    _refuse_sample(inv)
     if inv.etims_via not in ("", "manual"):
         raise HTTPException(409, "sent to KRA by Friday; correct it with a credit note instead")
     inv.etims_status = "unfiled"
@@ -418,6 +426,7 @@ async def set_buyer(
     """A business customer comes back for an invoice with their PIN on it:
     add it before the sale is filed."""
     inv = await _owned(session, principal, invoice_id)
+    _refuse_sample(inv)
     if inv.etims_status in ("submitted", "pending"):
         raise HTTPException(409, "already filed with KRA; issue a credit note and a new invoice to change the buyer")
     pin = normalize_pin(body.pin)
