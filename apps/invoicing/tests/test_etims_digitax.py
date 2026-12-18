@@ -213,3 +213,22 @@ async def test_a_refusal_is_failed_with_the_reason_and_retried_with_the_same_num
     # Fixed and sent again: DigiTax allows a failed number to be reused.
     assert (await client.post(f"/etims/invoices/{made['id']}/retry")).json()["status"] == "pending"
     assert [b["trader_invoice_number"] for _, b in digitax.posts].count(made["number"]) == 3
+
+
+async def test_a_sample_sale_is_never_filed(client, admin, digitax):
+    """Trial sample data (kernel sampledata marks it 'sample'): no sweep,
+    retry or hand-filing reaches KRA with it."""
+    from sqlalchemy import text
+
+    from friday_common.db import make_engine
+    from friday_common.settings import get_settings
+
+    made = (await client.post("/pos/sales", json=sale(method="cash"))).json()
+    async with make_engine().begin() as conn:
+        await conn.execute(text("SELECT set_config('app.current_org_id', :o, true)"), {"o": made["org_id"]})
+        await conn.execute(text(f'UPDATE "{get_settings().db_schema}".invoices SET etims_status = \'sample\' WHERE id = :id'), {"id": made["id"]})
+    assert (await client.post("/etims/send")).json()["sent"] == 0 and digitax.posts == []
+    assert made["number"] not in await rows(client)
+    for path, body in [("retry", None), ("filed", {"etims_invoice_no": "x"}), ("unfile", None)]:
+        assert (await client.post(f"/etims/invoices/{made['id']}/{path}", json=body)).status_code == 409, path
+    assert digitax.posts == []
