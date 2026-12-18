@@ -3593,6 +3593,36 @@
   background: var(--accent, #e07a2f);
   color: #fff;
 }
+.sample-banner-btn {
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 4px 2px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sample-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-bottom: 20px;
+}
+.sample-card > div {
+  flex: 1 1 280px;
+}
+.sample-card-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.sample-card-text {
+  margin: 0;
+  color: var(--text-muted, inherit);
+  font-size: 14px;
+}
 
 /* Web3 (Treasury, Market): laid out like MetaMask and Flow's own app, in
  * Flow's colours. Navy #173766 and blue #2769b7 are Flow Business's
