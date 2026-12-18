@@ -5,6 +5,7 @@ import type { AppCatalogEntry } from "../lib/types";
 import { ApiError } from "../lib/api";
 import { useMyPermissions } from "../lib/permissions";
 import { AppTile, APP_ICONS } from "../ui/AppTile";
+import { SampleDataCard } from "./SampleData";
 
 // An app's tile shows when the person can open it at all (plan 12.7).
 const OPEN_RULES: Record<string, string[]> = {
@@ -38,6 +39,7 @@ export function DashboardPage() {
   return (
     <div className="page home">
       <h1 className="page-title">Your apps</h1>
+      <SampleDataCard />
       {shown.length === 0 ? (
         <div className="empty-state">
           No apps yet. Add one from <Link to="/apps">Apps & integrations</Link>.

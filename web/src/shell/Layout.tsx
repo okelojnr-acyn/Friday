@@ -9,6 +9,7 @@ import { ConnectionBanner, useReconnects } from "../ui/ConnectionBanner";
 import { Toaster } from "../ui/feedback";
 import { TopBar } from "../ui/TopBar";
 import { PageErrorBoundary } from "../ui/PageErrorBoundary";
+import { SampleDataBanner } from "./SampleData";
 
 const STAFF_ROLES = ["member", "team_leader"];
 
@@ -38,6 +39,7 @@ function Layout() {
   return (
     <div>
       <DemoBanner />
+      <SampleDataBanner />
       <TopBar email={session.email} role={session.role} onLogout={logout} />
       <ConnectionBanner />
       <PageErrorBoundary key={reconnects}>

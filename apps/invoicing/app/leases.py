@@ -153,6 +153,9 @@ async def recurring_due(body: dict, session: AsyncSession = Depends(get_session)
     if template is None or str(template.org_id) != org_id or not template.recurring_interval or template.next_recurrence_at is None:
         await session.commit()
         return
+    if template.etims_status == "sample":  # trial sample data never bills again (kernel sampledata)
+        await session.commit()
+        return
     now = datetime.now(UTC)
     if template.next_recurrence_at <= now:
         await bill_next(session, template, now)
