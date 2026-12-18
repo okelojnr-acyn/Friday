@@ -232,3 +232,43 @@ async def test_a_sample_sale_is_never_filed(client, admin, digitax):
     for path, body in [("retry", None), ("filed", {"etims_invoice_no": "x"}), ("unfile", None)]:
         assert (await client.post(f"/etims/invoices/{made['id']}/{path}", json=body)).status_code == 409, path
     assert digitax.posts == []
+
+
+async def test_two_sends_at_once_file_a_sale_with_kra_once(client, admin, monkeypatch):
+    """Direct to KRA (OSCU): a double click on Send, or two admins, must not
+    file the sale twice, nor mark a filed sale failed because KRA refused
+    the second copy (which invites filing it again in the portal)."""
+    import asyncio
+
+    from friday_common.etims import EtimsError
+
+    monkeypatch.setenv("ETIMS_AUTOMATION", "1")
+    cfg = {**CFG, "mode": "oscu", "cmc_key": "cmc"}
+
+    async def get_cfg(org_id):
+        return cfg
+
+    for mod in (etims_routes, invoicing_main):
+        monkeypatch.setattr(mod, "get_etims_config", get_cfg)
+    filed: list[int] = []
+
+    class FakeKra:
+        async def save_sale(self, body):
+            await asyncio.sleep(0.3)  # both sends are in flight at once
+            if body["invcNo"] in filed:
+                raise EtimsError("924", "invoice number already exists")
+            filed.append(body["invcNo"])
+            return {"curRcptNo": 7, "totRcptNo": 7, "rcptSign": "SIGN", "intrlData": "I", "sdcDateTime": "20261218120000"}
+
+    monkeypatch.setattr(etims_routes, "EtimsConfig", type("C", (), {"from_kernel": staticmethod(lambda c: c)}))
+    monkeypatch.setattr(etims_routes, "OscuClient", lambda conf: FakeKra())
+
+    made = (await client.post("/pos/sales", json=sale(method="cash"))).json()
+    a, b = await asyncio.gather(client.post("/etims/send"), client.post("/etims/send"))
+    assert a.status_code == b.status_code == 200, (a.text, b.text)
+    assert len(filed) == 1
+    assert a.json()["sent"] + b.json()["sent"] == 1 and a.json()["failed"] + b.json()["failed"] == 0
+    row = (await rows(client))[made["number"]]
+    assert row["status"] == "submitted"
+    # A later send finds nothing to do.
+    assert (await client.post("/etims/send")).json() == {"sent": 0, "failed": 0} and len(filed) == 1

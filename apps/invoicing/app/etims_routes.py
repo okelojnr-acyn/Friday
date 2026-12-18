@@ -545,17 +545,32 @@ async def _next_trader_no(session: AsyncSession, org: uuid.UUID) -> int:
 async def send_unfiled(session: AsyncSession, org: uuid.UUID, cfg: dict, client: OscuClient, limit: int = 50) -> dict:
     """Sends unfiled sales (oldest first) and then credit notes to KRA,
     recording what KRA answers. A sale KRA refuses is marked failed with
-    KRA's message and tried again on the next run (attempts counts)."""
+    KRA's message and tried again on the next run (attempts counts).
+    Each sale is claimed first, so two sends at once (a double click, two
+    admins) never file it twice or mark a filed sale failed."""
+    from .etims_digitax import _claim  # it imports this module
+
+    now = datetime.now(UTC)
     invs = (
         await session.execute(
             select(Invoice)
-            .where(Invoice.org_id == org, _in_scope(), Invoice.etims_status.in_(("unfiled", "failed")))
+            .where(
+                Invoice.org_id == org,
+                _in_scope(),
+                Invoice.etims_status.in_(("unfiled", "failed")),
+                or_(Invoice.etims_next_attempt_at.is_(None), Invoice.etims_next_attempt_at <= now),
+            )
             .order_by(func.coalesce(Invoice.issued_at, Invoice.created_at))
             .limit(limit)
         )
     ).scalars().all()
     sent = failed = 0
     for inv in invs:
+        if not await _claim(session, inv.id, now):
+            continue
+        await session.refresh(inv)
+        if inv.etims_status not in ("unfiled", "failed"):
+            continue  # filed by the other send meanwhile
         await session.refresh(inv, attribute_names=["lines", "payments"])
         credit_of = 0
         if is_credit_note(inv):
@@ -585,6 +600,7 @@ async def send_unfiled(session: AsyncSession, org: uuid.UUID, cfg: dict, client:
             inv.etims_filed_by = "eTIMS (automatic)"
             inv.etims_error = ""
             sent += 1
+        inv.etims_next_attempt_at = None
         await session.commit()
     return {"sent": sent, "failed": failed}
 
