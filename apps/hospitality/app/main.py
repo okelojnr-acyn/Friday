@@ -42,7 +42,7 @@ from friday_common import (
     set_org_context,
 )
 from friday_common.access import Scope, require
-from friday_common.clock import business_tz, local_date
+from friday_common.clock import business_currency, business_tz, local_date
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1295,9 +1295,11 @@ async def bill_paid(body: dict, session: AsyncSession = Depends(get_session)):
         o = await session.get(Order, ref, with_for_update=True)
         if o is not None and str(o.org_id) == org_id and o.status == "open":
             o.status, o.invoice_number, o.closed_at = "paid", number, now
-            if o.web_pay == "online":  # paid on the website: now it's cooked
+            if o.web_pay == "online":  # paid on the website: now it's cooked, and staff hear of it
                 for ln in _live((await _lines(session, [o.id]))[o.id]):
                     ln.sent_at = ln.sent_at or now
+                if o.web_notice:
+                    await publish_event("hospitality.food_order.placed", org_id, o.web_notice, session=session)
             await _use_ingredients(session, org_id, number, (await _lines(session, [o.id]))[o.id], p.get("location_id"))
             # The waiter who took the order gets the sale in Minions (staff sales, targets).
             await publish_event(
@@ -1522,8 +1524,22 @@ async def place_food_order(body: FoodOrderIn, principal: Principal = Depends(sho
             ln.sent_at = ln.sent_at or now
         session.add(ln)
         lines.append(ln)
+    out = _web_out(o, lines)
+    o.web_notice = {
+        # Everyone who may work Hospitality's orders, in this business only
+        # (kernel inbox.Recipients); Guss relays it if it may read Hospitality.
+        "to_can": "hospitality.write",
+        "order_id": str(o.id), "number": out["number"],
+        "from_name": body.name.strip(),
+        "note": " ".join(x for x in (body.phone.strip(), body.address.strip() if body.fulfilment == "delivery" else "") if x),
+        "description": ", ".join(f"{ln.quantity} × {ln.name}" for ln in lines)[:300],
+        "amount_cents": out["total_cents"], "currency": await business_currency(str(o.org_id)),
+        "method": body.fulfilment, "status": body.pay,
+    }
+    if body.pay == "collection":
+        await publish_event("hospitality.food_order.placed", str(o.org_id), o.web_notice, session=session)
     await session.commit()
-    return {**_web_out(o, lines), "token": token}
+    return {**out, "token": token}
 
 
 @shop.get("/food-orders/{order_id}")

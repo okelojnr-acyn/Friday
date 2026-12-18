@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -164,3 +165,89 @@ func TestInboxDeliverListRead(t *testing.T) {
 }
 
 func jsonInt(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+// A website food order (Hospitality) tells everyone whose role and jobs let
+// them work its orders (ToCan "hospitality.write"), in this business only.
+func TestNoticeToEveryoneAllowedAnApp(t *testing.T) {
+	dsn := os.Getenv("KERNEL_TEST_DATABASE_URL")
+	if dsn == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KERNEL_TEST_DATABASE_URL must be set on CI")
+		}
+		t.Skip("KERNEL_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	newOrg := func() string {
+		var id string
+		if err := pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug) VALUES ('Mama', 'mama-' || gen_random_uuid()) RETURNING id::text`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	org, other := newOrg(), newOrg()
+	join := func(org, user, role string, perms ...string) {
+		if _, err := pool.Exec(ctx, `INSERT INTO core.memberships (org_id, user_id, role, perms) VALUES ($1, $2, $3, coalesce($4, '{}'::text[]))`, org, user, role, perms); err != nil {
+			t.Fatal(err)
+		}
+	}
+	person := func(role string, perms ...string) string {
+		var id string
+		if err := pool.QueryRow(ctx, `INSERT INTO core.users (email) VALUES (gen_random_uuid() || '@x.test') RETURNING id::text`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		join(org, id, role, perms...)
+		return id
+	}
+	owner, admin, manager, lead := person("owner"), person("admin"), person("branch_manager"), person("team_leader")
+	waiter, storeman, viewer := person("member", "service"), person("member", "warehouse"), person("viewer")
+	join(other, owner, "owner") // the owner runs a second business too
+
+	n := Notice{ToCan: "hospitality.write", FromName: "Akinyi", Note: "0712345678", Description: "2 × Chapati", AmountCents: 14000,
+		Currency: "KES", Method: "pickup", Status: "collection"}
+	to, err := Recipients(ctx, pool, org, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{owner, admin, manager, lead, waiter}
+	slices.Sort(to)
+	slices.Sort(want)
+	if !slices.Equal(to, want) {
+		t.Fatalf("recipients %v, want owner, admin, manager, team leader and the waiter (not %s, %s)", to, storeman, viewer)
+	}
+	payload, _ := json.Marshal(n)
+	in := &Inbox{Pool: pool}
+	if err := in.Deliver(ctx, "food-1", org, "hospitality.food_order.placed", payload); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{}
+	rows, _ := pool.Query(ctx, `SELECT user_id::text, link, body FROM core.notifications WHERE event_id = 'food-1' AND org_id::text = $1`, org)
+	for rows.Next() {
+		var u, link, body string
+		rows.Scan(&u, &link, &body)
+		links[u] = link
+		if body != "Akinyi 0712345678 · 2 × Chapati · KES 140 · pickup · pay at collection" {
+			t.Fatalf("body %q", body)
+		}
+	}
+	rows.Close()
+	if len(links) != 5 || links[owner] != "/hospitality" || links[manager] != "/hospitality" || links[waiter] != "/pos.html" {
+		t.Fatalf("links %v", links)
+	}
+	var elsewhere int
+	pool.QueryRow(ctx, `SELECT count(*) FROM core.notifications WHERE event_id = 'food-1' AND org_id::text = $1`, other).Scan(&elsewhere)
+	if elsewhere != 0 {
+		t.Fatal("the owner's other business got this business's order")
+	}
+	// An unknown rule names nobody new.
+	if to, _ := Recipients(ctx, pool, org, Notice{ToCan: "no.such.rule"}); len(to) != 0 {
+		t.Fatalf("unknown rule: %v", to)
+	}
+}

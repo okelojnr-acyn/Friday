@@ -9,27 +9,61 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/acyn-innovation/friday/kernel/internal/access"
 	"github.com/acyn-innovation/friday/kernel/internal/auth"
 )
 
+// Recipients: the people a notice names, plus (ToCan) every member of the
+// business the rule lets in. Only this business's members, never anyone
+// else's: a person in two businesses hears about each from its own.
+func Recipients(ctx context.Context, pool *pgxpool.Pool, orgID string, n Notice) ([]string, error) {
+	ids := slices.Clone(n.ToUserIDs)
+	if _, known := access.Rules[n.ToCan]; n.ToCan == "" || !known {
+		return ids, nil
+	}
+	rows, err := pool.Query(ctx, `SELECT user_id::text, role, perms FROM core.memberships WHERE org_id::text = $1 ORDER BY created_at`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, role string
+		var perms []string
+		if err := rows.Scan(&id, &role, &perms); err != nil {
+			return nil, err
+		}
+		// shortcut: a "loc" scope counts as allowed anywhere; narrow by the event's location when a ToCan rule has one.
+		if access.Scope(n.ToCan, role, perms) != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, rows.Err()
+}
+
 // Notice is what an event names: who to tell and the facts to say.
 type Notice struct {
-	ToUserIDs     []string `json:"to_user_ids"`
-	Kind          string   `json:"kind"` // approval.needed: expense_claim, salary_advance, time_off, spend_request or trip
-	FromName      string   `json:"from_name"`
-	AmountCents   int64    `json:"amount_cents"`
-	Currency      string   `json:"currency"`
-	Description   string   `json:"description"`
-	Status        string   `json:"status"`
-	Note          string   `json:"note"`
-	DecidedByName string   `json:"decided_by_name"`
-	Method        string   `json:"method"`
+	ToUserIDs []string `json:"to_user_ids"`
+	// ToCan: everyone in the business whose role and jobs grant this
+	// access rule (rules.json, e.g. "hospitality.write"), for news about
+	// the business rather than one person. Resolved here, so apps never
+	// need to know who holds which role.
+	ToCan         string `json:"to_can"`
+	Kind          string `json:"kind"` // approval.needed: expense_claim, salary_advance, time_off, spend_request or trip
+	FromName      string `json:"from_name"`
+	AmountCents   int64  `json:"amount_cents"`
+	Currency      string `json:"currency"`
+	Description   string `json:"description"`
+	Status        string `json:"status"`
+	Note          string `json:"note"`
+	DecidedByName string `json:"decided_by_name"`
+	Method        string `json:"method"`
 	// Tasks (projects.task.*).
 	Task         string `json:"task"`
 	AssigneeName string `json:"assignee_name"`
@@ -170,6 +204,14 @@ func Compose(typ string, n Notice, loc *time.Location) (Message, bool) {
 				"/minions/team", "/projects/task"}, true
 		}
 		return Message{"A task is overdue", n.Task + ", given to " + n.AssigneeName, "/minions/", "/projects/task"}, true
+	// A food order from the website (Hospitality): staff charge open bills
+	// at the till; desk roles see it under Hospitality.
+	case "hospitality.food_order.placed":
+		how := map[string]string{"pickup": "pickup", "delivery": "delivery"}[n.Method]
+		paid := map[string]string{"online": "paid online", "collection": "pay at collection"}[n.Status]
+		body := strings.Join(slices.DeleteFunc([]string{n.FromName + " " + strings.TrimSpace(n.Note), what, amount, how, paid},
+			func(s string) bool { return strings.TrimSpace(s) == "" }), " · ")
+		return Message{"New online order", body, "/pos.html", "/hospitality"}, true
 	case "minions.expense_claim.paid":
 		how := map[string]string{"mpesa": " by M-Pesa", "bank": " by bank transfer", "cash": " in cash", "crypto": " to your wallet", "paystack": " through Paystack"}[n.Method]
 		return Message{"Your claim was paid", fmt.Sprintf("%s (%s)%s.", what, amount, how),
@@ -202,8 +244,12 @@ type Inbox struct {
 // event (a retried delivery adds nothing). Unknown events are skipped.
 func (in *Inbox) Deliver(ctx context.Context, eventID, orgID, typ string, payload []byte) error {
 	var n Notice
-	if json.Unmarshal(payload, &n) != nil || len(n.ToUserIDs) == 0 {
+	if json.Unmarshal(payload, &n) != nil {
 		return nil
+	}
+	to, err := Recipients(ctx, in.Pool, orgID, n)
+	if err != nil || len(to) == 0 {
+		return err
 	}
 	var tz string
 	_ = in.Pool.QueryRow(ctx, `SELECT time_zone FROM core.orgs WHERE id::text = $1`, orgID).Scan(&tz)
@@ -211,13 +257,13 @@ func (in *Inbox) Deliver(ctx context.Context, eventID, orgID, typ string, payloa
 	if !ok {
 		return nil
 	}
-	_, err := in.Pool.Exec(ctx, `
+	_, err = in.Pool.Exec(ctx, `
 		INSERT INTO core.notifications (org_id, user_id, event_id, kind, title, body, link)
 		SELECT m.org_id, m.user_id, $3, $4, $5, $6,
 		       CASE WHEN m.role IN ('owner', 'admin', 'branch_manager', 'viewer') THEN $8 ELSE $7 END
 		FROM core.memberships m WHERE m.org_id::text = $1 AND m.user_id::text = ANY($2)
 		ON CONFLICT (event_id, user_id) DO NOTHING`,
-		orgID, n.ToUserIDs, eventID, typ, m.Title, m.Body, m.StaffPath, m.DeskPath)
+		orgID, to, eventID, typ, m.Title, m.Body, m.StaffPath, m.DeskPath)
 	return err
 }
 

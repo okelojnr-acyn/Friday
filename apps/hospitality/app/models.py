@@ -117,6 +117,7 @@ class Order(Base):
     # Ordered on the website: "online" (Paystack) or "collection"; "" for staff orders.
     web_pay: Mapped[str] = mapped_column(Text, nullable=False, default="")
     web_token_hash: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    web_notice: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
 
 class OrderLine(Base):
