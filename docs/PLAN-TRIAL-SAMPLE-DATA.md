@@ -72,6 +72,11 @@ and it has to work properly, without the last demo's problems.
 1. Friday PR: `core.sample_rows`, seed and remove for shops (the old seed's
    data), and the guards on eTIMS, SMS and email. This needs the owner's
    Update.
+   **Built 2026-12-18** (kernel `internal/sampledata`): rows are found generically
+   (every app table with an org_id, before the seed and after its events are
+   delivered), so no app needed a delete endpoint. Guards: refuses while eTIMS
+   is on or any invoice exists; sample invoices get `etims_status = 'sample'`,
+   which no eTIMS path files; sales are cash and customers have no email or phone.
 2. Friday PR: restaurant and landlord seeds.
 3. Friday web PR: the Home card and the banner. It hides when the API
    answers 404, so it works on an older kernel.

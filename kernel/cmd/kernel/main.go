@@ -26,6 +26,7 @@ import (
 	"github.com/acyn-innovation/friday/kernel/internal/orgexport"
 	"github.com/acyn-innovation/friday/kernel/internal/push"
 	"github.com/acyn-innovation/friday/kernel/internal/registry"
+	"github.com/acyn-innovation/friday/kernel/internal/sampledata"
 	"github.com/acyn-innovation/friday/kernel/internal/shop"
 )
 
@@ -384,6 +385,18 @@ func main() {
 			}
 			return c.OrgID, c.Role, c.Via, true
 		})))
+	// Trial sample data (docs/PLAN-TRIAL-SAMPLE-DATA.md): the seed calls this kernel as the owner.
+	samples := &sampledata.Handler{Pool: pool, Seed: sampledata.ShopSeeder("http://127.0.0.1:" + envOr("PORT", "8080")),
+		Claims: func(r *http.Request) (string, string, string, bool) {
+			c, ok := auth.FromContext(r.Context())
+			if !ok {
+				return "", "", "", false
+			}
+			return c.OrgID, c.Role, c.Via, true
+		}}
+	mux.Handle("GET /orgs/sample-data", requireAuth(http.HandlerFunc(samples.Status)))
+	mux.Handle("POST /orgs/sample-data", requireAuth(http.HandlerFunc(samples.Create)))
+	mux.Handle("DELETE /orgs/sample-data", requireAuth(http.HandlerFunc(samples.Delete)))
 	// Plan 2.4: read a customer's old database for the import screen.
 	mux.Handle("POST /orgs/import/source", requireAuth(&importsource.Handler{
 		AllowPrivate: os.Getenv("FRIDAY_IMPORT_ALLOW_PRIVATE") == "true",
