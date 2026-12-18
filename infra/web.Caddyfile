@@ -6,12 +6,17 @@
 	# invite tokens in URLs don't leak to other sites in Referer.
 	header {
 		X-Frame-Options DENY
-		Content-Security-Policy "frame-ancestors 'none'"
-		# Report-only first (security plan M6): watch the console for what it would block, then enforce.
-		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://js.stripe.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https: wss:; frame-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
 	}
+	# Security plan M6: the script policy is enforced (no violations on the
+	# main screens in Chrome, 2026-12-18). The till stays report-only until
+	# a till sale is checked in Chrome: a blocked till stops sales.
+	@till path /pos*
+	@notTill not path /pos*
+	header @notTill Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://js.stripe.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https: wss:; frame-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+	header @till Content-Security-Policy "frame-ancestors 'none'"
+	header @till Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://js.stripe.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https: wss:; frame-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
 	@config path /config.js
 	header @config Cache-Control "no-store"
 	try_files {path} /index.html
