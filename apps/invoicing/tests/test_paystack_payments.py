@@ -666,3 +666,41 @@ async def test_a_hospitality_bill_paid_by_mpesa_prompt_closes_when_paystack_says
     for _ in range(2):
         assert (await client.get(f"/pos/sales/{invoice_id}/status")).json()["status"] == "paid"
     assert len(await announced()) == 1
+
+
+async def test_a_website_food_order_paid_online_closes_its_hospitality_bill(client, principal, as_principal, paystack, monkeypatch):
+    """docs/PLAN-ONLINE-FOOD-ORDERS.md: the kernel sends Hospitality's order
+    with its bill_ref; once Paystack confirms, the sale says bill.paid with
+    that ref (Hospitality closes it and sends it to the kitchen) and never
+    poses as an Inventory shop order."""
+    from friday_common import Principal
+
+    async def no_vat(org_id):
+        return {"vat_registered": False}
+
+    events = []
+
+    async def capture(event_type, org_id, payload, **kw):
+        events.append((event_type, payload))
+
+    monkeypatch.setattr("app.main.get_etims_config", no_vat)
+    monkeypatch.setattr("app.events.publish_event", capture)
+    order_id = "21111111-2222-3333-4444-555555555555"
+    body = {
+        "order_id": order_id, "number": "A1B2C3D4", "total_cents": 14000, "currency": "KES", "email": "",
+        "fallback_email": "owner@duka.test", "bill_ref": f"hospitality:order:{order_id}",
+        "lines": [{"name": "Chapati + Egg", "quantity": 2, "unit_price_cents": 7000, "tax_code": "B"}],
+    }
+    as_principal(Principal(user_id="shop:k1", org_id=principal.org_id, role="shop", email="", via="shop"))
+    assert (await client.post("/shop/checkout", json={**body, "bill_ref": "properties:lease:x"})).status_code == 422
+    r = await client.post("/shop/checkout", json=body)
+    assert r.status_code == 201, r.text
+
+    reference = paystack["started"][-1][2]["reference"]
+    paystack["verified"][reference] = {"status": "success", "amount": 14000, "currency": "KES", "channel": "mobile_money"}
+    raw, headers = _signed({"event": "charge.success", "data": {"reference": reference}})
+    assert (await client.post("/external/webhooks/paystack", content=raw, headers=headers)).status_code == 200
+    sale = [p for t, p in events if t == "invoicing.pos_sale.recorded"]
+    assert sale and "shop_order_id" not in sale[0] and sale[0]["bill_ref"] == body["bill_ref"]
+    paid = [p for t, p in events if t == "invoicing.bill.paid"]
+    assert paid == [{"bill_ref": body["bill_ref"], "invoice_number": "WEB-A1B2C3D4", "amount_cents": 14000, "location_id": None}]

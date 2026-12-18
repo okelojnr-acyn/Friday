@@ -57,7 +57,8 @@ async def publish_pos_sale_recorded(org_id: str, inv: Invoice, charged_cents: in
             # The till's location: Inventory takes the stock from there.
             "location_id": str(inv.location_id) if inv.location_id else None,
             # An online shop order (source "shop"): Inventory marks it paid.
-            **({"shop_order_id": inv.source_ref} if getattr(inv, "source", "") == "shop" else {}),
+            # (A website food order has a bill_ref instead: Hospitality's, not Inventory's.)
+            **({"shop_order_id": inv.source_ref} if getattr(inv, "source", "") == "shop" and not getattr(inv, "bill_ref", "") else {}),
             # A Hospitality bill: Minions credits its waiter (hospitality.order.served), not the cashier.
             **({"bill_ref": inv.bill_ref} if getattr(inv, "bill_ref", "") else {}),
             "lines": [

@@ -21,8 +21,11 @@ on website", which rooms are free, and stay requests from the site.
 """
 
 import hashlib
+import hmac
+import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -516,30 +519,34 @@ async def add_line(
     """A dish on the bill at today's menu price. It reaches the kitchen on Send."""
     o = await _open_order(session, principal, order_id)
     m = await _owned(session, MenuItem, principal, body.menu_item_id, "dish")
+    session.add(_new_line(o, m, body.quantity, body.options, body.note))
+    await session.commit()
+    return await _full(session, o)
+
+
+def _new_line(o: Order, m: MenuItem, quantity: int, options: list[str], note: str) -> OrderLine:
+    """A dish on a bill at today's menu price, with add-ons from the dish's
+    own list. The one pricing path for waiters and the website."""
     if not m.available:
         raise HTTPException(409, f"{m.name} is off the menu right now")
     price = _price(m, o.outlet)
     if price is None:
         raise HTTPException(409, f"{m.name} isn't sold at the {o.outlet}")
     offered = {x["name"]: x["price_cents"] for x in (m.options or [])}
-    chosen = list(dict.fromkeys(n.strip() for n in body.options if n.strip()))
+    chosen = list(dict.fromkeys(n.strip() for n in options if n.strip()))
     unknown = [n for n in chosen if n not in offered]
     if unknown:
         raise HTTPException(422, f"{m.name} has no add-on called {unknown[0]}")
-    session.add(
-        OrderLine(
-            org_id=o.org_id, order_id=o.id, menu_item_id=m.id, quantity=body.quantity,
-            name=m.name + (f" + {', '.join(chosen)}" if chosen else ""),
-            price_cents=price + sum(offered[n] for n in chosen), tax_code=m.tax_code, station=m.station,
-            note=body.note.strip(), options=[{"name": n, "price_cents": offered[n]} for n in chosen],
-            # shortcut: an add-on takes no stock of its own; give add-ons recipes when a business counts cheese.
-            recipe=m.recipe, created_at=_now(),
-            # Nothing to cook: it's "sent" and ready as it's rung up.
-            **({"sent_at": _now(), "ready_at": _now()} if m.station == "none" else {}),
-        )
+    return OrderLine(
+        org_id=o.org_id, order_id=o.id, menu_item_id=m.id, quantity=quantity,
+        name=m.name + (f" + {', '.join(chosen)}" if chosen else ""),
+        price_cents=price + sum(offered[n] for n in chosen), tax_code=m.tax_code, station=m.station,
+        note=note.strip(), options=[{"name": n, "price_cents": offered[n]} for n in chosen],
+        # shortcut: an add-on takes no stock of its own; give add-ons recipes when a business counts cheese.
+        recipe=m.recipe, created_at=_now(),
+        # Nothing to cook: it's "sent" and ready as it's rung up.
+        **({"sent_at": _now(), "ready_at": _now()} if m.station == "none" else {}),
     )
-    await session.commit()
-    return await _full(session, o)
 
 
 @router.delete("/orders/{order_id}/lines/{line_id}")
@@ -1288,6 +1295,9 @@ async def bill_paid(body: dict, session: AsyncSession = Depends(get_session)):
         o = await session.get(Order, ref, with_for_update=True)
         if o is not None and str(o.org_id) == org_id and o.status == "open":
             o.status, o.invoice_number, o.closed_at = "paid", number, now
+            if o.web_pay == "online":  # paid on the website: now it's cooked
+                for ln in _live((await _lines(session, [o.id]))[o.id]):
+                    ln.sent_at = ln.sent_at or now
             await _use_ingredients(session, org_id, number, (await _lines(session, [o.id]))[o.id], p.get("location_id"))
             # The waiter who took the order gets the sale in Minions (staff sales, targets).
             await publish_event(
@@ -1431,6 +1441,120 @@ async def request_stay(body: StayIn, principal: Principal = Depends(shop_only), 
     )
     await session.commit()
     return {"id": str(b.id), "status": b.status, "nights": _nights(b), "total_cents": _nights(b) * b.rate_cents}
+
+
+class FoodLineIn(BaseModel):
+    menu_item_id: uuid.UUID
+    quantity: int = Field(default=1, ge=1, le=50)
+    options: list[str] = Field(default_factory=list, max_length=10)
+    note: str = Field(default="", max_length=200)
+
+
+class FoodOrderIn(BaseModel):
+    """Food ordered on the website. Prices come from the menu, never the page."""
+    lines: list[FoodLineIn] = Field(min_length=1, max_length=30)
+    name: str = Field(min_length=1, max_length=80)
+    phone: str = Field(pattern=r"^\+?[0-9][0-9 ]{6,19}$")
+    fulfilment: Literal["pickup", "delivery"] = "pickup"
+    address: str = Field(default="", max_length=300)
+    note: str = Field(default="", max_length=500)
+    pay: Literal["online", "collection"] = "collection"
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def _web_order(session: AsyncSession, principal: Principal, order_id: uuid.UUID, token: str) -> Order:
+    o = await session.get(Order, order_id)
+    if (o is None or o.org_id != _org(principal) or not o.web_token_hash
+            or not hmac.compare_digest(o.web_token_hash, _token_hash(token))):
+        raise HTTPException(404, "order not found")
+    return o
+
+
+def _web_status(o: Order, lines: list[OrderLine]) -> str:
+    if o.status == "void":
+        return "cancelled"
+    if o.status == "open" and o.web_pay == "online":
+        return "awaiting_payment"
+    live = _live(lines)
+    if live and any(ln.served_at for ln in live) and all(ln.served_at or ln.station == "none" for ln in live):
+        return "collected"
+    if live and all(ln.ready_at for ln in live):
+        return "ready"
+    return "preparing"
+
+
+def _web_out(o: Order, lines: list[OrderLine]) -> dict:
+    sub, service = _totals(o, lines)
+    return {
+        "id": str(o.id), "number": o.id.hex[:8].upper(), "status": _web_status(o, lines), "pay": o.web_pay,
+        "total_cents": sub + service,
+        "lines": [{"name": ln.name, "quantity": ln.quantity, "price_cents": ln.price_cents} for ln in _live(lines)],
+    }
+
+
+@shop.post("/food-orders", status_code=201)
+async def place_food_order(body: FoodOrderIn, principal: Principal = Depends(shop_only), session: AsyncSession = Depends(get_org_session)):
+    """A takeaway order from the website, priced like a waiter's. Paid at
+    collection: to the kitchen now, the till charges it. Paid online: to the
+    kitchen once Paystack confirms (bill_paid). The token comes back once."""
+    if body.fulfilment == "delivery" and not body.address.strip():
+        raise HTTPException(422, "say where to deliver")
+    how = "Pickup" if body.fulfilment == "pickup" else f"Delivery: {body.address.strip()}"
+    token = secrets.token_urlsafe(24)
+    o = Order(
+        org_id=_org(principal), kind="takeaway", outlet="", guests=1,
+        label=" · ".join(x for x in ("Online", body.name.strip(), body.phone.strip(), how, body.note.strip()) if x)[:600],
+        opened_by="website", opened_at=_now(), web_pay=body.pay, web_token_hash=_token_hash(token),
+    )
+    session.add(o)
+    await session.flush()
+    now = _now()
+    lines = []
+    for li in body.lines:
+        m = await session.get(MenuItem, li.menu_item_id)
+        if m is None or m.org_id != o.org_id or not m.listed:
+            raise HTTPException(404, "a dish in the basket isn't on the menu any more")
+        ln = _new_line(o, m, li.quantity, li.options, li.note)
+        if body.pay == "collection":
+            ln.sent_at = ln.sent_at or now
+        session.add(ln)
+        lines.append(ln)
+    await session.commit()
+    return {**_web_out(o, lines), "token": token}
+
+
+@shop.get("/food-orders/{order_id}")
+async def track_food_order(
+    order_id: uuid.UUID, token: str = Query(max_length=100), principal: Principal = Depends(shop_only),
+    session: AsyncSession = Depends(get_org_session),
+):
+    o = await _web_order(session, principal, order_id, token)
+    return _web_out(o, (await _lines(session, [o.id]))[o.id])
+
+
+@shop.get("/food-orders/{order_id}/checkout")
+async def food_order_checkout(
+    order_id: uuid.UUID, token: str = Query(max_length=100), principal: Principal = Depends(shop_only),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """What the kernel sends to Invoicing's Paystack checkout: this order's
+    own lines and total, and its bill_ref, so the payment closes it here."""
+    o = await _web_order(session, principal, order_id, token)
+    lines = (await _lines(session, [o.id]))[o.id]
+    if o.web_pay != "online":
+        raise HTTPException(409, "this order is paid at collection")
+    if o.status != "open":
+        raise HTTPException(409, "this order is paid already" if o.status == "paid" else "this order was cancelled")
+    out = _web_out(o, lines)
+    return {
+        "number": out["number"], "status": "placed", "total_cents": out["total_cents"], "fulfilment": "food",
+        "bill_ref": f"hospitality:order:{o.id}",
+        "lines": [{"name": b["description"], "quantity": b["quantity"], "unit_price_cents": b["unit_price_cents"], "tax_code": b["tax_code"]}
+                  for b in _bill_lines(o, lines)],
+    }
 
 
 app.include_router(router)

@@ -193,3 +193,55 @@ async def test_rls_keeps_businesses_apart(client, as_principal):
     assert (await client.get("/menu")).json() == []
     assert (await client.get("/rooms")).json() == []
     assert (await client.post("/bookings", json=_stay(room, date.today(), 1))).status_code == 404
+
+
+async def test_food_ordered_on_the_website(client, principal, as_principal, kernel_auth_header):
+    """docs/PLAN-ONLINE-FOOD-ORDERS.md: priced from the menu like a waiter's;
+    paid at collection it goes to the kitchen at once, paid online only once
+    Paystack's payment closes it; the token is the only way to track it."""
+    dish = await _dish(client, listed=True, options=[{"name": "Egg", "price_cents": 2_000}])
+    hidden = await _dish(client, name="Staff meal", listed=False)
+
+    as_principal(replace(principal, role="shop", via="shop"))
+    base = {"name": "Akinyi", "phone": "0712 345 678"}
+    one = [{"menu_item_id": dish["id"], "quantity": 2, "options": ["Egg"], "price_cents": 1}]  # a page's price is ignored
+
+    r = await client.post("/shop/food-orders", json={**base, "lines": one, "pay": "collection"})
+    assert r.status_code == 201, r.text
+    at_counter = r.json()
+    assert at_counter["total_cents"] == 2 * (5_000 + 2_000) and at_counter["status"] == "preparing" and at_counter["token"]
+
+    r = await client.post("/shop/food-orders", json={**base, "lines": one, "pay": "online", "fulfilment": "delivery", "address": "Kilimani, Rose Ave 4"})
+    online = r.json()
+    assert r.status_code == 201 and online["status"] == "awaiting_payment"
+    track = lambda o, token=None: client.get(f"/shop/food-orders/{o['id']}", params={"token": token or o["token"]})  # noqa: E731
+    assert (await track(online)).json()["status"] == "awaiting_payment"
+    assert (await track(online, "wrong")).status_code == 404
+    pay = (await client.get(f"/shop/food-orders/{online['id']}/checkout", params={"token": online["token"]})).json()
+    assert pay["bill_ref"] == f"hospitality:order:{online['id']}" and pay["total_cents"] == 14_000
+    assert pay["lines"] == [{"name": "Chapati + Egg", "quantity": 2, "unit_price_cents": 7_000, "tax_code": ""}]
+    assert (await client.get(f"/shop/food-orders/{at_counter['id']}/checkout", params={"token": at_counter["token"]})).status_code == 409
+
+    for bad, code in [
+        ({**base, "lines": [{"menu_item_id": hidden["id"]}]}, 404),
+        ({**base, "lines": [{"menu_item_id": dish["id"], "options": ["Caviar"]}]}, 422),
+        ({**base, "lines": one, "fulfilment": "delivery"}, 422),
+        ({**base, "phone": "call me", "lines": one}, 422),
+        ({**base, "lines": []}, 422),
+    ]:
+        assert (await client.post("/shop/food-orders", json=bad)).status_code == code, bad
+
+    # The kitchen: the counter order at once, the online one not before it's paid.
+    as_principal(principal)
+    kitchen = lambda: client.get("/kitchen")  # noqa: E731
+    on_screen = json.dumps((await kitchen()).json())
+    assert at_counter["id"] in on_screen and online["id"] not in on_screen
+    labels = {o["id"]: o["label"] for o in (await client.get("/orders")).json()}
+    assert labels[online["id"]] == "Online · Akinyi · 0712 345 678 · Delivery: Kilimani, Rose Ave 4"
+
+    paid = _hook(principal, {"bill_ref": pay["bill_ref"], "invoice_number": "WEB-1", "amount_cents": 14_000})
+    assert (await client.post("/internal/webhooks/bill-paid", headers=kernel_auth_header, json=paid)).status_code == 204
+    assert online["id"] in json.dumps((await kitchen()).json())
+    as_principal(replace(principal, role="shop", via="shop"))
+    assert (await track(online)).json()["status"] == "preparing"
+    assert (await client.get(f"/shop/food-orders/{online['id']}/checkout", params={"token": online["token"]})).status_code == 409
