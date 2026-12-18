@@ -72,3 +72,20 @@ async def test_other_invoices_are_not_rent(client, principal):
     await client.post("/invoices", json={"currency": "KES", "lines": [{"description": "x", "quantity": 1, "unit_price_cents": 100}]})
     assert (await client.get("/invoices", params={"source": "properties"})).json() == []
     assert len((await client.get("/invoices")).json()) == 1
+
+
+async def test_a_sample_lease_never_bills_again(client, kernel_auth_header, principal):
+    """Trial sample data: its rent template is marked 'sample' after the
+    seed, and no later month bills from it (nothing untracked is made)."""
+    lease_id = str(uuid.uuid4())
+    started = {"lease_id": lease_id, "unit_title": "A1, Sunrise", "tenant_name": "Sample tenant", "start_on": "2026-12-01",
+               "rent_cents": 3_500_000, "deposit_cents": 0, "due_day": 5, "currency": "KES"}
+    assert (await client.post("/internal/webhooks/lease-started", headers=kernel_auth_header, json=_event(principal, started))).status_code == 204
+    rent = next(b for b in (await client.get("/invoices", params={"source": "properties"})).json() if b["recurring_interval"])
+    async with make_engine().begin() as conn:
+        await conn.execute(text("SELECT set_config('app.current_org_id', :o, true)"), {"o": principal.org_id})
+        await conn.execute(text(f"""UPDATE "{get_settings().db_schema}".invoices SET etims_status = 'sample',
+            next_recurrence_at = now() - interval '1 hour' WHERE source_ref = :l"""), {"l": lease_id})
+    due = _event(principal, {"invoice_id": rent["id"]})
+    assert (await client.post("/internal/webhooks/recurring-due", headers=kernel_auth_header, json=due)).status_code == 204
+    assert len([b for b in (await client.get("/invoices", params={"source": "properties"})).json() if b["source_ref"] == lease_id]) == 1

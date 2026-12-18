@@ -24,8 +24,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Seeder makes the samples through the API, authorised as the caller.
-type Seeder func(ctx context.Context, authorization string) error
+// Seeder makes the samples for the business's trade through the API,
+// authorised as the caller.
+type Seeder func(ctx context.Context, trade, authorization string) error
 
 type Handler struct {
 	Pool   *pgxpool.Pool
@@ -386,7 +387,11 @@ func (h *Handler) seed(ctx context.Context, org, authorization string) (n int, e
 		made = added(before, after)
 		return nil
 	}
-	seedErr := h.Seed(ctx, authorization)
+	var trade string
+	if err := h.Pool.QueryRow(ctx, `SELECT trade FROM core.orgs WHERE id = $1`, org).Scan(&trade); err != nil {
+		return 0, err
+	}
+	seedErr := h.Seed(ctx, trade, authorization)
 	// Whatever the seed reached, wait for its events, then list what it made.
 	settle := h.Settle
 	if settle == 0 {
@@ -415,7 +420,7 @@ func (h *Handler) seed(ctx context.Context, org, authorization string) (n int, e
 	}
 	var off errOff
 	if errors.As(seedErr, &off) {
-		return 0, refusal("turn on Inventory and Invoicing first (Apps & integrations)")
+		return 0, refusal("turn on " + strings.Split(off.path+"//", "/")[2] + " first (Apps & integrations), then add the samples")
 	}
 	if seedErr != nil {
 		return 0, seedErr

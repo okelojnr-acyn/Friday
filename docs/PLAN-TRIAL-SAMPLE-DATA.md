@@ -77,7 +77,11 @@ and it has to work properly, without the last demo's problems.
    delivered), so no app needed a delete endpoint. Guards: refuses while eTIMS
    is on or any invoice exists; sample invoices get `etims_status = 'sample'`,
    which no eTIMS path files; sales are cash and customers have no email or phone.
-2. Friday PR: restaurant and landlord seeds.
+2. Friday PR: restaurant and landlord seeds. **Built 2026-12-18, same PR (#277):** the seed follows
+   `core.orgs.trade`: restaurant/bar/hotel/guesthouse get 6 tables and 9 listed
+   dishes; rentals/property get a building, 2 let units (rent follows) and 2
+   listed vacant ones; everyone else the shop. A sample rent template never
+   bills again (invoicing leases), so nothing untracked is made later.
 3. Friday web PR: the Home card and the banner. It hides when the API
    answers 404, so it works on an older kernel.
 4. FCL PR: the trial email line.

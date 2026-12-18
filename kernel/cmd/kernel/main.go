@@ -386,7 +386,7 @@ func main() {
 			return c.OrgID, c.Role, c.Via, true
 		})))
 	// Trial sample data (docs/PLAN-TRIAL-SAMPLE-DATA.md): the seed calls this kernel as the owner.
-	samples := &sampledata.Handler{Pool: pool, Seed: sampledata.ShopSeeder("http://127.0.0.1:" + envOr("PORT", "8080")),
+	samples := &sampledata.Handler{Pool: pool, Seed: sampledata.TradeSeeder("http://127.0.0.1:" + envOr("PORT", "8080")),
 		Claims: func(r *http.Request) (string, string, string, bool) {
 			c, ok := auth.FromContext(r.Context())
 			if !ok {

@@ -72,7 +72,7 @@ func count(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
 // fakeSeed makes 3 products (one tagged), 2 sales, 1 invoice and an event
 // that's delivered a moment later, like a real app's outbox.
 func fakeSeed(pool *pgxpool.Pool, org string, failAfterProducts bool) Seeder {
-	return func(ctx context.Context, _ string) error {
+	return func(ctx context.Context, _, _ string) error {
 		var p1 string
 		for i, name := range []string{"Sugar", "Milk", "Bread"} {
 			var id string
