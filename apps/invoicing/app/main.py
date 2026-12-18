@@ -1,6 +1,7 @@
 from html import escape as html_escape
 import asyncio
 import logging
+import re
 import uuid
 from types import SimpleNamespace
 from decimal import ROUND_HALF_UP, Decimal
@@ -1264,6 +1265,8 @@ async def _shop_invoice(session: AsyncSession, principal: Principal, body: dict,
         currency=str(body.get("currency") or "USD")[:3].upper(),
         source="shop",
         source_ref=order_id,
+        # A Hospitality order from the website: paying closes it there (invoicing.bill.paid).
+        bill_ref=_food_bill_ref(body),
         issued_at=now,
         created_at=now,
         updated_at=now,
@@ -1275,6 +1278,16 @@ async def _shop_invoice(session: AsyncSession, principal: Principal, body: dict,
     return invoice
 
 
+_FOOD_BILL = re.compile(r"^hospitality:order:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _food_bill_ref(body: dict) -> str:
+    ref = str(body.get("bill_ref") or "")
+    if ref and not _FOOD_BILL.match(ref):
+        raise HTTPException(422, "a shop payment can only settle a Hospitality order")
+    return ref
+
+
 def _shop_lines(body: dict) -> tuple[list[dict], int]:
     lines_in = [
         {
@@ -1282,6 +1295,8 @@ def _shop_lines(body: dict) -> tuple[list[dict], int]:
             "quantity": int(li["quantity"]),
             "unit_price_cents": int(li["unit_price_cents"]),
             "product_id": li.get("product_id"),
+            # A dish's eTIMS tax type (Hospitality); "" is the business's default.
+            **({"tax_code": str(li["tax_code"])[:4]} if li.get("tax_code") else {}),
             # A gift isn't a sale: no VAT in it.
             **({"vat_cents": 0} if body.get("donation") else {}),
         }

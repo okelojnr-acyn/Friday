@@ -578,6 +578,28 @@ func (h *Handlers) Donate(w http.ResponseWriter, r *http.Request) {
 
 // Track (GET /public/orders/{id}?key=&token=): the order, for its shopper.
 func (h *Handlers) Track(w http.ResponseWriter, r *http.Request) {
+	h.track(w, r, h.InventoryURL, "/shop/orders/")
+}
+
+// PlaceFoodOrder (POST /public/food-orders?key=): dishes from a restaurant
+// site's menu, with who, pickup or delivery, and "online" or "collection"
+// (docs/PLAN-ONLINE-FOOD-ORDERS.md). Hospitality prices it; capped like orders.
+func (h *Handlers) PlaceFoodOrder(w http.ResponseWriter, r *http.Request) {
+	h.post(w, r, h.HospitalityURL, "/shop/food-orders", true)
+}
+
+// TrackFood (GET /public/food-orders/{id}?key=&token=): a food order's status.
+func (h *Handlers) TrackFood(w http.ResponseWriter, r *http.Request) {
+	h.track(w, r, h.HospitalityURL, "/shop/food-orders/")
+}
+
+// PayFood (POST /public/food-orders/{id}/pay?key=&token=): Paystack for a
+// food order; paying closes it in Hospitality and sends it to the kitchen.
+func (h *Handlers) PayFood(w http.ResponseWriter, r *http.Request) {
+	h.pay(w, r, h.HospitalityURL, "/shop/food-orders/")
+}
+
+func (h *Handlers) track(w http.ResponseWriter, r *http.Request, base, prefix string) {
 	k, ok := h.public(w, r)
 	if !ok {
 		return
@@ -587,7 +609,11 @@ func (h *Handlers) Track(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "order not found")
 		return
 	}
-	resp, err := h.inventory(r.Context(), k, "/shop/orders/"+url.PathEscape(id)+"?token="+url.QueryEscape(token))
+	if base == "" {
+		writeError(w, http.StatusNotFound, "not on this Friday yet")
+		return
+	}
+	resp, err := h.app(r.Context(), k, base, prefix+url.PathEscape(id)+"?token="+url.QueryEscape(token))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "the shop isn't reachable")
 		return
@@ -602,6 +628,10 @@ func (h *Handlers) Track(w http.ResponseWriter, r *http.Request) {
 // page's prices). Returns {"redirect_url"}; paying settles it like a till
 // sale, and the order shows as paid.
 func (h *Handlers) Pay(w http.ResponseWriter, r *http.Request) {
+	h.pay(w, r, h.InventoryURL, "/shop/orders/")
+}
+
+func (h *Handlers) pay(w http.ResponseWriter, r *http.Request, base, prefix string) {
 	k, ok := h.public(w, r)
 	if !ok {
 		return
@@ -615,7 +645,11 @@ func (h *Handlers) Pay(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "order not found")
 		return
 	}
-	resp, err := h.inventory(r.Context(), k, "/shop/orders/"+url.PathEscape(id)+"/checkout?token="+url.QueryEscape(token))
+	if base == "" {
+		writeError(w, http.StatusNotFound, "not on this Friday yet")
+		return
+	}
+	resp, err := h.app(r.Context(), k, base, prefix+url.PathEscape(id)+"/checkout?token="+url.QueryEscape(token))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "the shop isn't reachable")
 		return
@@ -632,6 +666,7 @@ func (h *Handlers) Pay(w http.ResponseWriter, r *http.Request) {
 		TotalCents int64             `json:"total_cents"`
 		Email      string            `json:"email"`
 		Lines      []json.RawMessage `json:"lines"`
+		BillRef    string            `json:"bill_ref"` // a Hospitality order's
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&order); err != nil {
 		writeError(w, http.StatusBadGateway, "the shop didn't answer clearly")
@@ -647,7 +682,7 @@ func (h *Handlers) Pay(w http.ResponseWriter, r *http.Request) {
 	body, _ := json.Marshal(map[string]any{
 		"order_id": id, "number": order.Number, "total_cents": order.TotalCents, "lines": order.Lines,
 		"email": order.Email, "currency": k.currency, "fallback_email": owner,
-		"donation": order.Fulfilment == "donation",
+		"donation": order.Fulfilment == "donation", "bill_ref": order.BillRef,
 	})
 	pay, err := h.app(r.Context(), k, h.InvoicingURL, "/shop/checkout", body)
 	if err != nil {

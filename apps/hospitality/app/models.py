@@ -114,6 +114,9 @@ class Order(Base):
     opened_by: Mapped[str] = mapped_column(Text, nullable=False, default="")
     opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Ordered on the website: "online" (Paystack) or "collection"; "" for staff orders.
+    web_pay: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    web_token_hash: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
 class OrderLine(Base):

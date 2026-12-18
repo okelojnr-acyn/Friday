@@ -727,3 +727,71 @@ func TestWebsiteSellsFromABranch(t *testing.T) {
 		t.Fatalf("no branch, no store: %s", w.Body)
 	}
 }
+
+// docs/PLAN-ONLINE-FOOD-ORDERS.md: paying a food order asks Hospitality for
+// the stored order (never the page's) and hands Invoicing its bill_ref, so
+// the payment closes the Hospitality bill. No Hospitality: not on offer.
+func TestFoodOrderPayUsesHospitalitysOrder(t *testing.T) {
+	dsn := os.Getenv("KERNEL_TEST_DATABASE_URL")
+	if dsn == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KERNEL_TEST_DATABASE_URL must be set in CI")
+		}
+		t.Skip("KERNEL_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	n := time.Now().UnixNano()
+	var orgID string
+	pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug, currency) VALUES ('Mama', $1, 'KES') RETURNING id::text`, fmt.Sprintf("mama-%d", n)).Scan(&orgID)
+	key := fmt.Sprintf("fpk_food%d", n)
+	pool.Exec(ctx, `INSERT INTO core.shop_keys (org_id, name, key) VALUES ($1::uuid, 'Web', $2)`, orgID, key)
+
+	const id = "21111111-2222-3333-4444-555555555555"
+	var asked string
+	hosp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.Method + " " + r.URL.Path
+		if r.URL.Path == "/shop/food-orders/"+id+"/checkout" && r.URL.Query().Get("token") == "tok" {
+			fmt.Fprintf(w, `{"number":"A1B2","status":"placed","fulfilment":"food","total_cents":14000,"bill_ref":"hospitality:order:%s","lines":[{"name":"Chapati","quantity":2,"unit_price_cents":7000}]}`, id)
+			return
+		}
+		w.WriteHeader(404)
+		w.Write([]byte(`{"detail":"order not found"}`))
+	}))
+	defer hosp.Close()
+	var sent map[string]any
+	invoicing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&sent)
+		w.WriteHeader(201)
+		w.Write([]byte(`{"redirect_url":"https://checkout.paystack.com/y","invoice_number":"WEB-A1B2"}`))
+	}))
+	defer invoicing.Close()
+	h := &Handlers{Pool: pool, Issuer: auth.NewIssuer(strings.Repeat("s", 32), time.Hour), HospitalityURL: hosp.URL, InvoicingURL: invoicing.URL}
+	pay := func(h *Handlers, token string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/public/food-orders/x/pay?key="+key+"&token="+token, strings.NewReader(`{"total_cents":1}`))
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		h.PayFood(w, r)
+		return w
+	}
+	if w := pay(h, "tok"); w.Code != 201 || !strings.Contains(w.Body.String(), "checkout.paystack.com") {
+		t.Fatalf("pay: %d %s", w.Code, w.Body)
+	}
+	if asked != "GET /shop/food-orders/"+id+"/checkout" || sent["bill_ref"] != "hospitality:order:"+id || sent["total_cents"] != float64(14000) ||
+		sent["order_id"] != id || sent["donation"] != false {
+		t.Fatalf("asked %q, Invoicing got %v", asked, sent)
+	}
+	if w := pay(h, "wrong"); w.Code != 404 {
+		t.Fatalf("wrong token: %d", w.Code)
+	}
+	if w := pay(&Handlers{Pool: pool, Issuer: h.Issuer, InvoicingURL: invoicing.URL}, "tok"); w.Code != 404 {
+		t.Fatalf("no Hospitality on this Friday: %d", w.Code)
+	}
+}
