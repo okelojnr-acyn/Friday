@@ -49,8 +49,25 @@ func telegramTextIn(m inbox.Message, role, webURL, orgName, orgID string, severa
 // nothing to send, not an error.
 func (h *Handlers) Notify(ctx context.Context, orgID, typ string, payload []byte) error {
 	var n inbox.Notice
-	if err := json.Unmarshal(payload, &n); err != nil || len(n.ToUserIDs) == 0 {
+	if err := json.Unmarshal(payload, &n); err != nil {
 		return nil
+	}
+	to, err := inbox.Recipients(ctx, h.Pool, orgID, n)
+	if err != nil || len(to) == 0 {
+		return err
+	}
+	// News about the business (ToCan) goes through Guss only when the
+	// business lets Guss read that app (Integrations, Guss): a Guss kept
+	// out of Hospitality doesn't relay its orders. Personal notices
+	// (your claim, your meeting) aren't app data shared with Guss.
+	if n.ToCan != "" {
+		acc, _, err := h.loadAccess(ctx, orgID)
+		if err != nil {
+			return err
+		}
+		if lvl := acc[strings.SplitN(typ, ".", 2)[0]]; lvl != "read" && lvl != "write" {
+			return nil
+		}
 	}
 	var orgTZ string
 	_ = h.Pool.QueryRow(ctx, `SELECT time_zone FROM core.orgs WHERE id::text = $1`, orgID).Scan(&orgTZ)
@@ -64,7 +81,7 @@ func (h *Handlers) Notify(ctx context.Context, orgID, typ string, payload []byte
 		 JOIN core.users u ON u.id = l.user_id JOIN core.orgs o ON o.id = l.org_id
 		 JOIN core.memberships mb ON mb.org_id = l.org_id AND mb.user_id = l.user_id
 		 WHERE l.org_id::text = $1 AND l.user_id::text = ANY($2) ORDER BY l.telegram_id`,
-		orgID, n.ToUserIDs)
+		orgID, to)
 	if err != nil {
 		return err
 	}

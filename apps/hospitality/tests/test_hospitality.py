@@ -231,6 +231,17 @@ async def test_food_ordered_on_the_website(client, principal, as_principal, kern
     ]:
         assert (await client.post("/shop/food-orders", json=bad)).status_code == code, bad
 
+    # Staff hear of the counter order at once (bell and Guss, kernel inbox:
+    # everyone allowed to work Hospitality's orders); of the online one only once paid.
+    async def placed(oid):
+        return [e for e in await _outbox("hospitality.food_order.placed") if e["order_id"] == oid]
+
+    notice = await placed(at_counter["id"])
+    assert len(notice) == 1 and notice[0]["to_can"] == "hospitality.write" and notice[0]["status"] == "collection"
+    assert notice[0]["from_name"] == "Akinyi" and notice[0]["note"] == "0712 345 678" and notice[0]["amount_cents"] == 14_000
+    assert notice[0]["description"] == "2 × Chapati + Egg" and notice[0]["method"] == "pickup"
+    assert await placed(online["id"]) == []
+
     # The kitchen: the counter order at once, the online one not before it's paid.
     as_principal(principal)
     kitchen = lambda: client.get("/kitchen")  # noqa: E731
@@ -242,6 +253,8 @@ async def test_food_ordered_on_the_website(client, principal, as_principal, kern
     paid = _hook(principal, {"bill_ref": pay["bill_ref"], "invoice_number": "WEB-1", "amount_cents": 14_000})
     assert (await client.post("/internal/webhooks/bill-paid", headers=kernel_auth_header, json=paid)).status_code == 204
     assert online["id"] in json.dumps((await kitchen()).json())
+    paid_notice = await placed(online["id"])
+    assert len(paid_notice) == 1 and paid_notice[0]["status"] == "online" and paid_notice[0]["note"] == "0712 345 678 Kilimani, Rose Ave 4"
     as_principal(replace(principal, role="shop", via="shop"))
     assert (await track(online)).json()["status"] == "preparing"
     assert (await client.get(f"/shop/food-orders/{online['id']}/checkout", params={"token": online["token"]})).status_code == 409
