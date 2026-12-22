@@ -6,7 +6,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
 import { ApiError, keepSessionFresh } from "./api";
-import { clearSession, loadSession, saveSession } from "./session";
+import { clearSession, fridayOwnerSession, loadSession, saveSession } from "./session";
 import { pinLogin } from "./posPin";
 import { rememberPasskeyOnDevice } from "./passkeyDevice";
 import type { Session } from "./types";
@@ -71,6 +71,8 @@ interface AuthContextValue {
   acceptInvite: (email: string, code: string, fullName: string) => Promise<void>;
   /** Joins through an invite link (plan section 12.6) and signs in. */
   acceptInviteLink: (token: string, fullName: string) => Promise<void>;
+  /** Opens the till for the owner/admin signed in to Friday on this device. */
+  openTillAsOwner: () => Promise<void>;
   /** POS clock-in's own "email me a code" -- unlike requestLoginCode,
    * this is honest about whether the email is actually known (an
    * existing account, or one an admin already invited), since the
@@ -188,6 +190,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applyAuthResponse],
   );
 
+  // The till on the owner's own device: a separate session from their
+  // Friday sign-in (kernel POST /auth/till-session), so clocking out at
+  // the till doesn't sign them out of Friday.
+  const openTillAsOwner = useCallback(async () => {
+    const owner = fridayOwnerSession();
+    if (!owner) throw new Error("Sign in to Friday first");
+    applyAuthResponse(
+      await kernelPost<AuthResponse>("/auth/till-session", undefined, { Authorization: `Bearer ${owner.token}` }),
+    );
+  }, [applyAuthResponse]);
+
   const requestPosCode = useCallback(async (email: string) => {
     await kernelPost("/auth/pos/code", { email });
   }, []);
@@ -290,6 +303,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       acceptInviteLink,
       requestPosCode,
       verifyPosCode,
+      openTillAsOwner,
       loginWithPasskey,
       loginToDemo,
       addPasskey,
@@ -306,6 +320,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       acceptInviteLink,
       requestPosCode,
       verifyPosCode,
+      openTillAsOwner,
       loginWithPasskey,
       loginToDemo,
       addPasskey,

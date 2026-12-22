@@ -1,7 +1,7 @@
 import { IdleLock, IDLE_MS } from "./IdleLock";
 import { fetchMyPermissions, forgetMyPermissions } from "../../lib/permissions";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { takeFreshSignIn } from "../../lib/session";
+import { fridayOwnerSession, takeFreshSignIn } from "../../lib/session";
 import { useDemoRoles } from "../../lib/demo";
 import { Navigate } from "react-router-dom";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
@@ -37,7 +37,8 @@ export function RequirePosAuth() {
   if (!ready) return <div className="page spinner">Loading...</div>;
   // A till trusted for PIN sign-in shows the clock-in screen even with
   // nobody signed in; any other device starts at the normal sign-in.
-  if (!session && !posDeviceToken()) return <Navigate to="/login" replace />;
+  // The owner/admin signed in to Friday on this device opens it in one tap.
+  if (!session && !posDeviceToken() && !fridayOwnerSession()) return <Navigate to="/login" replace />;
   return <PosClockInGate />;
 }
 
@@ -135,8 +136,12 @@ function PosClockInGate() {
  * reliable signal to branch on automatically; asking is simpler and
  * more honest than guessing. */
 function ClockInScreen({ onClockedIn, refused }: { onClockedIn: () => void; refused?: string | null }) {
-  const { loginWithPasskey, requestPosCode, verifyPosCode, addPasskey } = useAuth();
+  const { session, loginWithPasskey, requestPosCode, verifyPosCode, addPasskey, openTillAsOwner } = useAuth();
   const trusted = !!posDeviceToken();
+  // Not a shared till (not trusted for PINs): the owner's or admin's own
+  // device. They clock in with one tap; cashiers and shared tills still scan.
+  const ownSession = session && (session.role === "owner" || session.role === "admin") ? session : null;
+  const oneTap = trusted ? null : (ownSession ?? fridayOwnerSession());
   const [mode, setMode] = useState<"scan" | "new-email" | "new-code" | "pin">(
     trusted && !browserSupportsWebAuthn() ? "pin" : "scan",
   );
@@ -163,6 +168,22 @@ function ClockInScreen({ onClockedIn, refused }: { onClockedIn: () => void; refu
       return "This device already has a fingerprint sign-in for this account. Use Scan to clock in.";
     }
     return fallback;
+  }
+
+  async function onOneTap() {
+    setError(null);
+    setSubmitting(true);
+    try {
+      if (!ownSession) await openTillAsOwner();
+      onClockedIn();
+    } catch (err) {
+      // An older Friday has no /auth/till-session: sign in as before.
+      setError(err instanceof ApiError && err.status === 404
+        ? "Update Friday in Friday Host to open the till in one tap. For now, sign in with your email."
+        : err instanceof Error ? err.message : "Could not open the till");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function onScan() {
@@ -228,12 +249,17 @@ function ClockInScreen({ onClockedIn, refused }: { onClockedIn: () => void; refu
 
         {mode === "scan" ? (
           <div className="form-grid">
+            {oneTap ? (
+              <Button type="button" variant="primary" onClick={onOneTap} disabled={submitting} autoFocus>
+                <Icon name="user" size={14} /> {submitting ? "Opening..." : `Clock in as ${oneTap.email}`}
+              </Button>
+            ) : null}
             <Button
               type="button"
-              variant="primary"
+              variant={oneTap ? undefined : "primary"}
               onClick={onScan}
               disabled={submitting || !browserSupportsWebAuthn()}
-              autoFocus
+              autoFocus={!oneTap}
             >
               <Icon name="key" size={14} /> {submitting ? "Verifying..." : "Scan to clock in"}
             </Button>

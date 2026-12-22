@@ -79,4 +79,25 @@ func TestSwitchOrg(t *testing.T) {
 	if code, _ = call(via, h.SwitchOrg, `{"org_id":"`+b+`"}`); (code != http.StatusUnauthorized && code != http.StatusForbidden) {
 		t.Fatalf("till token switched: %d", code)
 	}
+
+	// The till session (its own device session in production, via IssueFor): owner yes, a
+	// member no, a till token no.
+	code, raw = call(tok, h.TillSession, "")
+	out = authResponse{}
+	json.Unmarshal(raw, &out)
+	if code != http.StatusCreated || out.OrgID != a || out.Role != "owner" {
+		t.Fatalf("till session: %d %s", code, raw)
+	}
+	member, _ := iss.Issue(user, b, "member", "o@x.test")
+	if code, _ = call(member, h.TillSession, ""); code != http.StatusForbidden {
+		t.Fatalf("member got a till session: %d", code)
+	}
+	// A stale token that still says owner after a demotion is refused too.
+	stale, _ := iss.Issue(user, b, "owner", "o@x.test")
+	if code, _ = call(stale, h.TillSession, ""); code != http.StatusForbidden {
+		t.Fatalf("stale owner token got a till session: %d", code)
+	}
+	if code, _ = call(via, h.TillSession, ""); code != http.StatusUnauthorized && code != http.StatusForbidden {
+		t.Fatalf("till token got a till session: %d", code)
+	}
 }
