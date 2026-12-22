@@ -24,6 +24,17 @@ export function clearSession(): void {
   localStorage.removeItem(STORAGE_KEY);
 }
 
+/** The owner's or admin's Friday sign-in on this device (not the till's own),
+ * so the till can open for them in one tap (first-run finding, 2026-12-22). */
+export function fridayOwnerSession(): Session | null {
+  try {
+    const s = JSON.parse(localStorage.getItem("friday.session") ?? "null") as Session | null;
+    return s?.token && (s.role === "owner" || s.role === "admin") ? s : null;
+  } catch {
+    return null;
+  }
+}
+
 // A sign-in just made on this page (passkey or code) already proves who's
 // at the till; the clock-in takes it instead of asking for the finger a
 // second time (owner, 27 Nov). Two minutes, this tab only.
