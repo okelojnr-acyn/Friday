@@ -34,7 +34,13 @@ func TestSettingsDefaultsAndWhoMayChangeThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	var orgID string
-	if err := pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug) VALUES ('Duka', 'duka-' || gen_random_uuid()) RETURNING id::text`).Scan(&orgID); err != nil {
+	// A new org starts not VAT-registered (migration 0041's column default).
+	var fresh bool
+	if err := pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug) VALUES ('New duka', 'new-' || gen_random_uuid()) RETURNING (tax_profile->>'vat_registered')::bool`).Scan(&fresh); err != nil || fresh {
+		t.Fatalf("new org vat_registered = %v, %v; want false", fresh, err)
+	}
+	// An org from before tax_profile existed keeps '{}' and reads the old defaults.
+	if err := pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug, tax_profile) VALUES ('Duka', 'duka-' || gen_random_uuid(), '{}') RETURNING id::text`).Scan(&orgID); err != nil {
 		t.Fatal(err)
 	}
 	s := &Settings{Pool: pool}
@@ -104,7 +110,13 @@ func TestTaxProfileDrivesTheTillRateAndEtimsHidesTheKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	var orgID string
-	if err := pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug) VALUES ('Duka', 'duka-' || gen_random_uuid()) RETURNING id::text`).Scan(&orgID); err != nil {
+	// A new org starts not VAT-registered (migration 0041's column default).
+	var fresh bool
+	if err := pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug) VALUES ('New duka', 'new-' || gen_random_uuid()) RETURNING (tax_profile->>'vat_registered')::bool`).Scan(&fresh); err != nil || fresh {
+		t.Fatalf("new org vat_registered = %v, %v; want false", fresh, err)
+	}
+	// An org from before tax_profile existed keeps '{}' and reads the old defaults.
+	if err := pool.QueryRow(ctx, `INSERT INTO core.orgs (name, slug, tax_profile) VALUES ('Duka', 'duka-' || gen_random_uuid(), '{}') RETURNING id::text`).Scan(&orgID); err != nil {
 		t.Fatal(err)
 	}
 	s := &Settings{Pool: pool}
