@@ -172,6 +172,14 @@
 .inv-fields .wide {
   grid-column: 1 / -1;
 }
+.inv-etims summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 14px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
 .inv-variants {
   grid-column: 1 / -1;
   border-top: 1px solid var(--border);

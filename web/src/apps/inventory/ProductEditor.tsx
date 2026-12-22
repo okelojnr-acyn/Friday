@@ -274,26 +274,32 @@ export function ProductEditor({
               ))}
             </Select>
           </FieldWrap>
-          <FieldWrap label="eTIMS item classification">
-            <Input
-              inputMode="numeric"
-              name="etims-item-class"
-              autoComplete="off"
-              value={itemClass}
-              maxLength={10}
-              onChange={(e) => setItemClass(e.target.value.replace(/\D/g, ""))}
-              placeholder="KRA code, e.g. 5022110801"
-            />
-          </FieldWrap>
-          <FieldWrap label="eTIMS packaging">
-            <Select value={pkgUnit} onChange={(e) => setPkgUnit(e.target.value)}>
-              {Object.entries(PACKAGING_UNITS).map(([code, label]) => (
-                <option key={code} value={code}>
-                  {code} · {label}
-                </option>
-              ))}
-            </Select>
-          </FieldWrap>
+          {/* KRA codes matter only to eTIMS filers: folded so a new shop isn't asked up front. */}
+          <details className="wide inv-etims" open={!!product?.etims_item_class}>
+            <summary>eTIMS details</summary>
+            <div className="inv-fields">
+              <FieldWrap label="eTIMS item classification">
+                <Input
+                  inputMode="numeric"
+                  name="etims-item-class"
+                  autoComplete="off"
+                  value={itemClass}
+                  maxLength={10}
+                  onChange={(e) => setItemClass(e.target.value.replace(/\D/g, ""))}
+                  placeholder="KRA code, e.g. 5022110801"
+                />
+              </FieldWrap>
+              <FieldWrap label="eTIMS packaging">
+                <Select value={pkgUnit} onChange={(e) => setPkgUnit(e.target.value)}>
+                  {Object.entries(PACKAGING_UNITS).map(([code, label]) => (
+                    <option key={code} value={code}>
+                      {code} · {label}
+                    </option>
+                  ))}
+                </Select>
+              </FieldWrap>
+            </div>
+          </details>
           {base ? (
             <div className="wide inv-units">
               <div className="field-label" style={{ fontWeight: 600 }}>Units</div>
