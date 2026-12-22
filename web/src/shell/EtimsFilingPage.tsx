@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { ApiError, api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import {
+  downloadTurnoverTax,
   downloadVatSales,
   etimsDetail,
   listEtims,
@@ -14,7 +15,7 @@ import {
   type EtimsLine,
   type EtimsRow,
 } from "../lib/etims";
-import { formatMoney } from "../lib/orgSettings";
+import { formatMoney, useOrgSettings } from "../lib/orgSettings";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { FieldWrap, Input, Select } from "../ui/Field";
@@ -36,6 +37,9 @@ function thisMonth(): string {
  * invoice number eTIMS gives back is recorded against each. Through
  * DigiTax (automatic): Pending / Failed / Filed, with Retry. */
 export function EtimsFilingPage() {
+  const tax = useOrgSettings().tax;
+  // An older kernel without the setting: treat as registered (the old default).
+  const vatRegistered = tax ? tax.vat_registered : true;
   const { session } = useAuth();
   const canFile = session?.role === "owner" || session?.role === "admin";
   const [month, setMonth] = useState(thisMonth());
@@ -125,14 +129,26 @@ export function EtimsFilingPage() {
           </Select>
         </FieldWrap>
         <Button
+          variant={vatRegistered ? "primary" : undefined}
           onClick={() => downloadVatSales(month).catch((err) => setError(err instanceof Error ? err.message : "Download failed."))}
         >
           Download VAT sales (CSV)
+        </Button>
+        <Button
+          variant={vatRegistered ? undefined : "primary"}
+          onClick={() => downloadTurnoverTax(month).catch((err) => setError(err instanceof Error ? err.message : "Download failed."))}
+        >
+          Download Turnover Tax (CSV)
         </Button>
         <Link to="/settings/business?tab=etims" className="btn btn-secondary">
           eTIMS settings
         </Link>
       </div>
+      <p className="field-label" style={{ marginTop: -8, marginBottom: 16 }}>
+        {vatRegistered
+          ? "Registered for VAT: file the VAT return (VAT3); the VAT sales file is your copy to check iTax against."
+          : "Not registered for VAT: file the monthly Turnover Tax return on iTax (1.5% of gross sales); the Turnover Tax file has the total to enter."}
+      </p>
       {error ? <div className="error-banner" style={{ marginBottom: 16 }}>{error}</div> : null}
       {rows === null ? (
         <div className="card card-padded field-label">Loading…</div>

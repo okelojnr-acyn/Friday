@@ -528,6 +528,56 @@ async def vat_sales_csv(
     )
 
 
+# Turnover Tax: 1.5% of gross sales (excluding VAT), monthly, for businesses
+# not registered for VAT (KRA, rate since March 2024).
+TOT_RATE_BP = 150
+
+
+@router.get("/tot-sales.csv")
+async def tot_sales_csv(
+    month: str,
+    principal: Principal = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """The month's gross sales by day, with the total and the Turnover Tax
+    due: what goes into KRA's simplified web TOT return on iTax. VAT is left
+    out if any was charged; returns come off the day they were made."""
+    bounds = await _month_bounds(month, principal.org_id)
+    assert bounds
+    org = _org(principal)
+    when = func.coalesce(Invoice.issued_at, Invoice.created_at)
+    invs = (
+        await session.execute(
+            select(Invoice).where(Invoice.org_id == org, _in_scope(), when >= bounds[0], when < bounds[1]).order_by(when)
+        )
+    ).scalars().all()
+    cfg = await get_etims_config(principal.org_id)
+    originals = await _originals(session, org, invs)
+    days: dict[str, int] = {}
+    for inv in invs:
+        row = _row(inv, cfg, originals)
+        sign = -1 if row.credit_note else 1
+        net = sum(a["gross_cents"] - a["vat_cents"] for a in row.by_code.values()) * sign
+        day = (row.issued_at or inv.created_at).strftime("%d/%m/%Y")
+        days[day] = days.get(day, 0) + net
+    total = sum(days.values())
+    tax = (max(total, 0) * TOT_RATE_BP + 5000) // 10000  # half up, to the cent
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Date", "Gross sales (Ksh)"])
+    for day, cents in days.items():
+        w.writerow([day, f"{cents / 100:.2f}"])
+    w.writerow([])
+    w.writerow(["Total gross sales (Ksh)", f"{total / 100:.2f}"])
+    w.writerow([f"Turnover Tax at {TOT_RATE_BP / 100:g}% (Ksh)", f"{tax / 100:.2f}"])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="turnover-tax-{month}.csv"'},
+    )
+
+
 async def _next_trader_no(session: AsyncSession, org: uuid.UUID) -> int:
     row = await session.execute(
         text(

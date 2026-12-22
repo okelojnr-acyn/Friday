@@ -70,6 +70,17 @@ export const setBuyer = (id: string, pin: string, name: string) => api.put<Etims
 export const retryEtims = (id: string) => api.post<EtimsRow>(`${base}/invoices/${id}/retry`);
 export const sendToKra = () => api.post<{ sent: number; failed: number }>(`${base}/send`);
 
+/** The month's gross sales by day and the Turnover Tax due (1.5%), for
+ * KRA's simplified web TOT return; for businesses not registered for VAT. */
+export async function downloadTurnoverTax(month: string): Promise<void> {
+  const session = loadSession();
+  const res = await fetch(`${KERNEL_URL}${base}/tot-sales.csv?month=${month}`, {
+    headers: session ? { Authorization: `Bearer ${session.token}` } : {},
+  });
+  if (!res.ok) throw new ApiError(res.status, "Could not download the Turnover Tax file. Update Friday in Friday Host if this keeps happening.");
+  downloadTextFile(`turnover-tax-${month}.csv`, await res.text());
+}
+
 /** The month's VAT sales schedule (iTax VAT3 Section B columns). */
 export async function downloadVatSales(month: string): Promise<void> {
   const session = loadSession();
