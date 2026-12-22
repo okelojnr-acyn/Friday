@@ -37,6 +37,10 @@
       "destination": "/minions.html"
     },
     {
+      "source": "/pos.html/(.*)",
+      "destination": "/pos.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

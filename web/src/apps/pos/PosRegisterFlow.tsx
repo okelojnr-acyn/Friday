@@ -4,6 +4,7 @@ import { ApiError } from "../../lib/api";
 import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
 import {
   closeShift,
+  createRegister,
   keypadToCents,
   openShift,
   type PosRegister,
@@ -77,7 +78,9 @@ function Stage({ title, sub, children, foot }: { title: string; sub?: string; ch
 }
 
 /** Which till is this device? Asked once; remembered on the device.
- * Tills come from Business settings > Tills; the POS never makes one up. */
+ * Tills come from Business settings > Tills. With none yet, an owner can add
+ * "Till 1" here in one tap (first-run test 2026-12-22: the detour to settings
+ * lost people). */
 export function ChooseRegister({
   registers,
   canManage,
@@ -90,9 +93,21 @@ export function ChooseRegister({
   onBack?: () => void;
 }) {
   const active = registers.filter((r) => r.active);
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const addFirst = async () => {
+    setAdding(true);
+    setAddError(null);
+    try {
+      onChosen(await createRegister("Till 1", ""));
+    } catch (e) {
+      setAddError(e instanceof ApiError ? e.message : "Couldn't add the till. Try again.");
+      setAdding(false);
+    }
+  };
   return (
     <Stage
-      title={active.length ? "Which till is this?" : "No tills set up"}
+      title={active.length ? "Which till is this?" : "Set up your till"}
       sub={active.length ? "Asked once on this device." : undefined}
       foot={
         onBack ? (
@@ -113,10 +128,15 @@ export function ChooseRegister({
         {active.length === 0 ? (
           canManage ? (
             <>
-              <p className="till-text">Add your tills in Friday under Business settings, Tills. Then come back here.</p>
-              <a className="till-btn primary" style={{ display: "grid", placeItems: "center", textDecoration: "none" }} href="/settings/business?tab=tills">
-                Open Business settings
-              </a>
+              <p className="till-text">This device becomes Till 1. You can rename it or add more tills later in Business settings.</p>
+              <button type="button" className="till-btn primary" disabled={adding} onClick={() => void addFirst()}>
+                {adding ? "Setting up…" : "Use this device as Till 1"}
+              </button>
+              {addError ? (
+                <p role="alert" className="till-text" style={{ color: "var(--danger-text)" }}>
+                  {addError}
+                </p>
+              ) : null}
             </>
           ) : (
             <p className="till-text">No tills yet. Ask an owner or admin to add them in Business settings, Tills.</p>
