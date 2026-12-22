@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 
@@ -64,7 +65,18 @@ func slugify(name string) string {
 // code (purpose "signup"). The account itself is only created once that
 // code is verified (OtpVerify below), so an email nobody owns can never
 // end up with a live org attached to it.
+// selfSignupOff: Friday Host sets SELF_SIGNUP=0 on the installs it runs,
+// where businesses are made by `kernel bootstrap` after Friday Host's own
+// sign-up (trial, billing, plan caps). A self-hosted Friday leaves it unset.
+func selfSignupOff() bool { return os.Getenv("SELF_SIGNUP") == "0" }
+
+const signupElsewhere = "new businesses start at https://fridayhost.dev/signup"
+
 func (h *Handlers) Register(w http.ResponseWriter, r *http.Request) {
+	if selfSignupOff() {
+		writeError(w, http.StatusForbidden, signupElsewhere)
+		return
+	}
 	var req registerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -177,6 +189,11 @@ func (h *Handlers) OtpVerify(w http.ResponseWriter, r *http.Request) {
 // app installs -- the same transaction the old password-based Register
 // used to run inline, now the second half of the signup-OTP flow.
 func (h *Handlers) completeSignup(w http.ResponseWriter, r *http.Request, email, orgName, fullName string) {
+	// A code asked for before the switch was set can't finish a sign-up either.
+	if selfSignupOff() {
+		writeError(w, http.StatusForbidden, signupElsewhere)
+		return
+	}
 	ctx := r.Context()
 	tx, err := h.Pool.Begin(ctx)
 	if err != nil {
@@ -544,7 +561,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
-
 
 // Refresh (POST /auth/refresh): a fresh token for the same device, with
 // the person's access as it is now (after their role, jobs, locations or
