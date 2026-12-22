@@ -179,7 +179,7 @@ function ClockInScreen({ onClockedIn, refused }: { onClockedIn: () => void; refu
     } catch (err) {
       // An older Friday has no /auth/till-session: sign in as before.
       setError(err instanceof ApiError && err.status === 404
-        ? "Update Friday in Friday Host to open the till in one tap. For now, sign in with your email."
+        ? "Update Friday in Friday Host to open the till in one tap. For now, scan, or use \"New cashier?\" below to get an email code."
         : err instanceof Error ? err.message : "Could not open the till");
     } finally {
       setSubmitting(false);
