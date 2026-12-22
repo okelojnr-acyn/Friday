@@ -170,7 +170,7 @@ function JoinByCode() {
           </Button>
         </form>
         <p className="field-label" style={{ marginTop: 16 }}>
-          No invite? <Link to="/register">Set up your business</Link> or <Link to="/login">log in</Link>.
+          No invite? <a href="https://fridayhost.dev/signup">Set up your business</a> or <Link to="/login">log in</Link>.
         </p>
       </Card>
     </main>

@@ -113,7 +113,7 @@ export function LoginPage() {
         )}
 
         <p className="field-label" style={{ marginTop: 16 }}>
-          New here? <Link to="/register">Set up your business</Link> or{" "}
+          New here? <a href="https://fridayhost.dev/signup">Set up your business</a> or{" "}
           <Link to="/join">join with an invite</Link>
         </p>
         </>

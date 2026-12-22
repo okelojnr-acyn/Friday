@@ -378,14 +378,9 @@
 .topbar-brand-home {
   margin-left: 0;
   font-size: 15px;
-  background: var(--glass-bg);
-  border-color: var(--glass-border);
-  box-shadow: var(--glass-edge), 0 1px 2px rgba(20, 16, 8, 0.06);
 }
 .topbar-brand-home:hover {
-  background: var(--surface);
-  border-color: var(--border);
-  box-shadow: var(--shadow-card);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 .topbar-brand:focus-visible,
 .topbar-user:focus-visible,
@@ -401,11 +396,8 @@
   height: 40px;
   padding: 0 12px 0 4px;
   border-radius: var(--radius-pill);
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--shadow-card), var(--glass-edge);
+  background: transparent;
+  border: 0;
   font: inherit;
   font-size: 14px;
   font-weight: 500;
@@ -415,8 +407,20 @@
 }
 .topbar-user:hover,
 .topbar-user[aria-expanded="true"] {
-  background: var(--surface);
-  box-shadow: var(--shadow-float);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+/* Bar buttons blend into the bar (2026-12-22): no rim or shadow, a soft
+   tint on hover. */
+.topbar .btn-secondary {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.topbar .btn-secondary:hover:not(:disabled) {
+  opacity: 1;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 .topbar-user > svg {
   flex: none;
@@ -516,8 +520,11 @@
   pointer-events: none;
 }
 .home .page-title {
-  margin-bottom: var(--space-6);
+  margin-bottom: 40px;
   text-align: center;
+  font-size: clamp(28px, 4vw, 40px);
+  font-weight: 300;
+  letter-spacing: -0.03em;
 }
 .app-grid {
   display: grid;
@@ -552,17 +559,15 @@
   align-items: center;
   justify-content: center;
   border-radius: 24px;
-  color: var(--tile);
-  background:
-    linear-gradient(150deg, color-mix(in srgb, var(--tile) 16%, transparent), color-mix(in srgb, var(--tile) 6%, transparent)),
-    var(--glass-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
+  /* Solid tinted card (2026-12-22): the glass tiles washed out on the
+     cream; a firm tint and a deeper glyph read at a glance. */
+  color: color-mix(in srgb, var(--tile) 82%, #1a120a);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--tile) 16%, #fffdf8), color-mix(in srgb, var(--tile) 9%, #fffdf8));
+  border: 0;
   box-shadow: var(--glass-edge), 0 8px 24px -12px rgba(40, 30, 10, 0.25);
 }
 .app-tile:hover .app-tile-icon {
-  box-shadow: var(--glass-edge), 0 12px 28px -12px rgba(40, 30, 10, 0.32);
+  box-shadow: 0 14px 30px -14px color-mix(in srgb, var(--tile) 55%, rgba(40, 30, 10, 0.5));
 }
 .app-tile-icon-sm {
   width: 32px;
@@ -571,7 +576,8 @@
 }
 .app-tile-label {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--text);
   line-height: 1.25;
 }
 @media (prefers-reduced-transparency: reduce) {

@@ -7,7 +7,7 @@
  * components.css. */
 
 :root {
-  --bg: #f1efe8;
+  --bg: #f8f4ec; /* warm cream, matches fridayhost.dev (2026-12-22) */
   --surface: #ffffff;
   --surface-raised: #ffffff;
   --border: rgba(10, 10, 8, 0.11);
@@ -45,9 +45,8 @@
   /* Warm ambient glow behind the dashboard's glass cards -- used once,
    * not sprinkled. Three stops (amber / soft gold / a touch of green)
    * so it reads as a blob, not a flat orange wash. */
-  --gradient-ambient: radial-gradient(ellipse 55% 60% at 20% 10%, rgba(224, 122, 53, 0.4), transparent 60%),
-    radial-gradient(ellipse 50% 50% at 55% -5%, rgba(230, 178, 74, 0.32), transparent 55%),
-    radial-gradient(ellipse 45% 45% at 85% 5%, rgba(122, 163, 84, 0.26), transparent 55%);
+  --gradient-ambient: radial-gradient(ellipse 70% 55% at 50% 0%, rgba(224, 122, 53, 0.16), transparent 70%),
+    radial-gradient(ellipse 60% 45% at 50% 100%, rgba(224, 122, 53, 0.12), transparent 70%);
   --gradient-card: linear-gradient(135deg, #3b4a52 0%, #8a6a3f 55%, #c98a3f 100%);
 
   /* "Liquid glass": a frosted, translucent surface that lets whatever is

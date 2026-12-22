@@ -19,7 +19,7 @@ const TOKENS: Record<string, string> = {
   "danger-text": "#b3342c",
   "text-muted": "#5f5d54",
   "accent-strong": "#b4561c",
-  bg: "#f1efe8",
+  bg: "#f8f4ec",
 };
 
 describe("text colour tokens", () => {
