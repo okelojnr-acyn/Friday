@@ -147,7 +147,7 @@ export function EtimsFilingPage() {
       <p className="field-label" style={{ marginTop: -8, marginBottom: 16 }}>
         {vatRegistered
           ? "Registered for VAT: file the VAT return (VAT3); the VAT sales file is your copy to check iTax against."
-          : "Not registered for VAT: file the monthly Turnover Tax return on iTax (1.5% of gross sales); the Turnover Tax file has the total to enter."}
+          : "Not registered for VAT: if this business sells more than KES 1 million and up to KES 25 million a year, file the monthly Turnover Tax return on iTax (1.5% of gross sales); the Turnover Tax file has the total to enter. Under KES 1 million there is no Turnover Tax. Rent and professional, management or training fees are left out of it, and from KES 5 million of VAT-able sales a year the business must register for VAT."}
       </p>
       {error ? <div className="error-banner" style={{ marginBottom: 16 }}>{error}</div> : null}
       {rows === null ? (
