@@ -118,6 +118,27 @@ async def test_a_return_is_a_credit_note_naming_the_sale(client, a_till, admin):
     assert credit and credit[0][7:9] == ["-1000.00", "-160.00"]
 
 
+async def test_turnover_tax_file_is_gross_sales_without_vat(client, a_till, admin):
+    shift = (await client.post("/pos/shifts/open", json={"opening_float_cents": 0})).json()
+    made = (await client.post("/pos/sales", json=sale(shift_id=shift["id"]))).json()
+    await client.post("/pos/sales", json=sale(shift_id=shift["id"]))
+    month = made["created_at"][:7]
+    r = await client.get("/etims/tot-sales.csv", params={"month": month})
+    assert r.status_code == 200 and "turnover-tax-" in r.headers["content-disposition"]
+    rows = [x for x in csv.reader(io.StringIO(r.text)) if x]
+    assert rows[0] == ["Date", "Gross sales (Ksh)"]
+    totals = {x[0]: x[1] for x in rows}
+    # Two sales of 1,210.00 with 160.00 VAT each: 2,100.00 gross, tax 1.5% = 31.50.
+    assert totals["Total gross sales (Ksh)"] == "2100.00"
+    assert totals["Turnover Tax at 1.5% (Ksh)"] == "31.50"
+
+    # A return comes off the total.
+    assert (await client.post(f"/pos/sales/{made['number']}/return?shift_id={shift['id']}")).status_code == 201
+    rows = [x for x in csv.reader(io.StringIO((await client.get("/etims/tot-sales.csv", params={"month": month})).text)) if x]
+    totals = {x[0]: x[1] for x in rows}
+    assert totals["Total gross sales (Ksh)"] == "1050.00" and totals["Turnover Tax at 1.5% (Ksh)"] == "15.75"
+
+
 async def test_only_admins_see_the_filing_list(client, as_principal, principal):
     from dataclasses import replace
 
