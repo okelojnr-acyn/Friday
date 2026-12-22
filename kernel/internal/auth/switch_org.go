@@ -73,3 +73,29 @@ func (h *Handlers) SwitchOrg(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, authResponse{Token: token, OrgID: req.OrgID, Role: role, Email: claims.Email})
 }
+
+// TillSession (POST /auth/till-session): the signed-in owner or admin
+// opens the till on their own device without signing in again (first-run
+// finding, 2026-12-22). It is a separate device session, so clocking out
+// at the till never signs them out of Friday. The role is read from the
+// database; till, assistant and supplier tokens (Via) get nothing.
+func (h *Handlers) TillSession(w http.ResponseWriter, r *http.Request) {
+	claims, ok := FromContext(r.Context())
+	if !ok || claims.Via != "" {
+		writeError(w, http.StatusUnauthorized, "sign in again")
+		return
+	}
+	var role string
+	if err := h.Pool.QueryRow(r.Context(),
+		`SELECT role FROM core.memberships WHERE org_id::text = $1 AND user_id::text = $2`,
+		claims.OrgID, claims.Subject).Scan(&role); err != nil || (role != "owner" && role != "admin") {
+		writeError(w, http.StatusForbidden, "only an owner or admin opens the till this way; clock in instead")
+		return
+	}
+	token, err := h.Issuer.IssueFor(r, claims.Subject, claims.OrgID, role, claims.Email)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not issue token")
+		return
+	}
+	writeJSON(w, http.StatusCreated, authResponse{Token: token, OrgID: claims.OrgID, Role: role, Email: claims.Email})
+}
