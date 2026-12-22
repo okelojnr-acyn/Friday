@@ -88,6 +88,7 @@ async function printAnyway(receipt: Receipt, kick: boolean): Promise<void> {
   }
   printReceipt(receipt);
 }
+const PRINTER_OFFER_KEY = "friday.pos.printer_offer";
 // Tiles drawn before "Show more" (thousands made every keystroke slow).
 const SHELF_PAGE = 120;
 
@@ -222,7 +223,7 @@ export function PosPage({
     let drawerNote = "";
     if (flow.tenders.some((t) => t.method === "cash")) {
       try {
-        drawerNote = (await openDrawer()) ? "Drawer open" : drawer === "printer" ? "Drawer opens with the receipt" : "";
+        drawerNote = (await openDrawer()) ? "Drawer open" : drawer === "printer" && devs.printer ? "Drawer opens with the receipt" : "";
       } catch (err) {
         drawerNote = err instanceof Error ? err.message : "The drawer didn't open";
       }
@@ -274,6 +275,22 @@ export function PosPage({
   // The till's devices (devices.ts): found again by themselves when plugged in.
   const [devs, setDevs] = useState<Record<DeviceRole, boolean>>({ printer: false, scale: false });
   const [paper, setPaper] = useState(paperCols());
+  // "Connect your receipt printer" shows on the Paid screen until it is used or dismissed, once per till.
+  const [printerOffer, setPrinterOffer] = useState(() => {
+    try {
+      return localStorage.getItem(PRINTER_OFFER_KEY) !== "done";
+    } catch {
+      return false;
+    }
+  });
+  const closePrinterOffer = () => {
+    setPrinterOffer(false);
+    try {
+      localStorage.setItem(PRINTER_OFFER_KEY, "done");
+    } catch {
+      // private window: it just shows again next time
+    }
+  };
   useEffect(() => {
     const refresh = () => void connectedRoles().then(setDevs);
     refresh();
@@ -664,7 +681,7 @@ export function PosPage({
     if (hasCash) {
       try {
         const kicked = await openDrawer();
-        drawerNote = kicked ? "Drawer open" : drawer === "printer" ? "Drawer opens with the receipt" : "";
+        drawerNote = kicked ? "Drawer open" : drawer === "printer" && devs.printer ? "Drawer opens with the receipt" : "";
       } catch (err) {
         drawerNote = err instanceof Error ? err.message : "The drawer didn't open";
       }
@@ -1008,6 +1025,28 @@ export function PosPage({
             {paid.drawer ? (
               <div className="till-chip ok" style={{ justifySelf: "center" }}>
                 {paid.drawer}
+              </div>
+            ) : null}
+            {printerOffer && !devs.printer && devicesSupported() ? (
+              <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="till-btn"
+                  onClick={async () => {
+                    try {
+                      await addDevice("printer");
+                      setDevs(await connectedRoles());
+                      closePrinterOffer();
+                    } catch (e) {
+                      flash(e instanceof Error ? e.message : "No device chosen");
+                    }
+                  }}
+                >
+                  Connect your receipt printer
+                </button>
+                <button type="button" className="till-btn" onClick={closePrinterOffer}>
+                  Not now
+                </button>
               </div>
             ) : null}
             {hasSms(connected) && paid.receipt ? (
