@@ -112,7 +112,7 @@ export default defineConfig({
         description: "My Tasks, Expense Claims, Payroll, and Wallet -- the employee side of Friday.",
         // Splash: the dark tile colour around the icon; title bar: the app header (--bg).
         id: "/minions/",
-        theme_color: "#f1efe8",
+        theme_color: "#f8f4ec",
         background_color: "#0a0a0a",
         display: "standalone",
         orientation: "portrait",

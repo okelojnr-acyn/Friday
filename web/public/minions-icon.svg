@@ -8,8 +8,7 @@
     <clipPath id="rightBody"><path d="M478 1024 V720 a172 172 0 0 1 344 0 V1024 Z"/></clipPath>
   </defs>
   <rect width="1024" height="1024" fill="url(#glow)"/>
-  <circle cx="650" cy="408" r="88" fill="none" stroke="#f5f4ef" stroke-width="40"/>
-  <circle cx="650" cy="408" r="30" fill="#f5f4ef"/>
+  <circle cx="650" cy="408" r="108" fill="#f5f4ef"/>
   <path d="M478 1024 V720 a172 172 0 0 1 344 0 V1024 Z" fill="#f5f4ef"/>
   <circle cx="374" cy="408" r="108" fill="#e07a35"/>
   <path d="M202 1024 V720 a172 172 0 0 1 344 0 V1024 Z" fill="#e07a35"/>
