@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MyPermissions } from "../lib/permissions";
 
 const get = vi.fn();
 vi.mock("../lib/api", async (orig) => ({
@@ -10,24 +11,40 @@ vi.mock("../lib/api", async (orig) => ({
 }));
 const integrations = vi.fn();
 vi.mock("../lib/integrations", () => ({ listIntegrations: () => integrations() }));
+let me: MyPermissions | null = null;
+vi.mock("../lib/permissions", async (orig) => ({
+  ...(await orig<typeof import("../lib/permissions")>()),
+  useMyPermissions: () => me,
+}));
+let org = "org-1";
+vi.mock("../lib/auth", () => ({ useAuth: () => ({ session: { orgId: org } }) }));
+let currency = "KES";
+vi.mock("../lib/orgSettings", () => ({ useOrgSettings: () => ({ currency }) }));
 
-import { GetStarted } from "./GetStarted";
+import { GetStarted, loadSteps } from "./GetStarted";
+
+const owner = (apps: string[]): MyPermissions => ({
+  role: "owner", perms: [], locations: ["*"], team_size: 0, staff_id: null, rules: { "settings.write": "all" }, apps,
+});
+const SHOP = ["crm", "invoicing", "inventory", "accounting", "minions"];
 
 function answers(over: Record<string, unknown> = {}) {
   const base: Record<string, unknown> = {
     "/api/inventory/products?limit=1": [{ id: "p" }],
     "/api/invoicing/invoices?limit=1": [],
+    "/api/hospitality/menu": [],
     "/orgs/members": [{ id: "owner" }],
     "/orgs/etims": { enabled: false },
     ...over,
   };
   get.mockImplementation((p: string) => Promise.resolve(base[p]));
+  integrations.mockResolvedValue([]);
 }
 
-const show = (sells = true) =>
+const show = () =>
   render(
     <MemoryRouter>
-      <GetStarted sells={sells} />
+      <GetStarted />
     </MemoryRouter>,
   );
 
@@ -36,35 +53,77 @@ afterEach(() => {
   get.mockReset();
   integrations.mockReset();
   localStorage.clear();
+  me = null;
+  org = "org-1";
+  currency = "KES";
 });
 
-describe("get started", () => {
-  it("ticks what the business has done and points at the next step", async () => {
+describe("setup steps", () => {
+  it("follow the apps that are on, each checked against the business's data", async () => {
     answers();
-    integrations.mockResolvedValue([]);
-    show();
-    expect(await screen.findByText("1 of 5 done. Each step ticks itself once it's done.")).toBeTruthy();
-    expect(screen.getByText("(done)").closest("a")?.textContent).toContain("Add your products");
-    expect(screen.getByText("Make your first sale").closest("a")?.className).toContain("is-next");
+    expect((await loadSteps(owner(SHOP), "KES")).map((s) => [s.key, s.done])).toEqual([
+      ["products", true], ["sale", false], ["staff", false], ["payments", false], ["etims", false],
+    ]);
+    // A restaurant adds a dish (and calls its products ingredients).
+    const food = await loadSteps(owner([...SHOP, "hospitality"]), "KES");
+    expect(food[0].key).toBe("dish");
+    expect(food.find((s) => s.key === "products")?.title).toBe("Add your ingredients and drinks");
   });
 
-  it("leaves the till out for a business that doesn't sell, and goes when everything is done", async () => {
-    answers({ "/orgs/members": [{ id: "a" }, { id: "b" }], "/orgs/etims": { enabled: true } });
-    integrations.mockResolvedValue([{ provider: "paystack" }]);
-    const { container } = show(false);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(container.textContent).toBe("");
-  });
-
-  it("stays hidden once the owner hides it", async () => {
+  it("leave eTIMS out outside Kenya, and the till out without Invoicing", async () => {
     answers();
-    integrations.mockResolvedValue([]);
+    const keys = (await loadSteps(owner(["inventory", "minions"]), "TZS")).map((s) => s.key);
+    expect(keys).toEqual(["products", "staff"]);
+  });
+});
+
+describe("the setup guide", () => {
+  it("opens by itself once for a new business, with one next step to do", async () => {
+    me = owner(SHOP);
+    answers();
     show();
-    fireEvent.click(await screen.findByRole("button", { name: "Hide this" }));
-    expect(screen.queryByText("Get started")).toBeNull();
+    expect(await screen.findByRole("dialog", { name: "Set up your business" })).toBeTruthy();
+    expect(screen.getByText("1 of 5 done")).toBeTruthy();
+    // Only the next step shows its action; the done one is ticked.
+    expect(screen.getByRole("link", { name: "Open the till" }).getAttribute("href")).toBe("/pos.html");
+    expect(screen.queryByRole("link", { name: "Add staff" })).toBeNull();
+    expect(screen.getByText("(done)").closest("li")?.textContent).toContain("Add your products");
+    // Closed, it waits in its corner and doesn't open by itself again.
+    fireEvent.click(screen.getByRole("button", { name: "Close the setup guide" }));
+    expect(screen.getByRole("button", { name: /Setup 1 of 5/ }).getAttribute("aria-expanded")).toBe("false");
     cleanup();
     show();
+    expect(await screen.findByRole("button", { name: /Setup 1 of 5/ })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens another step when it's picked", async () => {
+    me = owner(SHOP);
+    answers();
+    show();
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Add your staff" }));
+    expect(screen.getByRole("link", { name: "Add staff" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open the till" })).toBeNull();
+  });
+
+  it("stays away once hidden, for that business only", async () => {
+    me = owner(SHOP);
+    answers();
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Don't show this again" }));
+    expect(screen.queryByRole("button", { name: /Setup/ })).toBeNull();
+    cleanup();
+    org = "org-2";
+    show();
+    expect(await screen.findByRole("button", { name: /Setup 1 of 5/ })).toBeTruthy();
+  });
+
+  it("isn't shown to people who can't change settings", async () => {
+    me = { ...owner(SHOP), role: "branch_manager", rules: {} };
+    answers();
+    const { container } = show();
     await new Promise((r) => setTimeout(r, 0));
-    expect(screen.queryByText("Get started")).toBeNull();
+    expect(container.textContent).toBe("");
   });
 });

@@ -8,17 +8,18 @@ import { waitingTillBill } from "../lib/hospitality";
 import { Icon } from "../ui/Icon";
 import { useLoginFlow } from "./useLoginFlow";
 
-/** Passwordless throughout, matching Acyn Wallet's model: a passkey is
- * the primary path (usernameless -- the browser's own picker decides
- * which account, no email prompt), an emailed one-time code is the only
- * fallback. No password field anywhere. The steps live in useLoginFlow,
- * shared with Minions' own sign-in screen. */
+/** Passwordless throughout. One screen, like Google's, GitHub's and
+ * Stripe's sign-in (owner 2026-12-24: the login page needed a better
+ * design): the email first, with this device's passkeys offered in the
+ * field's own suggestions, "Email me a code", and "Sign in with a passkey"
+ * under an "or". No password field anywhere. The steps live in
+ * useLoginFlow, shared with Minions' own sign-in screen. */
 export function LoginPage() {
   const demo = useDemoRoles();
   const {
-    mode, setMode, email, setEmail, code, setCode, error, submitting,
-    onDemo, onPasskeyLogin, onRequestCode, onVerifyCode, onAddPasskey, skip,
-  } = useLoginFlow();
+    mode, setMode, email, setEmail, code, setCode, error, submitting, resent,
+    onDemo, onPasskeyLogin, onRequestCode, onResendCode, onVerifyCode, onAddPasskey, skip,
+  } = useLoginFlow("code-email");
 
   // The till (pos.html) signs in on its own; say so, and which bill is waiting.
   const till = typeof window !== "undefined" && window.location.pathname.startsWith("/pos");
@@ -26,7 +27,7 @@ export function LoginPage() {
   return (
     <AuthShell
       title={demo ? "Try Friday" : till ? "Sign in to the till" : "Log in to Friday"}
-      lead={demo ? undefined : till ? "The till keeps its own sign-in, so a cashier never takes over your Friday." : "With a passkey (your fingerprint, face or PIN), or a code we email you."}
+      lead={demo ? undefined : till ? "The till keeps its own sign-in, so a cashier never takes over your Friday." : "No password: a code by email, or your fingerprint or face with a passkey."}
       note={waiting ? `Waiting to be paid: ${waiting}` : undefined}
     >
         {error ? <div className="error-banner">{error}</div> : null}
@@ -47,17 +48,33 @@ export function LoginPage() {
         {/* The demo has only its own people: no sign-in or sign-up of a real account. */}
         {demo ? null : (
         <>
-        {mode === "passkey" ? (
-          <div className="form-grid">
-            <Button type="button" variant="primary" onClick={onPasskeyLogin} disabled={submitting}>
-              <Icon name="key" size={14} /> {submitting ? "Signing in..." : "Continue with a passkey"}
+        {mode === "passkey" || mode === "code-email" ? (
+          <form onSubmit={onRequestCode} className="form-grid">
+            <FieldWrap label="Email" required>
+              <Input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username webauthn"
+                placeholder="you@yourbusiness.com"
+                required
+                autoFocus
+              />
+            </FieldWrap>
+            <Button type="submit" variant="primary" disabled={submitting}>
+              {submitting ? "Sending..." : "Email me a code"}
             </Button>
-            <p className="field-label" style={{ textAlign: "center", marginTop: 4 }}>
-              <a href="#" onClick={(e) => (e.preventDefault(), setMode("code-email"))}>
-                Use an email code instead
-              </a>
-            </p>
-          </div>
+            {browserSupportsWebAuthn() ? (
+              <>
+                <div className="auth-or" aria-hidden="true">
+                  <span>or</span>
+                </div>
+                <Button type="button" onClick={onPasskeyLogin} disabled={submitting}>
+                  <Icon name="key" size={14} /> Sign in with a passkey
+                </Button>
+              </>
+            ) : null}
+          </form>
         ) : mode === "add-passkey" ? (
           <div className="form-grid">
             <p style={{ margin: 0 }}>
@@ -70,37 +87,19 @@ export function LoginPage() {
               Not now
             </Button>
           </div>
-        ) : mode === "code-email" ? (
-          <form onSubmit={onRequestCode} className="form-grid">
-            <FieldWrap label="Email" required>
-              <Input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="username webauthn"
-                required
-                autoFocus
-              />
-            </FieldWrap>
-            <Button type="submit" variant="primary" disabled={submitting}>
-              {submitting ? "Sending..." : "Email me a code"}
-            </Button>
-            {browserSupportsWebAuthn() ? (
-              <p className="field-label" style={{ textAlign: "center" }}>
-                <a href="#" onClick={(e) => (e.preventDefault(), setMode("passkey"))}>
-                  Use a passkey instead
-                </a>
-              </p>
-            ) : null}
-          </form>
         ) : (
           <form onSubmit={onVerifyCode} className="form-grid">
-            <p className="field-label">Code sent to {email}.</p>
+            <p className="field-label" role="status">
+              {resent ? "A new code is on its way to " : "We sent a 6-digit code to "}
+              <strong>{email}</strong>. It works for 10 minutes.
+            </p>
             <FieldWrap label="6-digit code" required>
               <Input
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
                 inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
                 maxLength={6}
                 required
                 autoFocus
@@ -109,6 +108,14 @@ export function LoginPage() {
             <Button type="submit" variant="primary" disabled={submitting}>
               {submitting ? "Verifying..." : "Verify and log in"}
             </Button>
+            <p className="field-label auth-links">
+              <button type="button" className="link-button" onClick={() => void onResendCode()} disabled={submitting}>
+                Send a new code
+              </button>
+              <button type="button" className="link-button" onClick={() => (setCode(""), setMode("code-email"))}>
+                Use a different email
+              </button>
+            </p>
           </form>
         )}
 

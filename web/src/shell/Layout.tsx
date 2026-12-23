@@ -10,6 +10,7 @@ import { Toaster } from "../ui/feedback";
 import { TopBar } from "../ui/TopBar";
 import { PageErrorBoundary } from "../ui/PageErrorBoundary";
 import { SampleDataBanner } from "./SampleData";
+import { GetStarted } from "./GetStarted";
 
 const STAFF_ROLES = ["member", "team_leader"];
 
@@ -45,6 +46,7 @@ function Layout() {
       <PageErrorBoundary key={reconnects}>
         <Outlet />
       </PageErrorBoundary>
+      <GetStarted />
       <GussWidget />
       <NewVersionBanner />
       <Toaster />
