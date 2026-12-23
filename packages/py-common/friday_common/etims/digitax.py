@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import time
 from datetime import date
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Any
 
 import httpx
@@ -48,7 +49,11 @@ class DigitaxError(Exception):
     def transient(self) -> bool:
         """Worth retrying as it is: DigiTax down, or a key problem the
         business fixes in settings (the sale itself is fine)."""
-        return self.status == 0 or self.status >= 500 or self.status in (401, 403, 429)
+        if self.status == 0 or self.status >= 500 or self.status in (401, 403, 429):
+            return True
+        # DigiTax checks sale_date against its own (UTC) day, so from 00:00 to
+        # 03:00 in Kenya the sale's true date is "in the future": wait it out.
+        return "cannot be in the future" in self.message
 
 
 def offline_receipt_url(business_id: str, number: str) -> str:
@@ -64,6 +69,12 @@ def _items(doc: SaleDocument) -> list[dict]:
     out = []
     for line in doc.lines:
         a = line_amounts(line, doc.prices_include_tax)
+        # DigiTax wants total_amount == quantity x unit_price to the cent. Round
+        # the unit price UP to a cent; the extra cent(s) go to the discount, so
+        # taxable and tax amounts stay exactly Friday's.
+        # shortcut: a fractional quantity (0.333 kg) can still miss by a cent; fix when a shop sells by weight through DigiTax.
+        unit = a["price"].quantize(Decimal(1), rounding=ROUND_CEILING)
+        total = (unit * a["qty"]).quantize(Decimal(1), rounding=ROUND_HALF_UP)
         # The barcode is the Friday product id; a typed invoice line has
         # none, so its name stands in (the same name is the same item).
         bar = line.barcode or "friday-" + hashlib.sha1(line.name.encode()).hexdigest()[:16]
@@ -73,11 +84,14 @@ def _items(doc: SaleDocument) -> list[dict]:
                 "item_name": line.name[:200],
                 "item_class_code": line.item_class or (CLASS_GOODS if line.barcode else CLASS_SERVICE),
                 "item_tax_type_code": line.tax_code if line.tax_code in CODES else "B",
-                "is_stockable": bool(line.barcode),
+                # Friday keeps the stock. Stockable items need stock sent to DigiTax
+                # first, or every sale fails "not enough stock for item" (asked
+                # DigiTax in writing 2026-12-23; revisit with their answer).
+                "is_stockable": False,
                 "quantity": float(a["qty"]),
-                "unit_price": money(a["price"]),
-                "total_amount": money(a["supply"]),
-                "discount_amount": money(a["discount"]),
+                "unit_price": money(unit),
+                "total_amount": money(total),
+                "discount_amount": money(total - a["gross"]),
                 "taxable_amount": money(a["gross"] - a["vat"]),
                 "tax_amount": money(a["vat"]),
             }
