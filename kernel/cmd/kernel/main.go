@@ -213,6 +213,7 @@ func main() {
 	mux.Handle("PUT /pos/pin", requireAuth(http.HandlerFunc(authHandlers.SetPosPin)))
 	mux.Handle("GET /pos/pins", requireAuth(http.HandlerFunc(authHandlers.ListPosPins)))
 	mux.Handle("PUT /pos/pins/{user_id}", requireAuth(http.HandlerFunc(authHandlers.SetPosPin)))
+	mux.Handle("POST /pos/cashiers", requireAuth(http.HandlerFunc(authHandlers.AddPosCashier)))
 	mux.Handle("POST /pos/pins/{user_id}/unlock", requireAuth(http.HandlerFunc(authHandlers.UnlockPosPin)))
 	mux.Handle("DELETE /pos/pins/{user_id}", requireAuth(http.HandlerFunc(authHandlers.ClearPosPin)))
 	mux.Handle("GET /pos/pin-events", requireAuth(http.HandlerFunc(authHandlers.PosPinEvents)))

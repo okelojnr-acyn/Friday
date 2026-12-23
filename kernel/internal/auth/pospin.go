@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/argon2"
@@ -47,6 +48,119 @@ var weakPins = map[string]bool{
 	"000000": true, "111111": true, "222222": true, "333333": true, "444444": true,
 	"555555": true, "666666": true, "777777": true, "888888": true, "999999": true,
 	"123456": true, "654321": true, "123123": true, "121212": true,
+}
+
+// pinProblem says what's wrong with a new PIN, or "" when it's fine.
+func pinProblem(pin string) string {
+	if !pinRe.MatchString(pin) {
+		return "a PIN is exactly 6 digits"
+	}
+	if weakPins[pin] {
+		return "that PIN is too easy to guess; pick another"
+	}
+	return ""
+}
+
+// TillOnlyDomain: a cashier added with just a name and a PIN (many duka
+// staff have no email) gets pos-<random>@cashier.invalid. ".invalid" never
+// delivers (RFC 2606), so the account can't sign in by email code or add a
+// passkey: only its PIN, on a till a manager trusted, as a member.
+const TillOnlyDomain = "cashier.invalid"
+
+// nameKey is how two names are compared: letters and digits only, lower
+// case ("JUMA K." and "juma k" are the same person on a till).
+func nameKey(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// IsTillOnly is true for an account made by AddPosCashier.
+func IsTillOnly(email string) bool {
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(email)), "@"+TillOnlyDomain)
+}
+
+// AddPosCashier (POST /pos/cashiers {"full_name", "pin"}): an owner or
+// admin adds a till cashier with no email: a till-only account, a member
+// with the cashier job, and their PIN, in one go. Counts against the
+// plan's staff cap like an invite.
+func (h *Handlers) AddPosCashier(w http.ResponseWriter, r *http.Request) {
+	claims, ok := posManager(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		FullName string `json:"full_name"`
+		Pin      string `json:"pin"`
+	}
+	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req)
+	req.FullName = strings.Join(strings.Fields(req.FullName), " ")
+	if nameKey(req.FullName) == "" || len(req.FullName) > 80 {
+		writeError(w, http.StatusBadRequest, "give the cashier's name (up to 80 characters)")
+		return
+	}
+	if msg := pinProblem(req.Pin); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	ctx := r.Context()
+	tx, err := h.Pool.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not add the cashier")
+		return
+	}
+	defer tx.Rollback(ctx)
+	if full, err := StaffFull(ctx, tx, claims.OrgID, true, ""); err == nil && full {
+		WritePlanLimit(w)
+		return
+	}
+	// The till lists cashiers by name: "JUMA", "juma." and "Juma" would be
+	// three buttons nobody can tell apart. Compare names without case,
+	// spaces or punctuation against everyone in the business.
+	var clash string
+	tx.QueryRow(ctx, `SELECT u.full_name FROM core.memberships m JOIN core.users u ON u.id = m.user_id
+		WHERE m.org_id = $1 AND lower(regexp_replace(u.full_name, '[^[:alnum:]]+', '', 'g')) = $2 LIMIT 1`,
+		claims.OrgID, nameKey(req.FullName)).Scan(&clash)
+	if clash != "" {
+		writeError(w, http.StatusConflict, "there's already a "+clash+" here; add a surname or an initial, like "+req.FullName+" K.")
+		return
+	}
+	tag := make([]byte, 8)
+	salt := make([]byte, 16)
+	if _, err := rand.Read(tag); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not add the cashier")
+		return
+	}
+	if _, err := rand.Read(salt); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not add the cashier")
+		return
+	}
+	email := "pos-" + hex.EncodeToString(tag) + "@" + TillOnlyDomain
+	var userID string
+	if err := tx.QueryRow(ctx, `INSERT INTO core.users (email, full_name) VALUES ($1, $2) RETURNING id::text`, email, req.FullName).Scan(&userID); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not add the cashier")
+		return
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO core.memberships (org_id, user_id, role, perms) VALUES ($1, $2::uuid, 'member', '{cashier}')`,
+		claims.OrgID, userID); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not add the cashier")
+		return
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO core.pos_pins (org_id, user_id, salt, hash) VALUES ($1, $2::uuid, $3, $4)`,
+		claims.OrgID, userID, salt, hashPin(req.Pin, salt)); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not add the cashier")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not add the cashier")
+		return
+	}
+	h.posEvent(ctx, claims.OrgID, &userID, nil, "pin_set")
+	writeJSON(w, http.StatusCreated, map[string]string{"user_id": userID, "full_name": req.FullName})
 }
 
 func hashPin(pin string, salt []byte) []byte {
@@ -183,12 +297,8 @@ func (h *Handlers) SetPosPin(w http.ResponseWriter, r *http.Request) {
 		Pin string `json:"pin"`
 	}
 	json.NewDecoder(r.Body).Decode(&req)
-	if !pinRe.MatchString(req.Pin) {
-		writeError(w, http.StatusBadRequest, "a PIN is exactly 6 digits")
-		return
-	}
-	if weakPins[req.Pin] {
-		writeError(w, http.StatusBadRequest, "that PIN is too easy to guess; pick another")
+	if msg := pinProblem(req.Pin); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	var member bool

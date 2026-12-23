@@ -115,6 +115,11 @@ export const myPosPin = () => api.get<{ has_pin: boolean }>("/pos/pin");
 export const setMyPosPin = (pin: string) => api.put<void>("/pos/pin", { pin });
 export const listPosPins = () => api.get<PosCashier[]>("/pos/pins");
 export const setPosPinFor = (userId: string, pin: string) => api.put<void>(`/pos/pins/${userId}`, { pin });
+/** A cashier with no email: a till-only account with this name and PIN. */
+export const addPosCashier = (fullName: string, pin: string) =>
+  api.post<{ user_id: string; full_name: string }>("/pos/cashiers", { full_name: fullName, pin });
+/** True for an account made by addPosCashier (kernel auth.TillOnlyDomain). */
+export const isTillOnly = (email?: string | null) => !!email && email.trim().toLowerCase().endsWith("@cashier.invalid");
 export const unlockPosPin = (userId: string) => api.post<void>(`/pos/pins/${userId}/unlock`);
 export const clearPosPin = (userId: string) => api.del<void>(`/pos/pins/${userId}`);
 export const listPosPinEvents = () => api.get<PosPinEvent[]>("/pos/pin-events");

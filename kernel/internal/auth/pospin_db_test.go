@@ -253,3 +253,102 @@ func TestTillApproval(t *testing.T) {
 		t.Fatalf("event: %q %v", kind, err)
 	}
 }
+
+// A cashier with no email: a name and a PIN make a till-only member who
+// signs in on a trusted till, and nowhere else.
+func TestTillOnlyCashier(t *testing.T) {
+	pool := testPool(t)
+	h := testHandlers(t, pool)
+	h.Issuer = NewIssuer("test-secret-test-secret-test-secret", time.Hour)
+	ctx := context.Background()
+	orgID := newOrg(t, pool)
+	ownerEmail := "owner-" + randHex(4) + "@example.com"
+	ownerID, err := h.joinOrg(ctx, ownerEmail, "Owner", orgID, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := claimsFor(ownerID, orgID, ownerEmail)
+	memberEmail := "m-" + randHex(4) + "@example.com"
+	memberID, _ := h.joinOrg(ctx, memberEmail, "Member", orgID, "member")
+	member := &Claims{OrgID: orgID, Role: "member", Email: memberEmail}
+	member.Subject = memberID
+
+	add := func(c *Claims, body map[string]string) *httptest.ResponseRecorder {
+		return doJSON(t, h.AddPosCashier, "POST", "/pos/cashiers", c, nil, body, nil)
+	}
+	if w := add(member, map[string]string{"full_name": "Juma", "pin": "582914"}); w.Code != 403 {
+		t.Fatalf("a member added a cashier: %d", w.Code)
+	}
+	viaPin := *owner
+	viaPin.Via = PosVia
+	if w := add(&viaPin, map[string]string{"full_name": "Juma", "pin": "582914"}); w.Code != 403 {
+		t.Fatalf("a PIN session added a cashier: %d", w.Code)
+	}
+	if w := add(owner, map[string]string{"full_name": "  ", "pin": "582914"}); w.Code != 400 {
+		t.Fatalf("no name: %d", w.Code)
+	}
+	if w := add(owner, map[string]string{"full_name": "Juma", "pin": "111111"}); w.Code != 400 {
+		t.Fatalf("weak PIN: %d", w.Code)
+	}
+	w := add(owner, map[string]string{"full_name": "Juma", "pin": "582914"})
+	if w.Code != 201 {
+		t.Fatalf("add: %d %s", w.Code, w.Body)
+	}
+	var made struct {
+		UserID string `json:"user_id"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &made)
+	// The same name in other case, spacing or punctuation is refused; a surname isn't.
+	for _, same := range []string{"JUMA", "juma.", " Ju ma "} {
+		if w := add(owner, map[string]string{"full_name": same, "pin": "582915"}); w.Code != 409 {
+			t.Fatalf("%q next to Juma: %d %s", same, w.Code, w.Body)
+		}
+	}
+	if w := add(owner, map[string]string{"full_name": "Juma  K.", "pin": "582916"}); w.Code != 201 {
+		t.Fatalf("Juma K.: %d %s", w.Code, w.Body)
+	}
+	if w := add(owner, map[string]string{"full_name": "...", "pin": "582917"}); w.Code != 400 {
+		t.Fatalf("a name of dots: %d", w.Code)
+	}
+
+	var email, role string
+	var perms []string
+	pool.QueryRow(ctx, `SELECT u.email, m.role, m.perms FROM core.users u JOIN core.memberships m ON m.user_id = u.id
+		WHERE u.id::text = $1 AND m.org_id::text = $2`, made.UserID, orgID).Scan(&email, &role, &perms)
+	if !IsTillOnly(email) || role != "member" || len(perms) != 1 || perms[0] != "cashier" {
+		t.Fatalf("made %q %q %v", email, role, perms)
+	}
+
+	// The PIN works on a trusted till, as a member with the till's access only.
+	w = doJSON(t, h.EnrolPosDevice, "POST", "/pos/devices", owner, nil, map[string]string{"name": "Till 1"}, nil)
+	var dev struct{ ID, Token string }
+	json.Unmarshal(w.Body.Bytes(), &dev)
+	w = doJSON(t, h.PosPinLogin, "POST", "/auth/pos/pin", nil, map[string]string{PosDeviceHeader: dev.Token},
+		map[string]string{"user_id": made.UserID, "pin": "582914"}, nil)
+	if w.Code != 200 {
+		t.Fatalf("PIN sign-in: %d %s", w.Code, w.Body)
+	}
+	var signed authResponse
+	json.Unmarshal(w.Body.Bytes(), &signed)
+	if signed.Role != "member" {
+		t.Fatalf("role %q", signed.Role)
+	}
+	// Without a trusted till the PIN does nothing.
+	w = doJSON(t, h.PosPinLogin, "POST", "/auth/pos/pin", nil, nil, map[string]string{"user_id": made.UserID, "pin": "582914"}, nil)
+	if w.Code != 403 {
+		t.Fatalf("PIN with no till: %d", w.Code)
+	}
+}
+
+func TestIsTillOnly(t *testing.T) {
+	for email, want := range map[string]bool{
+		"pos-ab12@cashier.invalid":   true,
+		" POS-AB12@Cashier.Invalid ": true,
+		"juma@example.com":           false,
+		"cashier.invalid@gmail.com":  false,
+	} {
+		if IsTillOnly(email) != want {
+			t.Errorf("IsTillOnly(%q) != %v", email, want)
+		}
+	}
+}
