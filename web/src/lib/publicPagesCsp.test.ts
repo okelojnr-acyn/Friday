@@ -1,12 +1,10 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import vercelJson from "../../vercel.json?raw";
 
 // Static pages in public/ get vercel.json's headers, not the SPA's. Friday
 // #279/#283 enforced a CSP that silently killed Guss's Telegram scan page
 // (inline script + telegram.org script blocked; iPhones lost the camera).
-const root = join(__dirname, "../..");
-const vercel = JSON.parse(readFileSync(join(root, "vercel.json"), "utf8")) as {
+const vercel = JSON.parse(vercelJson) as {
   headers: { source: string; headers: { key: string; value: string }[] }[];
 };
 
@@ -20,11 +18,12 @@ function cspFor(path: string): string {
   return csp;
 }
 
-const pages = readdirSync(join(root, "public")).filter((f) => f.endsWith(".html"));
+const htmlByPath = import.meta.glob<string>("../../public/*.html", { query: "?raw", import: "default", eager: true });
+const pages = Object.keys(htmlByPath).map((p) => p.split("/").pop()!);
 
 describe("public/*.html under the CSP", () => {
   it.each(pages)("%s has no inline scripts and every script is allowed", (page) => {
-    const html = readFileSync(join(root, "public", page), "utf8");
+    const html = htmlByPath[`../../public/${page}`];
     const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
     const csp = cspFor(`/${page}`);
     const scriptSrc = (csp.match(/script-src ([^;]+)/)?.[1] ?? "").split(" ");
