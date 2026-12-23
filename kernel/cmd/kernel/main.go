@@ -278,6 +278,7 @@ func main() {
 	mux.Handle("POST /orgs/etims/initialize", requireAuth(http.HandlerFunc(orgEtims.Initialize)))
 	mux.HandleFunc("GET /internal/etims/{org_id}", orgEtims.GetInternal)
 	mux.HandleFunc("GET /internal/etims-digitax", orgEtims.DigitaxOrgs)
+	mux.HandleFunc("GET /internal/etims-oscu", orgEtims.OSCUOrgs)
 	mux.Handle("GET /orgs/apps", requireAuth(http.HandlerFunc(catalog.List)))
 	mux.Handle("POST /orgs/apps/{app}/install", requireAuth(catalog.SetInstalled(true)))
 	mux.Handle("DELETE /orgs/apps/{app}/install", requireAuth(catalog.SetInstalled(false)))

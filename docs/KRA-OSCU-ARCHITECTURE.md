@@ -100,8 +100,8 @@ Server addresses (specification section 1.2):
 3. Friday calls `/selectInitOsdcInfo` with `dvcSrlNo`. KRA returns the
    communication key and the taxpayer's details.
 4. Friday checks that the PIN in KRA's answer is the business's own PIN, then
-   stores the communication key. (The library call is built; the settings
-   screen that runs it is in section 14.)
+   stores the communication key. (Business settings > eTIMS > Initialise
+   with KRA.)
 
 Key protection:
 - The communication key is **sealed at rest** with authenticated encryption
@@ -156,7 +156,7 @@ Cashier            Point of sale         Invoicing app                 KRA OSCU
    |------------------->| save sale             |                          |
    |                    |---------------------->| status = unfiled         |
    |  receipt (pending) |<----------------------|                          |
-   |                    |                       | sender (scheduled):      |
+   |                    |                       | sender (every 30 s):     |
    |                    |                       | claim the sale,          |
    |                    |                       | next invcNo for branch   |
    |                    |                       |---- /saveTrnsSalesOsdc ->|
@@ -202,7 +202,7 @@ filed. A filed sale is never edited: a change is a credit note plus a new sale.
 |---|---|
 | KRA unreachable, timeout, or HTTP error | The sale stays unfiled, attempts are counted, and it is retried with increasing delay. Trading continues. |
 | KRA refuses (code other than 000/001) | Status "KRA refused" with KRA's code and message shown on the invoice and in the eTIMS filing list. Retried after correction; the owner is told. |
-| KRA reports a duplicate (994) | The sale is not sent again with a new number. Friday reconciles it against KRA's records before marking it filed (section 14). |
+| KRA reports a duplicate (994) | If the previous try with that number got no answer, KRA most likely took it: the sale is not sent again, and a person checks the eTIMS portal and records KRA's receipt number. Otherwise the number clashes with one KRA holds from elsewhere: the sale never reached KRA, so it takes the next number and goes again (up to 20 times, then support is asked). |
 | A credit note whose sale isn't filed | Held until the sale is filed. |
 | The communication key is rejected | Sending stops for that branch and the owner is told to re-initialise; no sale is lost. |
 
@@ -302,18 +302,20 @@ Built and tested:
 - The OSCU library: every v2.0 function, request builders checked against the
   specification's samples, result-code handling, sandbox and production
   addresses, VSCU address support.
-- Sales and credit notes: background sending with claim, per-business
-  `invcNo` sequence, attempts and retry delay, credit notes held until their
-  sale is filed, KRA's answer stored and printed with the QR code.
+- Sales and credit notes: a scheduled background sender (every 30 seconds,
+  for businesses with automatic sending on and a device key) with claim,
+  per-business `invcNo` sequence, attempts and a growing retry delay (1 min,
+  5 min, 30 min, 2 h, then every 6 h), duplicate (994) handling as in
+  section 7, credit notes held until their sale is filed, KRA's answer stored
+  and printed with the QR code.
+- Device initialisation from Business settings (section 4): KRA's answer
+  checked against the business's PIN and branch, the CMC key sealed.
 - Item registration (`/saveItem`) from Inventory; buyer PIN capture and check
   at the counter; the offline sale queue; sealed key storage and service-token
   access in the kernel; the switch that keeps automated filing off by default.
 
 Completed before certification:
-- Device initialisation screen (section 4) and the code-list, item-class,
-  branch and notice downloads after it.
-- A scheduled OSCU sender (today it runs on request) and duplicate (994)
-  reconciliation.
+- The code-list, item-class, branch and notice downloads after initialisation.
 - Wiring purchases, stock movements, imports, branch customers, users and
   insurers into the Inventory, CRM and People screens.
 - Sending alerts for Friday Cloud Labs support.
