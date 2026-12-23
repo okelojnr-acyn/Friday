@@ -11,12 +11,12 @@ export type LoginMode = "passkey" | "code-email" | "code-entry" | "add-passkey";
 /** The passwordless sign-in steps (passkey first, an emailed code as the
  * fallback, then the offer to add a passkey), shared by Friday's LoginPage
  * and Minions' own sign-in screen so both behave the same. */
-export function useLoginFlow() {
+export function useLoginFlow(initial?: LoginMode) {
   const { loginWithPasskey, requestLoginCode, verifyCode, addPasskey, loginToDemo } = useAuth();
   const navigate = useNavigate();
   const canPasskey = browserSupportsWebAuthn();
 
-  const [mode, setMode] = useState<LoginMode>(canPasskey ? "passkey" : "code-email");
+  const [mode, setMode] = useState<LoginMode>(initial ?? (canPasskey ? "passkey" : "code-email"));
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +86,15 @@ export function useLoginFlow() {
     }, "Could not send a code");
   };
 
+  // "Send a new code" on the code step: same address, stays on the step.
+  const [resent, setResent] = useState(false);
+  const onResendCode = () =>
+    run(async () => {
+      await requestLoginCode(email);
+      setCode("");
+      setResent(true);
+    }, "Could not send a code");
+
   const onVerifyCode = (e: FormEvent) => {
     e.preventDefault();
     return run(async () => {
@@ -106,12 +115,13 @@ export function useLoginFlow() {
 
   const choose = (m: LoginMode) => {
     setError(null);
+    setResent(false);
     setMode(m);
   };
 
   return {
-    mode, setMode: choose, email, setEmail, code, setCode, error, submitting, canPasskey,
-    onDemo, onPasskeyLogin, onRequestCode, onVerifyCode, onAddPasskey,
+    mode, setMode: choose, email, setEmail, code, setCode, error, submitting, canPasskey, resent,
+    onDemo, onPasskeyLogin, onRequestCode, onResendCode, onVerifyCode, onAddPasskey,
     skip: () => {
       rememberPasskeyDeclined(email);
       navigate("/");
