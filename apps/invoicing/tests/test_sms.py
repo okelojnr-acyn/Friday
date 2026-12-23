@@ -316,3 +316,16 @@ async def test_till_receipt_by_text(client, texts, monkeypatch):
     assert texts[-1] == ("+254712345678", "Duka: receipt ABCD1234, KES 250.00. Thank you!")
     assert (await client.post("/pos/sales/ZZZZ9999/sms", json={"phone": "0712345678"})).status_code == 404
     assert (await client.post("/pos/sales/ABCD1234/sms", json={"phone": "nope"})).status_code == 422
+
+
+async def test_kernel_texts_sign_in_codes_through_the_business_sms(client, principal, kernel_auth_header, texts):
+    hook = "/internal/sign-in-code"
+    body = {"org_id": principal.org_id, "phone": "+254712345678", "text": "Your Friday sign-in code is 482913. It works for 10 minutes."}
+    assert (await client.post(hook, json=body)).status_code == 401, "kernel only"
+    r = await client.post(hook, json=body, headers=kernel_auth_header)
+    assert r.json() == {"sms": "sent"} and texts[-1] == ("+254712345678", "Duka: " + body["text"])
+    # Every code is its own text (no dedupe), and a bad number costs nothing.
+    assert (await client.post(hook, json=body, headers=kernel_auth_header)).json() == {"sms": "sent"} and len(texts) == 2
+    assert (await client.post(hook, json={**body, "phone": "0200 000"}, headers=kernel_auth_header)).json() == {"sms": "bad_phone"}
+    texts.state["config"] = {}
+    assert (await client.post(hook, json=body, headers=kernel_auth_header)).json() == {"sms": "not_connected"}

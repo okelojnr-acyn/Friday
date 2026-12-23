@@ -38,6 +38,10 @@ type Handlers struct {
 	// StartApps: the apps a business signing up here starts with (the
 	// "other" trade; Apps & integrations then asks what it does). nil: all.
 	StartApps []string
+	// SMS texts `text` to `phone` through business orgID's own SMS
+	// connection (Invoicing's /internal/sign-in-code). sent is false when
+	// that business has no SMS or its daily cap is reached. nil: no SMS.
+	SMS func(ctx context.Context, orgID, phone, text string) (sent bool, err error)
 }
 
 type registerRequest struct {
@@ -121,6 +125,8 @@ func (h *Handlers) Register(w http.ResponseWriter, r *http.Request) {
 
 type otpRequestBody struct {
 	Email string `json:"email"`
+	// Instead of the email: a phone saved on the account (auth/phone.go).
+	Phone string `json:"phone"`
 }
 
 // OtpRequest is the fallback login path's entry point: "email me a
@@ -134,6 +140,11 @@ func (h *Handlers) OtpRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if strings.TrimSpace(req.Phone) != "" {
+		h.smsLoginCode(ctx, req.Phone)
+		writeJSON(w, http.StatusAccepted, map[string]string{"message": "if that phone is on an account, a code was sent"})
+		return
+	}
 	if _, _, ok := findUserByEmail(ctx, h.Pool, req.Email); ok {
 		if code, err := h.Otp.Request(ctx, req.Email, "login", nil); err == nil {
 			_ = h.Mailer.Send(req.Email, "Your Friday login code",
@@ -147,6 +158,7 @@ func (h *Handlers) OtpRequest(w http.ResponseWriter, r *http.Request) {
 
 type otpVerifyBody struct {
 	Email string `json:"email"`
+	Phone string `json:"phone"`
 	Code  string `json:"code"`
 }
 
@@ -162,6 +174,15 @@ func (h *Handlers) OtpVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// A phone's code is the account's own login code, kept under its email.
+	if strings.TrimSpace(req.Phone) != "" {
+		email, ok := emailForPhone(ctx, h.Pool, req.Phone)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "invalid or expired code")
+			return
+		}
+		req.Email = email
+	}
 
 	if userID, _, ok := findUserByEmail(ctx, h.Pool, req.Email); ok {
 		_, err := h.Otp.Verify(ctx, req.Email, "login", req.Code)

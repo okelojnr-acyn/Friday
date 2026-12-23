@@ -159,6 +159,7 @@ func main() {
 		Demo:      auth.ParseDemoUsers(os.Getenv("FRIDAY_DEMO_USERS")),
 		StartApps: org.TradeApps["other"],
 	}
+	authHandlers.SMS = smsVia(apps, eventsToken)
 	requireAuth := auth.RequireAuth(issuer)
 
 	mux := http.NewServeMux()
@@ -178,6 +179,10 @@ func main() {
 	mux.HandleFunc("POST /auth/demo", authHandlers.DemoSignIn)
 	mux.HandleFunc("POST /auth/otp/request", authHandlers.OtpRequest)
 	mux.HandleFunc("POST /auth/otp/verify", authHandlers.OtpVerify)
+	mux.Handle("GET /auth/phone", requireAuth(http.HandlerFunc(authHandlers.MyPhone)))
+	mux.Handle("POST /auth/phone", requireAuth(http.HandlerFunc(authHandlers.PhoneStart)))
+	mux.Handle("POST /auth/phone/confirm", requireAuth(http.HandlerFunc(authHandlers.PhoneConfirm)))
+	mux.Handle("DELETE /auth/phone", requireAuth(http.HandlerFunc(authHandlers.PhoneRemove)))
 	mux.HandleFunc("POST /auth/invites/accept", authHandlers.AcceptInvite)
 	// POS clock-in device: logs in an existing account or joins an
 	// admin-invited one, same honest-vs-silent tradeoff call noted on
