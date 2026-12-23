@@ -207,6 +207,25 @@ async def shop_order_sms(body: dict, session: AsyncSession = Depends(get_session
 PLACED_PER_HOUR = 3
 
 
+class SignInCode(BaseModel):
+    org_id: uuid.UUID
+    phone: str = Field(max_length=32)
+    text: str = Field(min_length=1, max_length=160)
+
+
+@router.post("/internal/sign-in-code", dependencies=[Depends(require_kernel_token)])
+async def sign_in_code(body: SignInCode, session: AsyncSession = Depends(get_session)):
+    """The kernel texts a sign-in code (or a code to add a phone) through
+    this business's SMS (kernel/internal/auth/phone.go): its own provider,
+    its daily cap and its SMS log, like any other text. The kernel keeps
+    the code's own limits. Always 200 with what happened."""
+    org_id = str(body.org_id)
+    await set_org_context(session, org_id)
+    shop, _ = await business(org_id)
+    # A unique key: each code is its own text, never deduplicated away.
+    return {"sms": await send(session, org_id, f"signin:{uuid.uuid4()}", body.phone, compose(shop, body.text))}
+
+
 async def _placed_last_hour(session: AsyncSession, org_id: str, phone: str) -> int:
     to = e164(phone)
     if not to:

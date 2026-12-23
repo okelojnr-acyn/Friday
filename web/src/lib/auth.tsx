@@ -163,12 +163,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const requestLoginCode = useCallback(async (email: string) => {
-    await kernelPost("/auth/otp/request", { email });
+    await kernelPost("/auth/otp/request", loginTarget(email));
   }, []);
 
   const verifyCode = useCallback(
     async (email: string, code: string) => {
-      const resp = await kernelPost<AuthResponse>("/auth/otp/verify", { email, code });
+      const resp = await kernelPost<AuthResponse>("/auth/otp/verify", { ...loginTarget(email), code });
       applyAuthResponse(resp);
     },
     [applyAuthResponse],
@@ -336,4 +336,11 @@ export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error("useAuth must be used within AuthProvider");
   return ctx;
+}
+
+/** What someone typed to sign in: an email, or (no "@") a phone that
+ * gets its code by SMS (kernel auth/phone.go). */
+export function loginTarget(typed: string): { email: string } | { phone: string } {
+  const t = typed.trim();
+  return t.includes("@") ? { email: t } : { phone: t };
 }
