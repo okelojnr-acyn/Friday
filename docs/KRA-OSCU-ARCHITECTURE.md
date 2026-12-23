@@ -285,9 +285,11 @@ Protection Act 2019: used only to file with KRA and serve the business.
 
 - Each business sees, per invoice, whether it is filed, waiting or refused,
   with KRA's message, and can retry a refused one after fixing it.
-- Friday Cloud Labs monitors sending per branch: unfiled sales older than a
-  set time, refusal rates and key errors raise an alert to the support team
-  (section 14).
+- Friday Cloud Labs monitors automatic sending: after each pass Invoicing
+  records, per business, the sales not with KRA an hour after they were made,
+  the refused ones and those waiting for a person. The totals (counts only)
+  reach the support monitor, which alerts when a sale has waited over two
+  hours or when one needs a person.
 - Support: **[vendor: support email, phone and hours]**.
 
 ## 13. Change control and re-certification
@@ -320,7 +322,6 @@ Built and tested:
 Completed before certification:
 - Wiring purchases, stock movements, imports, branch customers, users and
   insurers into the Inventory, CRM and People screens.
-- Sending alerts for Friday Cloud Labs support.
 - The full sandbox test run (section 11), with its results attached to the
   application.
 

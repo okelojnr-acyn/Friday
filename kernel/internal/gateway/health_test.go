@@ -83,3 +83,32 @@ func TestHealthReportsDeliveryLag(t *testing.T) {
 		t.Fatalf("got %+v", rep.Deliveries)
 	}
 }
+
+// Invoicing's eTIMS sending totals reach the kernel's /health for Friday
+// Cloud Labs support's monitor; an app without them adds nothing.
+func TestHealthPassesOnEtimsTotals(t *testing.T) {
+	inv := appServer(200, `{"status":"ok","db":"ok","etims":{"businesses":3,"waiting":2,"oldest_waiting_seconds":7300,"failing":1,"needs_person":1}}`)
+	defer inv.Close()
+	crm := appServer(200, `{"status":"ok","db":"ok"}`)
+	defer crm.Close()
+	code, rep := runHealth(t, []registry.App{{Name: "invoicing", BaseURL: inv.URL}, {Name: "crm", BaseURL: crm.URL}}, fakePinger{})
+	var e struct {
+		Businesses  int `json:"businesses"`
+		Oldest      int `json:"oldest_waiting_seconds"`
+		NeedsPerson int `json:"needs_person"`
+	}
+	if code != 200 || json.Unmarshal(rep.Etims, &e) != nil || e.Businesses != 3 || e.Oldest != 7300 || e.NeedsPerson != 1 {
+		t.Fatalf("got %d %s", code, rep.Etims)
+	}
+	// A broken invoicing reports its failure, not stale figures.
+	bad := appServer(503, `{"status":"error","error":"OperationalError","etims":{"businesses":9}}`)
+	defer bad.Close()
+	_, rep = runHealth(t, []registry.App{{Name: "invoicing", BaseURL: bad.URL}}, fakePinger{})
+	if len(rep.Etims) != 0 {
+		t.Fatalf("figures from a failing app: %s", rep.Etims)
+	}
+	_, rep = runHealth(t, []registry.App{{Name: "crm", BaseURL: crm.URL}}, fakePinger{})
+	if len(rep.Etims) != 0 {
+		t.Fatalf("etims without an app reporting it: %s", rep.Etims)
+	}
+}

@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -32,6 +33,9 @@ type healthReport struct {
 	// Deliveries whose next try is due now; a growing oldest_due_seconds
 	// means the delivery loop is behind (FCL alerts on it).
 	Deliveries *deliveryHealth `json:"deliveries,omitempty"`
+	// Etims: Invoicing's totals for automatic eTIMS sending (counts only),
+	// passed through for Friday Cloud Labs support's monitor.
+	Etims json.RawMessage `json:"etims,omitempty"`
 }
 
 type deliveryHealth struct {
@@ -89,9 +93,12 @@ func HealthHandler(apps []registry.App, db Pinger, client *http.Client) http.Han
 			wg.Add(1)
 			go func(app registry.App) {
 				defer wg.Done()
-				h := checkApp(ctx, client, app)
+				h, etims := checkApp(ctx, client, app)
 				mu.Lock()
 				report.Apps[app.Name] = h
+				if len(etims) > 0 {
+					report.Etims = etims
+				}
 				mu.Unlock()
 			}(app)
 		}
@@ -125,26 +132,28 @@ func HealthHandler(apps []registry.App, db Pinger, client *http.Client) http.Han
 	})
 }
 
-func checkApp(ctx context.Context, client *http.Client, app registry.App) componentHealth {
+// checkApp also returns the app's "etims" figures, when it reports any.
+func checkApp(ctx context.Context, client *http.Client, app registry.App) (componentHealth, json.RawMessage) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(app.BaseURL, "/")+"/health", nil)
 	if err != nil {
-		return componentHealth{Status: "error", Error: "bad app URL"}
+		return componentHealth{Status: "error", Error: "bad app URL"}, nil
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return componentHealth{Status: "error", Error: "unreachable"}
+		return componentHealth{Status: "error", Error: "unreachable"}, nil
 	}
 	defer resp.Body.Close()
 	var body struct {
-		Status string `json:"status"`
-		Error  string `json:"error"`
+		Status string          `json:"status"`
+		Error  string          `json:"error"`
+		Etims  json.RawMessage `json:"etims"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&body)
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body)
 	if resp.StatusCode == http.StatusOK && body.Status == "ok" {
-		return componentHealth{Status: "ok"}
+		return componentHealth{Status: "ok"}, body.Etims
 	}
 	if body.Error != "" {
-		return componentHealth{Status: "error", Error: body.Error}
+		return componentHealth{Status: "error", Error: body.Error}, nil
 	}
-	return componentHealth{Status: "error", Error: http.StatusText(resp.StatusCode)}
+	return componentHealth{Status: "error", Error: http.StatusText(resp.StatusCode)}, nil
 }

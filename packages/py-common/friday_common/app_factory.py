@@ -64,7 +64,16 @@ def create_app(service_name: str, version: str = "0.1.0") -> FastAPI:
                 status_code=503,
                 content={"status": "error", "service": service_name, "error": type(exc).__name__},
             )
-        return JSONResponse({"status": "ok", "service": service_name, "db": "ok"})
+        body = {"status": "ok", "service": service_name, "db": "ok"}
+        # An app may add its own figures (Invoicing: eTIMS sending). Never
+        # let them break readiness.
+        extra = getattr(app.state, "health_extra", None)
+        if extra is not None:
+            try:
+                body |= extra()
+            except Exception:  # noqa: BLE001
+                pass
+        return JSONResponse(body)
 
     @system.get("/schema")
     def schema() -> list[dict]:
