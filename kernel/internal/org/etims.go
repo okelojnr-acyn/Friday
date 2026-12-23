@@ -95,6 +95,12 @@ type etimsView struct {
 	DeviceSerial string `json:"device_serial"`
 	VSCUURL      string `json:"vscu_url"`
 	CMCKeySet    bool   `json:"cmc_key_set"`
+	// What KRA confirmed at device initialisation (POST /orgs/etims/initialize).
+	DeviceSDCID         string     `json:"device_sdc_id"`
+	DeviceMRCNo         string     `json:"device_mrc_no"`
+	KRATaxpayerName     string     `json:"kra_taxpayer_name"`
+	KRABranchName       string     `json:"kra_branch_name"`
+	DeviceInitializedAt *time.Time `json:"device_initialized_at"`
 	// DigiTax (mode "digitax"): the key and webhook secret are write-only;
 	// the business id comes from DigiTax when the key is saved.
 	DigitaxKeySet     bool   `json:"digitax_key_set"`
@@ -111,7 +117,7 @@ type etimsView struct {
 
 var (
 	branchIDRe     = regexp.MustCompile(`^[0-9]{2}$`)
-	deviceSerialRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+	deviceSerialRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`) // KRA: up to 100
 )
 
 func etimsCaller(w http.ResponseWriter, r *http.Request) (*auth.Claims, bool) {
@@ -133,10 +139,12 @@ func (e *Etims) load(r *http.Request, orgID string) (etimsView, error) {
 	var updated time.Time
 	err := e.Pool.QueryRow(r.Context(), `
 		SELECT enabled, environment, mode, branch_id, device_serial, vscu_url, cmc_key || cmc_key_sealed, updated_at,
-		       digitax_api_key <> '', digitax_webhook_secret <> '', digitax_business_id, managed_by
+		       digitax_api_key <> '', digitax_webhook_secret <> '', digitax_business_id, managed_by,
+		       device_sdc_id, device_mrc_no, kra_taxpayer_name, kra_branch_name, device_initialized_at
 		FROM core.org_etims WHERE org_id = $1`, orgID,
 	).Scan(&v.Enabled, &v.Environment, &v.Mode, &v.BranchID, &v.DeviceSerial, &v.VSCUURL, &cmc, &updated,
-		&v.DigitaxKeySet, &v.DigitaxSecretSet, &v.DigitaxBusinessID, &v.ManagedBy)
+		&v.DigitaxKeySet, &v.DigitaxSecretSet, &v.DigitaxBusinessID, &v.ManagedBy,
+		&v.DeviceSDCID, &v.DeviceMRCNo, &v.KRATaxpayerName, &v.KRABranchName, &v.DeviceInitializedAt)
 	switch {
 	case err == pgx.ErrNoRows:
 	case err != nil:
@@ -233,7 +241,7 @@ func (e *Etims) Put(w http.ResponseWriter, r *http.Request) {
 		cur.DeviceSerial = strings.TrimSpace(*req.DeviceSerial)
 	}
 	if cur.DeviceSerial != "" && !deviceSerialRe.MatchString(cur.DeviceSerial) {
-		bad("the device serial is letters, digits, - and _, up to 40")
+		bad("the device serial is letters, digits, - and _, up to 100")
 		return
 	}
 	if req.VSCUURL != nil {
@@ -403,6 +411,8 @@ func (e *Etims) GetInternal(w http.ResponseWriter, r *http.Request) {
 		"device_serial":        v.DeviceSerial,
 		"vscu_url":             v.VSCUURL,
 		"cmc_key":              cmc,
+		"device_sdc_id":        v.DeviceSDCID,
+		"device_mrc_no":        v.DeviceMRCNo,
 		"tax_pin":              v.TaxPIN,
 		"business_name":        name,
 		"vat_registered":       tax.VATRegistered,

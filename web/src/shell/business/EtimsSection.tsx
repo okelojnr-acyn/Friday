@@ -21,6 +21,12 @@ interface EtimsSettings {
   digitax_secret_set?: boolean;
   digitax_business_id?: string;
   managed_by?: "business" | "platform" | "partner";
+  // What KRA confirmed at device initialisation; absent from an older kernel.
+  device_sdc_id?: string;
+  device_mrc_no?: string;
+  kra_taxpayer_name?: string;
+  kra_branch_name?: string;
+  device_initialized_at?: string | null;
 }
 
 const MANAGED: Record<string, string> = {
@@ -68,25 +74,48 @@ export function EtimsSection({ canEdit, digitaxOnly = false }: { canEdit: boolea
   const digitax = v.mode === "digitax";
   const set = <K extends keyof EtimsSettings>(k: K, val: EtimsSettings[K]) => setV((x) => (x ? { ...x, [k]: val } : x));
 
+  function settingsBody(extra?: { clear_cmc_key?: boolean }): Record<string, unknown> {
+    const body: Record<string, unknown> = {
+      enabled: v!.enabled,
+      environment: v!.environment,
+      mode: v!.mode,
+      branch_id: v!.branch_id,
+      device_serial: v!.device_serial,
+      vscu_url: v!.vscu_url,
+      ...extra,
+    };
+    if (cmcKey.trim()) body.cmc_key = cmcKey.trim();
+    if (dtKey.trim()) body.digitax_api_key = dtKey.trim();
+    if (dtSecret.trim()) body.digitax_webhook_secret = dtSecret.trim();
+    return body;
+  }
+
+  // Saves what's on the form (so a serial just typed is the one used), then
+  // asks KRA to initialise the device; the kernel keeps the CMC key sealed.
+  async function initialise() {
+    if (!v) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.put<EtimsSettings>("/orgs/etims", settingsBody());
+      setV(await api.post<EtimsSettings>("/orgs/etims/initialize"));
+      setCmcKey("");
+      setNotice("KRA initialised the device. The CMC key is stored.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not initialise the device.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function save(extra?: { clear_cmc_key?: boolean }) {
     if (!v) return;
     setSaving(true);
     setError(null);
     setNotice(null);
     try {
-      const body: Record<string, unknown> = {
-        enabled: v.enabled,
-        environment: v.environment,
-        mode: v.mode,
-        branch_id: v.branch_id,
-        device_serial: v.device_serial,
-        vscu_url: v.vscu_url,
-        ...extra,
-      };
-      if (cmcKey.trim()) body.cmc_key = cmcKey.trim();
-      if (dtKey.trim()) body.digitax_api_key = dtKey.trim();
-      if (dtSecret.trim()) body.digitax_webhook_secret = dtSecret.trim();
-      setV(await api.put<EtimsSettings>("/orgs/etims", body));
+      setV(await api.put<EtimsSettings>("/orgs/etims", settingsBody(extra)));
       setCmcKey("");
       setDtKey("");
       setDtSecret("");
@@ -225,12 +254,49 @@ export function EtimsSection({ canEdit, digitaxOnly = false }: { canEdit: boolea
           />
         </FieldWrap>
       ) : null}
+      {v.device_sdc_id === undefined ? (
+        <p className="field-label" style={{ maxWidth: "60ch", margin: 0 }}>
+          Initialising the device from here needs the latest Friday: press Update in Friday Host. Until then, paste the CMC
+          key below.
+        </p>
+      ) : (
+        // Not a FieldWrap: that's a <label>, which would name the button after
+        // the whole block and press it on any click on the text.
+        <div className="field">
+          <span className="field-label">Device</span>
+          <div style={{ display: "grid", gap: 8 }}>
+            {v.device_initialized_at ? (
+              <div className="field-label" role="status">
+                Initialised with KRA on {new Date(v.device_initialized_at).toLocaleDateString()}
+                {v.kra_taxpayer_name ? ` for ${v.kra_taxpayer_name}` : ""}
+                {v.kra_branch_name ? `, ${v.kra_branch_name}` : ""}. SDC ID{" "}
+                <span style={{ fontFamily: "var(--font-mono, monospace)" }}>{v.device_sdc_id || "?"}</span>, MRC{" "}
+                <span style={{ fontFamily: "var(--font-mono, monospace)" }}>{v.device_mrc_no || "?"}</span>.
+              </div>
+            ) : (
+              <div className="field-label">
+                Not initialised yet. Once KRA approves your OSCU request and gives you the device serial, enter it above and
+                initialise: KRA sends back the CMC key and Friday stores it.
+              </div>
+            )}
+            <div>
+              <Button
+                size="sm"
+                onClick={() => initialise()}
+                disabled={saving || Boolean(managed) || !v.device_serial.trim() || !v.tax_pin}
+              >
+                {v.device_initialized_at ? "Initialise again" : "Initialise with KRA"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
       <FieldWrap label="CMC key">
         <Input
           type="password"
           name="etims-cmc-key"
           autoComplete="new-password"
-          placeholder={v.cmc_key_set ? "Stored. Type a new one to replace it." : "From device initialisation"}
+          placeholder={v.cmc_key_set ? "Stored. Type a new one to replace it." : "Filled in when you initialise the device, or paste one"}
           value={cmcKey}
           onChange={(e) => setCmcKey(e.target.value)}
         />
