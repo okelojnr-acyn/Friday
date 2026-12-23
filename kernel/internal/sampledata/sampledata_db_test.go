@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/acyn-innovation/friday/kernel/internal/db"
@@ -228,5 +229,61 @@ func TestEtimsOnRefuses(t *testing.T) {
 	}
 	if n := count(t, pool, `SELECT count(*) FROM sampletest.products WHERE org_id = $1`, org); n != 0 {
 		t.Fatal("the seed ran")
+	}
+}
+
+// A pooled connection that ran set_config('app.current_org_id', x, true)
+// before holds '' there; an app's RLS policy then casts '' to uuid and the
+// read fails. Status and seed must read as the business (2026-12-23: the
+// shared box offered no samples and every seed failed with 22P02).
+func TestReadsAsTheOrgUnderRLS(t *testing.T) {
+	base := testPool(t)
+	ctx := context.Background()
+	for _, q := range []string{
+		`CREATE SCHEMA IF NOT EXISTS samplerls`,
+		`CREATE TABLE IF NOT EXISTS samplerls.items (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), org_id UUID NOT NULL)`,
+		`ALTER TABLE samplerls.items ENABLE ROW LEVEL SECURITY`,
+		`ALTER TABLE samplerls.items FORCE ROW LEVEL SECURITY`,
+		`DROP POLICY IF EXISTS org_isolation ON samplerls.items`,
+		`CREATE POLICY org_isolation ON samplerls.items
+			USING (org_id = current_setting('app.current_org_id', true)::uuid)
+			WITH CHECK (org_id = current_setting('app.current_org_id', true)::uuid)`,
+	} {
+		if _, err := base.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := pgxpool.ParseConfig(os.Getenv("KERNEL_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+		_, err := c.Exec(ctx, `SET app.current_org_id = ''`) // what a reused connection holds
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	org := newOrg(t, pool)
+	seed := func(ctx context.Context, _, _ string) error {
+		return asOrg(ctx, pool, org, func(q querier) error {
+			_, err := q.Exec(ctx, `INSERT INTO samplerls.items (org_id) VALUES ($1)`, org)
+			return err
+		})
+	}
+	h := &Handler{Pool: pool, Seed: seed, Settle: 5 * time.Second}
+	if w := do(h, "GET", org, "owner"); w.Code != 200 || !strings.Contains(w.Body.String(), `"offer":true`) {
+		t.Fatalf("status: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", org, "owner"); w.Code != http.StatusCreated {
+		t.Fatalf("seed: %d %s", w.Code, w.Body)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM core.sample_rows WHERE org_id = $1 AND table_name = '"samplerls"."items"'`, org); n != 1 {
+		t.Fatalf("%d RLS rows recorded, want 1", n)
+	}
+	if w := do(h, "DELETE", org, "owner"); w.Code != 200 || !strings.Contains(w.Body.String(), `"deleted":1`) {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
 	}
 }

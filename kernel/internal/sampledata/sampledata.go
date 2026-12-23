@@ -38,7 +38,27 @@ type Handler struct {
 
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// asOrg runs fn in a transaction as the business, so the apps' RLS policies
+// (org_id = current_setting('app.current_org_id', true)::uuid) see it. Read
+// straight from the pool, a connection that ran set_config(..., true) before
+// holds '' there, and ''::uuid fails the whole query (shared box, 2026-12-23).
+func asOrg(ctx context.Context, pool *pgxpool.Pool, org string, fn func(q querier) error) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.current_org_id', $1, true)`, org); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 type table struct {
@@ -252,7 +272,7 @@ func remove(ctx context.Context, pool *pgxpool.Pool, org string, rows map[string
 
 // hasRealActivity: a business that already sells, or files with eTIMS,
 // never gets samples mixed into its books.
-func hasRealActivity(ctx context.Context, pool *pgxpool.Pool, org string) (string, error) {
+func hasRealActivity(ctx context.Context, pool querier, org string) (string, error) {
 	var etims bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM core.org_etims WHERE org_id = $1 AND enabled)`, org).Scan(&etims); err != nil {
 		return "", err
@@ -307,7 +327,14 @@ func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 	}
 	offer := false
 	if state == "" && role == "owner" {
-		why, err := hasRealActivity(r.Context(), h.Pool, org)
+		var why string
+		err := asOrg(r.Context(), h.Pool, org, func(q querier) (err error) {
+			why, err = hasRealActivity(r.Context(), q, org)
+			return err
+		})
+		if err != nil {
+			log.Printf("sample data %s: status: %v", org, err)
+		}
 		offer = err == nil && why == ""
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"state": state, "offer": offer})
@@ -364,28 +391,33 @@ func (h *Handler) seed(ctx context.Context, org, authorization string) (n int, e
 		}
 		_, _ = h.Pool.Exec(ctx, `DELETE FROM core.sample_data WHERE org_id = $1`, org)
 	}()
-	why, err := hasRealActivity(ctx, h.Pool, org)
-	if err != nil {
+	var why string
+	var ts []table
+	var before map[string]map[string]bool
+	if err := asOrg(ctx, h.Pool, org, func(q querier) (err error) {
+		if why, err = hasRealActivity(ctx, q, org); err != nil || why != "" {
+			return err
+		}
+		if ts, err = tables(ctx, q); err != nil {
+			return err
+		}
+		before, err = snapshot(ctx, q, ts, org)
+		return err
+	}); err != nil {
 		return 0, err
 	}
 	if why != "" {
 		return 0, refusal(why)
 	}
-	ts, err := tables(ctx, h.Pool)
-	if err != nil {
-		return 0, err
-	}
-	before, err := snapshot(ctx, h.Pool, ts, org)
-	if err != nil {
-		return 0, err
-	}
 	diff := func() error {
-		after, err := snapshot(ctx, h.Pool, ts, org)
-		if err != nil {
-			return err
-		}
-		made = added(before, after)
-		return nil
+		return asOrg(ctx, h.Pool, org, func(q querier) error {
+			after, err := snapshot(ctx, q, ts, org)
+			if err != nil {
+				return err
+			}
+			made = added(before, after)
+			return nil
+		})
 	}
 	var trade string
 	if err := h.Pool.QueryRow(ctx, `SELECT trade FROM core.orgs WHERE id = $1`, org).Scan(&trade); err != nil {
@@ -399,7 +431,11 @@ func (h *Handler) seed(ctx context.Context, org, authorization string) (n int, e
 	}
 	deadline := time.Now().Add(settle)
 	for {
-		p, err := pending(ctx, h.Pool, org)
+		var p int
+		err := asOrg(ctx, h.Pool, org, func(q querier) (err error) {
+			p, err = pending(ctx, q, org)
+			return err
+		})
 		if err != nil {
 			return 0, err
 		}
@@ -430,6 +466,9 @@ func (h *Handler) seed(ctx context.Context, org, authorization string) (n int, e
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.current_org_id', $1, true)`, org); err != nil {
+		return 0, err
+	}
 	var keys [][]any
 	for name, ks := range made {
 		for _, k := range ks {
