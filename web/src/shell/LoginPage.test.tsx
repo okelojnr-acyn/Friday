@@ -32,7 +32,7 @@ afterEach(() => {
 describe("log in", () => {
   it("is one screen: email first, a code, or a passkey", () => {
     show();
-    expect(screen.getByLabelText(/Email/).getAttribute("autocomplete")).toBe("username webauthn");
+    expect(screen.getByLabelText(/Email or phone/).getAttribute("autocomplete")).toBe("username webauthn");
     expect(screen.getByRole("button", { name: "Email me a code" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Sign in with a passkey/ }));
     expect(loginWithPasskey).toHaveBeenCalled();
@@ -40,7 +40,7 @@ describe("log in", () => {
 
   it("asks for the code with the phone's autofill, and can send a new one or start again", async () => {
     show();
-    fireEvent.change(screen.getByLabelText(/Email/), { target: { value: "juma@duka.test" } });
+    fireEvent.change(screen.getByLabelText(/Email or phone/), { target: { value: "juma@duka.test" } });
     fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
     const code = await screen.findByLabelText(/6-digit code/);
     expect(code.getAttribute("autocomplete")).toBe("one-time-code");
@@ -51,5 +51,14 @@ describe("log in", () => {
     expect(requestLoginCode).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole("button", { name: "Use a different email" }));
     expect(screen.getByRole("button", { name: "Email me a code" })).toBeTruthy();
+  });
+
+  it("texts the code when a phone is typed", async () => {
+    show();
+    fireEvent.change(screen.getByLabelText(/Email or phone/), { target: { value: "0712 345 678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Text me a code" }));
+    expect(await screen.findByText(/We texted a 6-digit code to/)).toBeTruthy();
+    expect(requestLoginCode).toHaveBeenCalledWith("0712 345 678");
+    expect(screen.getByRole("button", { name: "Use a different number" })).toBeTruthy();
   });
 });

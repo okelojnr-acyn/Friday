@@ -119,6 +119,8 @@ export function AccountPage() {
         </div>
       </div>
 
+      <PhoneCard />
+
       <div className="card card-padded" style={{ marginTop: 16 }}>
         <h2 style={{ fontSize: 16, marginTop: 0 }}>Devices</h2>
         <p className="field-label" style={{ marginTop: 0 }}>
@@ -156,6 +158,93 @@ export function AccountPage() {
           </Button>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** A phone for sign-in codes by SMS (kernel auth/phone.go): saved only
+ * once the code texted to it is typed here. Hidden on a kernel without it. */
+function PhoneCard() {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [phone, setPhone] = useState("");
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    api.get<{ phone: string }>("/auth/phone").then((r) => setSaved(r.phone), () => setSaved(null));
+  }, []);
+  if (saved === null) return null;
+
+  async function go(fn: () => Promise<void>) {
+    setBusy(true);
+    setNote(null);
+    try {
+      await fn();
+    } catch (err) {
+      setNote({ ok: false, text: err instanceof ApiError ? err.message : "That didn't work; try again." });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="card card-padded" style={{ marginTop: 16 }}>
+      <h2 style={{ fontSize: 16, marginTop: 0 }}>Phone for sign-in codes</h2>
+      <p className="field-label" style={{ marginTop: 0 }}>
+        Get your sign-in code by SMS instead of email, through your business's SMS. We text a code to check the number is yours.
+      </p>
+      {saved && !sentTo ? (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <strong>{saved}</strong>
+          <Button size="sm" disabled={busy} onClick={() => go(async () => (await api.del("/auth/phone"), setSaved("")))}>
+            Remove
+          </Button>
+        </div>
+      ) : sentTo ? (
+        <form
+          className="form-grid"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void go(async () => {
+              const r = await api.post<{ phone: string }>("/auth/phone/confirm", { phone: sentTo, code });
+              setSaved(r.phone);
+              setSentTo(null);
+              setCode("");
+              setNote({ ok: true, text: "Saved. You can now sign in with this number." });
+            });
+          }}
+        >
+          <FieldWrap label={`Code texted to ${sentTo}`} required>
+            <Input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} inputMode="numeric" autoComplete="one-time-code" maxLength={6} required autoFocus />
+          </FieldWrap>
+          <Button type="submit" variant="primary" disabled={busy}>
+            Save this number
+          </Button>
+        </form>
+      ) : (
+        <form
+          className="form-grid"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void go(async () => {
+              const r = await api.post<{ phone: string }>("/auth/phone", { phone });
+              setSentTo(r.phone);
+            });
+          }}
+        >
+          <FieldWrap label="Mobile number" required>
+            <Input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="0712 345 678" required />
+          </FieldWrap>
+          <Button type="submit" disabled={busy}>
+            Text me a code
+          </Button>
+        </form>
+      )}
+      {note ? (
+        <p className="field-label" role="status" style={{ color: note.ok ? undefined : "var(--danger-text)" }}>
+          {note.text}
+        </p>
+      ) : null}
     </div>
   );
 }

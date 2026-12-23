@@ -21,13 +21,15 @@ export function LoginPage() {
     onDemo, onPasskeyLogin, onRequestCode, onResendCode, onVerifyCode, onAddPasskey, skip,
   } = useLoginFlow("code-email");
 
+  // No "@": a phone saved on the account, whose code comes by SMS.
+  const byPhone = !!email.trim() && !email.includes("@");
   // The till (pos.html) signs in on its own; say so, and which bill is waiting.
   const till = typeof window !== "undefined" && window.location.pathname.startsWith("/pos");
   const waiting = till ? waitingTillBill() : null;
   return (
     <AuthShell
       title={demo ? "Try Friday" : till ? "Sign in to the till" : "Log in to Friday"}
-      lead={demo ? undefined : till ? "The till keeps its own sign-in, so a cashier never takes over your Friday." : "No password: a code by email, or your fingerprint or face with a passkey."}
+      lead={demo ? undefined : till ? "The till keeps its own sign-in, so a cashier never takes over your Friday." : "No password: a code by email or SMS, or your fingerprint or face with a passkey."}
       note={waiting ? `Waiting to be paid: ${waiting}` : undefined}
     >
         {error ? <div className="error-banner">{error}</div> : null}
@@ -50,19 +52,20 @@ export function LoginPage() {
         <>
         {mode === "passkey" || mode === "code-email" ? (
           <form onSubmit={onRequestCode} className="form-grid">
-            <FieldWrap label="Email" required>
+            <FieldWrap label="Email or phone" required>
               <Input
-                type="email"
+                type="text"
+                inputMode="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="username webauthn"
-                placeholder="you@yourbusiness.com"
+                placeholder="you@yourbusiness.com or 0712 345 678"
                 required
                 autoFocus
               />
             </FieldWrap>
             <Button type="submit" variant="primary" disabled={submitting}>
-              {submitting ? "Sending..." : "Email me a code"}
+              {submitting ? "Sending..." : byPhone ? "Text me a code" : "Email me a code"}
             </Button>
             {browserSupportsWebAuthn() ? (
               <>
@@ -90,7 +93,7 @@ export function LoginPage() {
         ) : (
           <form onSubmit={onVerifyCode} className="form-grid">
             <p className="field-label" role="status">
-              {resent ? "A new code is on its way to " : "We sent a 6-digit code to "}
+              {resent ? "A new code is on its way to " : byPhone ? "We texted a 6-digit code to " : "We sent a 6-digit code to "}
               <strong>{email}</strong>. It works for 10 minutes.
             </p>
             <FieldWrap label="6-digit code" required>
@@ -113,7 +116,7 @@ export function LoginPage() {
                 Send a new code
               </button>
               <button type="button" className="link-button" onClick={() => (setCode(""), setMode("code-email"))}>
-                Use a different email
+                {byPhone ? "Use a different number" : "Use a different email"}
               </button>
             </p>
           </form>
