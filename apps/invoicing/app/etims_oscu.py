@@ -17,6 +17,7 @@ from friday_common.etims import EtimsConfig, EtimsError, OscuClient
 from friday_common.etims.kernel import get_etims_config
 from friday_common.settings import get_settings
 
+from . import etims_health
 from .etims_kra_lists import sync_kra_lists
 from .etims_routes import send_unfiled
 
@@ -59,6 +60,7 @@ async def sweep_once() -> dict[str, dict]:
                 await session.rollback()
                 log.warning("eTIMS lists for %s: %s", org, exc)
             res = await send_unfiled(session, uuid.UUID(org), cfg, client)
+            await etims_health.record(session, uuid.UUID(org), cfg.get("mode") or "oscu")
             if any(res.values()):
                 out[org] = res
     return out

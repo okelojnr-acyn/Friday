@@ -221,6 +221,9 @@ async def run_digitax(interval_seconds: float = 30.0) -> None:
                 async for session in get_session():
                     await set_org_context(session, org)
                     out = await sweep(session, uuid.UUID(org), cfg, DigitaxClient(cfg["digitax_api_key"]))
+                    from . import etims_health  # it imports etims_routes, which imports this module
+
+                    await etims_health.record(session, uuid.UUID(org), "digitax")
                     if any(out.values()):
                         log.info("eTIMS via DigiTax for %s: %s", org, out)
         except asyncio.CancelledError:
