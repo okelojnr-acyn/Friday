@@ -41,6 +41,30 @@ PAYMENT_OTHER = "07"
 # 4.17 Credit note reason (code class 32 in later specs); 06 = refund.
 CREDIT_NOTE_REFUND = "06"
 
+# 4.13 Registration type (code class 31): what Friday sends is typed in
+# by a person, so "M"; "A" is for movements a system makes on its own.
+REG_MANUAL = "M"
+REG_AUTOMATIC = "A"
+
+# 4.15 Stock in/out (code class 12, "stored and released type"). Incoming
+# codes are 01-06, outgoing 11-16.
+STOCK_IMPORT = "01"
+STOCK_PURCHASE = "02"
+STOCK_RETURN_IN = "03"
+STOCK_MOVE_IN = "04"
+STOCK_PROCESSING_IN = "05"
+STOCK_ADJUST_IN = "06"
+STOCK_SALE = "11"
+STOCK_RETURN_OUT = "12"
+STOCK_MOVE_OUT = "13"
+STOCK_PROCESSING_OUT = "14"
+STOCK_DISCARD = "15"
+STOCK_ADJUST_OUT = "16"
+STOCK_TYPES = {
+    STOCK_IMPORT, STOCK_PURCHASE, STOCK_RETURN_IN, STOCK_MOVE_IN, STOCK_PROCESSING_IN, STOCK_ADJUST_IN,
+    STOCK_SALE, STOCK_RETURN_OUT, STOCK_MOVE_OUT, STOCK_PROCESSING_OUT, STOCK_DISCARD, STOCK_ADJUST_OUT,
+}
+
 # 4.6 Packaging unit (code class 17): the ones a shop uses most.
 PACKAGING_UNITS = {
     "NT": "Net (no packaging)",

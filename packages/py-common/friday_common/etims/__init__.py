@@ -4,7 +4,16 @@ automated path needs before it goes live."""
 
 from .client import EtimsConfig, EtimsError, OscuClient
 from .digitax import DigitaxClient, DigitaxError
-from .payload import SaleDocument, SaleLine, item_body, item_code, sale_body
+from .payload import (
+    SaleDocument,
+    SaleLine,
+    StockMovement,
+    item_body,
+    item_code,
+    sale_body,
+    stock_io_body,
+    stock_master_body,
+)
 from .pin import is_kra_pin, normalize_pin
 
 __all__ = [
@@ -15,9 +24,12 @@ __all__ = [
     "OscuClient",
     "SaleDocument",
     "SaleLine",
+    "StockMovement",
+    "is_kra_pin",
     "item_body",
     "item_code",
-    "sale_body",
-    "is_kra_pin",
     "normalize_pin",
+    "sale_body",
+    "stock_io_body",
+    "stock_master_body",
 ]

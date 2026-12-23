@@ -103,6 +103,14 @@ class OscuClient:
         """/saveItem: registers a product before it can be sold."""
         await self._call("saveItem", item)
 
+    async def save_stock_io(self, body: dict) -> None:
+        """/insertStockIO: one stock in/out (stock_io_body)."""
+        await self._call("insertStockIO", body)
+
+    async def save_stock_master(self, body: dict) -> None:
+        """/saveStockMaster: an item's quantity left (stock_master_body)."""
+        await self._call("saveStockMaster", body)
+
     async def save_sale(self, sale: dict) -> dict:
         """/saveTrnsSalesOsdc: reports a sale or credit note; the reply
         carries the receipt numbers and signature for the receipt."""
