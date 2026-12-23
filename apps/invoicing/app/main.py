@@ -68,7 +68,7 @@ from friday_common.etims import normalize_pin
 from friday_common.clock import business_tz, day_bounds, local_date, local_midnight
 from friday_common.etims.kernel import automation_on, get_etims_config
 
-from . import etims_digitax
+from . import etims_digitax, etims_oscu
 from .etims_routes import receipt_etims
 from .etims_routes import router as etims_router
 from . import flow_pay
@@ -2165,13 +2165,16 @@ app.include_router(etims_digitax.hooks)
 
 @app.on_event("startup")
 async def _start_etims_sender() -> None:
-    # DigiTax filing in the background; nothing runs without ETIMS_AUTOMATION=1.
+    # DigiTax filing and sending straight to KRA (OSCU/VSCU) in the
+    # background; nothing runs without ETIMS_AUTOMATION=1.
     if automation_on():
         app.state.etims_task = asyncio.create_task(etims_digitax.run_digitax())
+        app.state.oscu_task = asyncio.create_task(etims_oscu.run_oscu())
 
 
 @app.on_event("shutdown")
 async def _stop_etims_sender() -> None:
-    task = getattr(app.state, "etims_task", None)
-    if task:
-        task.cancel()
+    for name in ("etims_task", "oscu_task"):
+        task = getattr(app.state, name, None)
+        if task:
+            task.cancel()

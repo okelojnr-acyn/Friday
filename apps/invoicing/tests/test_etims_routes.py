@@ -192,6 +192,121 @@ async def test_automated_sending_against_a_fake_kra(client, admin, monkeypatch):
     assert r.status_code == 409
 
 
+def fake_kra(monkeypatch, answer):
+    """Points the sender at a fake KRA; answer(body) returns a Response or raises."""
+    posted = []
+
+    def kra(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        posted.append(body)
+        return answer(body)
+
+    real = etims_routes.OscuClient
+    monkeypatch.setattr(etims_routes, "OscuClient", lambda cfg: real(cfg, transport=httpx.MockTransport(kra)))
+    return posted
+
+
+SIGNED = {"resultCd": "000", "data": {"curRcptNo": 7, "totRcptNo": 9, "intrlData": "INTRL", "rcptSign": "SIGN", "sdcDateTime": "20261116120000"}}
+
+
+async def _row(client, number):
+    rows = (await client.get("/etims/invoices", params={"scope": "all", "status": "any"})).json()
+    return next(r for r in rows if r["number"] == number)
+
+
+async def test_a_refused_sale_waits_before_it_goes_again(client, admin, monkeypatch):
+    monkeypatch.setenv("ETIMS_AUTOMATION", "1")
+    posted = fake_kra(monkeypatch, lambda body: httpx.Response(200, json={"resultCd": "910", "resultMsg": "Request parameter error"}))
+    await client.post("/pos/sales", json=sale("P051234567X"))
+    assert (await client.post("/etims/send")).json() == {"sent": 0, "failed": 1}
+    # The next run, a moment later, leaves it alone (1 minute, then longer).
+    assert (await client.post("/etims/send")).json() == {"sent": 0, "failed": 0}
+    assert len(posted) == 1
+
+
+async def test_a_clashing_number_moves_to_the_next_one(client, admin, monkeypatch):
+    # KRA already has number 1 from elsewhere (a restarted sequence): the sale
+    # never reached KRA, so it takes number 2 and goes through.
+    monkeypatch.setenv("ETIMS_AUTOMATION", "1")
+    posted = fake_kra(monkeypatch, lambda body: httpx.Response(200, json=SIGNED if body["invcNo"] != 1 else {"resultCd": "994", "resultMsg": "It is duplicated"}))
+    made = (await client.post("/pos/sales", json=sale("P051234567X"))).json()
+    assert (await client.post("/etims/send")).json() == {"sent": 0, "failed": 1}
+    row = await _row(client, made["number"])
+    assert row["status"] == "failed" and "sent again as 2" in row["error"]
+    assert (await client.post("/etims/send")).json() == {"sent": 1, "failed": 0}
+    assert [p["invcNo"] for p in posted] == [1, 2]
+    row = await _row(client, made["number"])
+    assert row["status"] == "submitted" and row["etims_invoice_no"] == "7/9"
+
+
+async def test_a_duplicate_after_a_lost_answer_waits_for_a_person(client, admin, monkeypatch):
+    # The first send times out (KRA took it, the answer was lost); the retry
+    # with the same number gets 994. Resending can't help: a person checks
+    # the portal and records KRA's receipt number.
+    from datetime import timedelta
+
+    from app import etims_digitax
+
+    monkeypatch.setenv("ETIMS_AUTOMATION", "1")
+    monkeypatch.setattr(etims_digitax, "backoff", lambda n: timedelta(0))
+    calls = []
+
+    def answer(body):
+        calls.append(body["invcNo"])
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("timed out")
+        return httpx.Response(200, json={"resultCd": "994", "resultMsg": "It is duplicated"})
+
+    fake_kra(monkeypatch, answer)
+    made = (await client.post("/pos/sales", json=sale("P051234567X"))).json()
+    await client.post("/etims/send")
+    assert "unreachable" in (await _row(client, made["number"]))["error"]
+    await client.post("/etims/send")
+    row = await _row(client, made["number"])
+    assert row["status"] == "failed" and "earlier send whose answer was lost" in row["error"]
+    assert calls == [1, 1]  # the same number both times, never a new one
+    assert (await client.post("/etims/send")).json() == {"sent": 0, "failed": 0}
+    assert calls == [1, 1]
+    # The person records KRA's receipt number from the portal.
+    r = await client.post(f"/etims/invoices/{made['id']}/filed", json={"etims_invoice_no": "KRA0000001"})
+    assert r.status_code == 200 and (await _row(client, made["number"]))["status"] == "submitted"
+
+
+async def test_the_background_loop_sends_for_listed_businesses(client, admin, principal, monkeypatch):
+    from app import etims_oscu
+
+    monkeypatch.setenv("ETIMS_AUTOMATION", "1")
+    posted = []
+
+    def kra(request: httpx.Request) -> httpx.Response:
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json=SIGNED)
+
+    async def orgs():
+        return [str(principal.org_id)]
+
+    async def cfg(org_id):
+        return CFG
+
+    real = etims_oscu.OscuClient
+    monkeypatch.setattr(etims_oscu, "_oscu_orgs", orgs)
+    monkeypatch.setattr(etims_oscu, "get_etims_config", cfg)
+    monkeypatch.setattr(etims_oscu, "OscuClient", lambda c: real(c, transport=httpx.MockTransport(kra)))
+    made = (await client.post("/pos/sales", json=sale("P051234567X"))).json()
+    out = await etims_oscu.sweep_once()
+    assert out == {str(principal.org_id): {"sent": 1, "failed": 0}}
+    assert (await _row(client, made["number"]))["status"] == "submitted"
+    # A business that turned sending off (or has no key) is skipped.
+    monkeypatch.setattr(etims_oscu, "get_etims_config", lambda org_id: _async({**CFG, "enabled": False}))
+    await client.post("/pos/sales", json=sale("P051234567X"))
+    assert await etims_oscu.sweep_once() == {}
+    assert not etims_oscu.oscu_on({**CFG, "cmc_key": ""}) and not etims_oscu.oscu_on({**CFG, "mode": "digitax"})
+
+
+async def _async(value):
+    return value
+
+
 async def test_a_reprinted_receipt_has_its_items_vat_and_once_signed_the_kra_block(client, admin, monkeypatch):
     made = (await client.post("/pos/sales", json=sale("P051234567X"))).json()
     r = (await client.get(f"/etims/receipt/{made['number']}")).json()

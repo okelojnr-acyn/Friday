@@ -14,7 +14,7 @@ OSCU's /selectCustomer.
 import csv
 import io
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -33,7 +33,7 @@ from friday_common.etims import (
     sale_body,
 )
 import segno
-from friday_common.etims.codes import PIN_CHECKER_URL, RECEIPT_CHECK, TAX_TYPES
+from friday_common.etims.codes import PIN_CHECKER_URL, RECEIPT_CHECK, RESULT_DUPLICATE, TAX_TYPES
 from friday_common.etims.digitax import offline_receipt_url
 from friday_common.etims.kernel import automation_on, get_etims_config
 from friday_common.etims.payload import line_amounts
@@ -592,13 +592,45 @@ async def _next_trader_no(session: AsyncSession, org: uuid.UUID) -> int:
     return int(row.scalar_one())
 
 
+# A duplicate (994) that can't be renumbered waits for a person: never
+# sent again automatically (they record KRA's receipt number by hand).
+NEVER = timedelta(days=3650)
+MAX_RENUMBER = 20
+
+
+def _duplicate(inv: Invoice, now: datetime) -> bool:
+    """KRA already holds this invcNo (994). If the last try with this number
+    never got an answer, KRA most likely took that one: resending can't help,
+    so a person checks the portal. Otherwise the number clashes with one
+    KRA has from elsewhere (a restarted sequence), and this sale never
+    reached KRA: it takes the next number. True when it should go again."""
+    number = inv.etims_trader_no
+    if inv.etims_error.startswith("unreachable"):
+        inv.etims_error = (
+            f"994: KRA already holds invoice number {number}, most likely from an earlier send whose answer was lost. "
+            "Check it in the eTIMS portal and record KRA's receipt number here."
+        )
+        inv.etims_next_attempt_at = now + NEVER
+        return False
+    if inv.etims_attempts >= MAX_RENUMBER:
+        inv.etims_error = (
+            f"994: KRA already holds invoice number {number} and the numbers after it. "
+            "Contact support: the invoice sequence needs to be moved past KRA's."
+        )
+        inv.etims_next_attempt_at = now + NEVER
+        return False
+    return True
+
+
 async def send_unfiled(session: AsyncSession, org: uuid.UUID, cfg: dict, client: OscuClient, limit: int = 50) -> dict:
     """Sends unfiled sales (oldest first) and then credit notes to KRA,
     recording what KRA answers. A sale KRA refuses is marked failed with
-    KRA's message and tried again on the next run (attempts counts).
+    KRA's message and tried again after a growing wait (attempts counts);
+    a duplicate number (994) is handled by _duplicate.
     Each sale is claimed first, so two sends at once (a double click, two
-    admins) never file it twice or mark a filed sale failed."""
-    from .etims_digitax import _claim  # it imports this module
+    admins, the background loop) never file it twice or mark a filed sale
+    failed."""
+    from .etims_digitax import _claim, backoff  # it imports this module
 
     now = datetime.now(UTC)
     invs = (
@@ -637,8 +669,18 @@ async def send_unfiled(session: AsyncSession, org: uuid.UUID, cfg: dict, client:
             res = await client.save_sale(sale_body(doc))
         except EtimsError as exc:
             inv.etims_status = "failed"
-            inv.etims_error = str(exc)[:500]
             failed += 1
+            if exc.code == RESULT_DUPLICATE:
+                if _duplicate(inv, now):
+                    old = inv.etims_trader_no
+                    inv.etims_trader_no = await _next_trader_no(session, org)
+                    inv.etims_error = f"994: KRA already had invoice number {old}; sent again as {inv.etims_trader_no}"
+                    inv.etims_next_attempt_at = None
+            else:
+                inv.etims_error = str(exc)[:500]
+                inv.etims_next_attempt_at = now + backoff(inv.etims_attempts)
+            await session.commit()
+            continue
         else:
             inv.etims_status = "submitted"
             inv.etims_via = cfg.get("mode") or "oscu"
@@ -649,8 +691,8 @@ async def send_unfiled(session: AsyncSession, org: uuid.UUID, cfg: dict, client:
             inv.etims_filed_at = datetime.now(UTC)
             inv.etims_filed_by = "eTIMS (automatic)"
             inv.etims_error = ""
+            inv.etims_next_attempt_at = None
             sent += 1
-        inv.etims_next_attempt_at = None
         await session.commit()
     return {"sent": sent, "failed": failed}
 

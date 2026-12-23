@@ -143,6 +143,42 @@ func TestEtimsInitializeStoresTheSealedKey(t *testing.T) {
 	if internal["cmc_key"] != "f0b9831bd2334874b7ec815e40347bc4" || internal["device_sdc_id"] != "KRACU013000001" || internal["device_mrc_no"] != "WIS01000150" {
 		t.Fatalf("internal: %v", internal)
 	}
+	// The background sender lists it only with automation on and sending enabled.
+	listed := func(e *Etims, token string) (int, bool) {
+		r := httptest.NewRequest(http.MethodGet, "/internal/etims-oscu", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		e.OSCUOrgs(w, r)
+		var out struct {
+			OrgIDs []string `json:"org_ids"`
+		}
+		json.Unmarshal(w.Body.Bytes(), &out)
+		for _, id := range out.OrgIDs {
+			if id == orgID {
+				return w.Code, true
+			}
+		}
+		return w.Code, false
+	}
+	on := &Etims{Pool: pool, InternalToken: "tok", Box: box, Automation: true}
+	if _, yes := listed(on, "tok"); yes {
+		t.Fatal("listed while automatic sending is off")
+	}
+	if code, _ := call(on.Put, http.MethodPut, `{"enabled":true}`, "owner"); code != 200 {
+		t.Fatalf("turn sending on: %d", code)
+	}
+	if _, yes := listed(on, "tok"); !yes {
+		t.Fatal("the OSCU business isn't listed for the sender")
+	}
+	if _, yes := listed(e, "tok"); yes {
+		t.Fatal("listed on a server without automation")
+	}
+	if code, _ := listed(on, "wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("wrong token: %d", code)
+	}
+	if code, _ := call(on.Put, http.MethodPut, `{"enabled":false}`, "owner"); code != 200 {
+		t.Fatalf("turn sending off: %d", code)
+	}
 	// DigiTax needs no device.
 	if code, _ := call(e.Put, http.MethodPut, `{"mode":"digitax"}`, "owner"); code != 200 {
 		t.Fatalf("switch to DigiTax: %d", code)

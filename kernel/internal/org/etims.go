@@ -456,3 +456,32 @@ func (e *Etims) DigitaxOrgs(w http.ResponseWriter, r *http.Request) {
 	}
 	writeSettingsJSON(w, http.StatusOK, map[string]any{"org_ids": ids})
 }
+
+// OSCUOrgs lists the businesses whose sales Invoicing's background loop
+// sends straight to KRA (OSCU or VSCU): automatic sending on, a device key
+// stored (GET /internal/etims-oscu, Bearer token). Empty unless this server
+// allows automation.
+func (e *Etims) OSCUOrgs(w http.ResponseWriter, r *http.Request) {
+	if !svcauth.Bearer(r, e.InternalToken) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	ids := []string{}
+	if e.Automation {
+		rows, err := e.Pool.Query(r.Context(), `
+			SELECT org_id::text FROM core.org_etims
+			WHERE enabled AND mode IN ('oscu', 'vscu') AND (cmc_key <> '' OR cmc_key_sealed <> '') ORDER BY org_id`)
+		if err != nil {
+			writeSettingsJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read the eTIMS settings"})
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+	}
+	writeSettingsJSON(w, http.StatusOK, map[string]any{"org_ids": ids})
+}
