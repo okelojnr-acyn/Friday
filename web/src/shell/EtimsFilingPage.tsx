@@ -8,12 +8,14 @@ import {
   downloadVatSales,
   etimsDetail,
   listEtims,
+  listKraNotices,
   recordFiled,
   retryEtims,
   setBuyer,
   undoFiled,
   type EtimsLine,
   type EtimsRow,
+  type KraNotice,
 } from "../lib/etims";
 import { formatMoney, useOrgSettings } from "../lib/orgSettings";
 import { Badge } from "../ui/Badge";
@@ -92,6 +94,7 @@ export function EtimsFilingPage() {
       <div className="page-header">
         <h1 className="page-title">eTIMS filing</h1>
       </div>
+      <KraNotices />
       {auto ? (
         <p className="card card-padded" style={{ margin: "0 0 16px", maxWidth: "70ch" }}>
           DigiTax files every sale with KRA by itself. A sale waits here until KRA confirms it. If KRA refuses one, fix
@@ -363,5 +366,41 @@ function FilingSheet({ row, auto, onChanged }: { row: EtimsRow; auto: boolean; o
         </div>
       )}
     </div>
+  );
+}
+
+/** yyyyMMddHHmmss (KRA) as a short date; the text itself if it isn't one. */
+function kraDate(s: string): string {
+  const m = /^(\d{4})(\d{2})(\d{2})/.exec(s);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString() : s;
+}
+
+/** KRA's notices to this business (businesses sending straight to KRA).
+ * Nothing shows when there are none, or on an Invoicing without them. */
+export function KraNotices() {
+  const [notices, setNotices] = useState<KraNotice[]>([]);
+  useEffect(() => {
+    listKraNotices()
+      .then(setNotices)
+      .catch(() => undefined);
+  }, []);
+  if (!notices.length) return null;
+  return (
+    <section className="card card-padded" aria-label="Notices from KRA" style={{ margin: "0 0 16px", maxWidth: "70ch", display: "grid", gap: 8 }}>
+      <h2 style={{ fontSize: 16, margin: 0 }}>From KRA</h2>
+      {notices.slice(0, 5).map((n) => (
+        <details key={n.notice_no}>
+          <summary>
+            {n.title || `Notice ${n.notice_no}`} <span className="field-label">· {kraDate(n.registered_at)}</span>
+          </summary>
+          <p style={{ whiteSpace: "pre-wrap", margin: "6px 0" }}>{n.content}</p>
+          {n.detail_url.startsWith("https://") ? (
+            <a href={n.detail_url} target="_blank" rel="noreferrer noopener">
+              Read it on eTIMS
+            </a>
+          ) : null}
+        </details>
+      ))}
+    </section>
   );
 }

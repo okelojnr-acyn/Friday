@@ -1,7 +1,8 @@
 """Sends sales straight to KRA (OSCU or VSCU) in the background, like
 etims_digitax.run_digitax does for DigiTax. Started with the app only when
 ETIMS_AUTOMATION=1; the kernel lists only businesses that turned automatic
-sending on and have a device key. The sending itself (claim, numbering,
+sending on and have a device key. Each pass also keeps KRA's code lists,
+item classes, branches and notices current (etims_kra_lists). The sending itself (claim, numbering,
 retries, duplicates) is etims_routes.send_unfiled, the same code the
 "Send now" button runs."""
 
@@ -12,10 +13,11 @@ import uuid
 import httpx
 from friday_common import set_org_context
 from friday_common.db import get_session
-from friday_common.etims import EtimsConfig, OscuClient
+from friday_common.etims import EtimsConfig, EtimsError, OscuClient
 from friday_common.etims.kernel import get_etims_config
 from friday_common.settings import get_settings
 
+from .etims_kra_lists import sync_kra_lists
 from .etims_routes import send_unfiled
 
 log = logging.getLogger("friday.invoicing.etims")
@@ -46,7 +48,17 @@ async def sweep_once() -> dict[str, dict]:
             continue
         async for session in get_session():
             await set_org_context(session, org)
-            res = await send_unfiled(session, uuid.UUID(org), cfg, OscuClient(EtimsConfig.from_kernel(cfg)))
+            client = OscuClient(EtimsConfig.from_kernel(cfg))
+            # KRA's lists once a day (and right after the device is set up);
+            # a refusal here never holds up the sales.
+            try:
+                lists = await sync_kra_lists(session, uuid.UUID(org), client)
+                if lists:
+                    log.info("eTIMS lists from KRA for %s: %s", org, lists)
+            except EtimsError as exc:
+                await session.rollback()
+                log.warning("eTIMS lists for %s: %s", org, exc)
+            res = await send_unfiled(session, uuid.UUID(org), cfg, client)
             if any(res.values()):
                 out[org] = res
     return out
