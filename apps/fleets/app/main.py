@@ -1,9 +1,10 @@
+import hashlib
 import secrets
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from friday_common import FieldSpec, Principal, ResourceSpec, create_app, get_current_principal, get_org_session, resource
 from friday_common.access import Scope, require, require_place
 from friday_common.events import publish_event
@@ -23,6 +24,7 @@ from .models import (
     MaintenanceLog,
     Parcel,
     ParcelEvent,
+    ParcelProof,
     Vehicle,
 )
 from .schemas import (
@@ -514,6 +516,62 @@ async def parcel_history(
     parcel = await _get_parcel(session, principal, scope, parcel_id)
     rows = await session.execute(select(ParcelEvent).where(ParcelEvent.parcel_id == parcel.id).order_by(ParcelEvent.at))
     return rows.scalars().all()
+
+
+PROOF_TYPES = {"image/webp", "image/jpeg", "image/png"}
+MAX_PROOF_BYTES = 800 * 1024  # the web shrinks the photo to 1600 px first
+
+
+@parcels_router.put("/{parcel_id}/proof", response_model=ParcelOut)
+async def put_proof(
+    parcel_id: uuid.UUID,
+    request: Request,
+    received_by: str = Query("", max_length=120),
+    principal: Principal = Depends(get_current_principal),
+    scope: Scope = Depends(require("deliveries.write")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Proof of delivery: the photo taken at the door (raw image body) and
+    who received it. Only whoever has the parcel, or someone over them,
+    like marking it delivered."""
+    parcel = await _get_parcel(session, principal, scope, parcel_id)  # 404 unless it's yours or under you
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip()
+    if content_type not in PROOF_TYPES:
+        raise HTTPException(415, "send a WebP, JPEG or PNG photo")
+    data = await request.body()
+    if not data:
+        raise HTTPException(422, "the photo is empty")
+    if len(data) > MAX_PROOF_BYTES:
+        raise HTTPException(413, "the photo is over 800 KB; it should be shrunk before upload")
+    now = datetime.now(UTC)
+    proof = await session.get(ParcelProof, parcel.id)
+    if proof is None:
+        session.add(ParcelProof(parcel_id=parcel.id, org_id=parcel.org_id, content_type=content_type, data=data, by_email=principal.email, created_at=now))
+    else:
+        proof.content_type, proof.data, proof.by_email, proof.created_at = content_type, data, principal.email, now
+    parcel.proof_sha = hashlib.sha256(data).hexdigest()[:16]
+    if received_by.strip():
+        parcel.received_by = received_by.strip()
+    parcel.updated_at = now
+    session.add(_event(parcel, principal, "proof", f"received by {parcel.received_by}" if parcel.received_by else "photo"))
+    await session.commit()
+    await session.refresh(parcel)
+    return parcel
+
+
+@parcels_router.get("/{parcel_id}/proof")
+async def get_proof(
+    parcel_id: uuid.UUID,
+    principal: Principal = Depends(get_current_principal),
+    scope: Scope = Depends(require("deliveries.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """The proof photo, to whoever may see the parcel. Fetched with ?v=<proof_sha>."""
+    parcel = await _get_parcel(session, principal, scope, parcel_id)
+    proof = await session.get(ParcelProof, parcel.id)
+    if proof is None:
+        raise HTTPException(404, "no proof photo")
+    return Response(content=proof.data, media_type=proof.content_type, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @parcels_router.post("/scan", response_model=ParcelOut)
