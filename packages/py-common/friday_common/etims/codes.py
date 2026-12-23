@@ -41,6 +41,12 @@ PAYMENT_OTHER = "07"
 # 4.17 Credit note reason (code class 32 in later specs); 06 = refund.
 CREDIT_NOTE_REFUND = "06"
 
+# 4.14 Purchase receipt type (code class 38) and the purchase type
+# (4.8 transaction type, as sales): "N" normal.
+PURCHASE_TYPE_NORMAL = "N"
+PURCHASE_RECEIPT = "P"
+PURCHASE_CREDIT_NOTE = "R"
+
 # 4.13 Registration type (code class 31): what Friday sends is typed in
 # by a person, so "M"; "A" is for movements a system makes on its own.
 REG_MANUAL = "M"

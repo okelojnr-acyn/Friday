@@ -5,11 +5,13 @@ automated path needs before it goes live."""
 from .client import EtimsConfig, EtimsError, OscuClient
 from .digitax import DigitaxClient, DigitaxError
 from .payload import (
+    PurchaseDocument,
     SaleDocument,
     SaleLine,
     StockMovement,
     item_body,
     item_code,
+    purchase_body,
     sale_body,
     stock_io_body,
     stock_master_body,
@@ -22,6 +24,7 @@ __all__ = [
     "EtimsConfig",
     "EtimsError",
     "OscuClient",
+    "PurchaseDocument",
     "SaleDocument",
     "SaleLine",
     "StockMovement",
@@ -29,6 +32,7 @@ __all__ = [
     "item_body",
     "item_code",
     "normalize_pin",
+    "purchase_body",
     "sale_body",
     "stock_io_body",
     "stock_master_body",
