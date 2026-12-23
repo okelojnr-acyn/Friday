@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { addDays, minutesSince, takeTillBill, ticketText, TILL_BILL_KEY } from "./hospitality";
+import { addDays, minutesSince, portionsLeft, promisedIngredients, takeTillBill, ticketText, TILL_BILL_KEY, type MenuItem, type Order } from "./hospitality";
 
 const bill = {
   bill_ref: "hospitality:order:1",
@@ -54,5 +54,36 @@ describe("a kitchen ticket on paper", () => {
     const text = ticketText(t, 32, new Date(2026, 11, 16, 13, 5));
     expect(text.split("\n").slice(0, 1)).toEqual(["TABLE 4"]);
     expect(text).toContain("2 x Burger + Extra cheese\n    well done");
+  });
+});
+
+describe("portions left", () => {
+  const rice = { product_id: "rice", name: "Rice", quantity: "0.25", unit_cost_cents: 100 };
+  const beef = { product_id: "beef", name: "Beef", quantity: "0.2", unit_cost_cents: 500 };
+  const stock = new Map([
+    ["rice", { on_hand_qty: "3", track_inventory: true }],
+    ["beef", { on_hand_qty: 1, track_inventory: true }],
+    ["salt", { on_hand_qty: 0, track_inventory: false }],
+  ]);
+  it("is the fewest any counted ingredient allows", () => {
+    expect(portionsLeft([rice, beef], stock)).toBe(5); // rice 12, beef 5
+    expect(portionsLeft([rice], stock)).toBe(12);
+  });
+  it("is null when nothing in the recipe is counted, so the dish stays on", () => {
+    expect(portionsLeft([], stock)).toBeNull();
+    expect(portionsLeft([{ ...rice, product_id: "salt" }], stock)).toBeNull();
+    expect(portionsLeft([{ ...rice, product_id: "gone" }], stock)).toBeNull();
+  });
+  it("never goes below zero, and 0.2 x 5 = 1 kg is five servings, not four", () => {
+    expect(portionsLeft([beef], new Map([["beef", { on_hand_qty: -2, track_inventory: true }]]))).toBe(0);
+    expect(portionsLeft([beef], stock)).toBe(5);
+  });
+  it("takes off what open bills already promised", () => {
+    const pilau = { id: "pilau", recipe: [rice, beef] } as unknown as MenuItem;
+    const line = { menu_item_id: "pilau", quantity: 2, voided_at: null };
+    const orders = [{ lines: [line, { ...line, voided_at: "2026-12-24T10:00:00Z" }] }] as unknown as Order[];
+    const promised = promisedIngredients(orders, [pilau]);
+    expect(promised.get("beef")).toBeCloseTo(0.4);
+    expect(portionsLeft(pilau.recipe, stock, promised)).toBe(3);
   });
 });

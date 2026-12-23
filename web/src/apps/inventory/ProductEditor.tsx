@@ -485,7 +485,7 @@ function StockCount({ product, unit, onSaved }: { product: Product; unit: string
   const labels: Record<StockAction, string> = {
     count: "Counted on the shelf",
     received: "Came in",
-    write_off: "Damaged or lost",
+    write_off: "Spoiled, damaged or lost",
   };
   return (
     <div className="wide" style={{ display: "grid", gap: 8 }}>

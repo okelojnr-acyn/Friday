@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, ApiError } from "../../lib/api";
 import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
-import { H, msg, type Ingredient, type MenuItem, type Table } from "../../lib/hospitality";
+import { H, msg, portionsLeft, type Ingredient, type MenuItem, type Table } from "../../lib/hospitality";
 import { ListThumb, Photos } from "./Photos";
 import { fetchProductCatalog, type Product } from "../../lib/inventory";
 import { unitLabel, useUnits } from "../../lib/units";
@@ -34,6 +34,7 @@ export function MenuPage() {
     api.get<Table[]>(`${H}/tables`).then((t) => setOutlets([...new Set(t.map((x) => x.outlet ?? "").filter(Boolean))]), () => setOutlets([]));
   }, [load]);
 
+  const stock = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const groups = useMemo(() => {
     const by = new Map<string, MenuItem[]>();
     for (const m of items ?? []) by.set(m.category || "Other", [...(by.get(m.category || "Other") ?? []), m]);
@@ -74,6 +75,7 @@ export function MenuPage() {
                     {[m.station === "bar" ? "Bar" : m.station === "none" ? "No ticket" : "Kitchen",
                       m.recipe.length ? `${m.recipe.length} ingredient${m.recipe.length > 1 ? "s" : ""}` : "",
                       m.cost_cents != null ? `costs ${formatMoney(m.cost_cents)}` : "",
+                      portionText(portionsLeft(m.recipe, stock)),
                       m.listed ? "on website" : ""].filter(Boolean).join(" · ")}
                   </span>
                 </button>
@@ -301,4 +303,11 @@ function DishEditor({ item, products, categories, outlets, onClose, onSaved }: {
       </form>
     </Modal>
   );
+}
+
+/** "12 servings in stock" / "out of stock" for the menu list; "" when the recipe isn't counted. */
+function portionText(left: number | null): string {
+  if (left === null) return "";
+  if (left === 0) return "out of stock";
+  return `${left} ${left === 1 ? "serving" : "servings"} in stock`;
 }

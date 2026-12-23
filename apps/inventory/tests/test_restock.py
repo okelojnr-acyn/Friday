@@ -104,3 +104,32 @@ async def test_restock_reads_sales_and_supplier_lead_time(client, principal):
     # "Create purchase order" on the product orders the same amount.
     po = (await client.post(f"/purchase_orders/from-product/{fast['id']}")).json()
     assert Decimal(str(po["lines"][0]["quantity"])) == 48
+
+
+async def test_variance_shows_waste_and_what_counts_found_missing(client, kernel_auth_header, principal):
+    rice = (await client.post("/products", json={"name": "Rice", "price_cents": 20000, "cost_cents": 15000, "on_hand_qty": 10})).json()
+    oil = (await client.post("/products", json={"name": "Oil", "price_cents": 30000, "cost_cents": 25000, "on_hand_qty": 5})).json()
+    # Dishes sold: 2.5 kg of rice and 0.5 L of oil through recipes.
+    sale = {
+        "id": str(uuid.uuid4()),
+        "org_id": principal.org_id,
+        "payload": {
+            "invoice_number": "POS-VAR-1",
+            "location_id": None,
+            "lines": [
+                {"product_id": rice["id"], "quantity": 2.5, "unit_cost_cents": 15000, "uom_factor": 1.0},
+                {"product_id": oil["id"], "quantity": 0.5, "unit_cost_cents": 25000, "uom_factor": 1.0},
+            ],
+        },
+    }
+    assert (await client.post("/internal/webhooks/pos-sale", headers=kernel_auth_header, json=sale)).status_code == 204
+    # 1 kg of rice spoiled; the count found 0.5 kg more missing. Oil counted right.
+    for body in ({"delta": -1, "reason": "write_off"}, {"delta": -0.5, "reason": "manual_adjustment", "reference": "stock count"}):
+        assert (await client.post(f"/products/{rice['id']}/adjust-stock", json=body)).status_code == 200
+
+    v = (await client.get("/variance?days=7")).json()
+    assert [r["name"] for r in v["rows"]] == ["Rice"]  # oil: no waste, no gap
+    r = v["rows"][0]
+    assert Decimal(str(r["sold"])) == D("2.5") and Decimal(str(r["wasted"])) == 1 and Decimal(str(r["count_gap"])) == D("-0.5")
+    assert (r["wasted_value_cents"], r["gap_value_cents"]) == (15000, -7500)
+    assert (v["wasted_value_cents"], v["gap_value_cents"]) == (15000, -7500)

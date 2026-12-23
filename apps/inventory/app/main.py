@@ -1292,6 +1292,57 @@ async def list_restock(
     return out
 
 
+variance_router = APIRouter(prefix="/variance", tags=["restock"])
+
+
+@variance_router.get("")
+async def stock_variance(
+    days: int = Query(7, ge=1, le=90),
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("stock.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Count against sales, per product, over the last `days` days: what
+    sold (till sales, which carry a restaurant's recipe ingredients), what
+    was thrown away (write-offs) and what counts found missing or extra
+    that sales don't explain (count corrections), at today's cost. Only
+    products with waste or a count gap; biggest loss first."""
+    since = datetime.now(UTC) - timedelta(days=days)
+    org = _org(principal)
+    sums = {
+        r: func.coalesce(func.sum(case((StockMove.reason == r, StockMove.qty_delta), else_=0)), 0)
+        for r in ("pos_sale", "sale", "write_off", "manual_adjustment")
+    }
+    rows = await session.execute(
+        select(Product.id, Product.name, Product.cost_cents, *sums.values())
+        .join(StockMove, StockMove.product_id == Product.id)
+        .where(Product.org_id == org, StockMove.org_id == org, StockMove.created_at >= since)
+        .group_by(Product.id, Product.name, Product.cost_cents)
+    )
+    out = []
+    for pid, name, cost, pos, sale, waste, gap in rows:
+        if not waste and not gap:
+            continue
+        out.append(
+            {
+                "product_id": str(pid),
+                "name": name,
+                "sold": -(Decimal(pos) + Decimal(sale)),
+                "wasted": -Decimal(waste),
+                "count_gap": Decimal(gap),
+                "wasted_value_cents": int((-Decimal(waste) * cost).to_integral_value()),
+                "gap_value_cents": int((Decimal(gap) * cost).to_integral_value()),
+            }
+        )
+    out.sort(key=lambda r: (r["gap_value_cents"] - r["wasted_value_cents"], r["name"]))
+    return {
+        "days": days,
+        "rows": out,
+        "wasted_value_cents": sum(r["wasted_value_cents"] for r in out),
+        "gap_value_cents": sum(r["gap_value_cents"] for r in out),
+    }
+
+
 @warehouses_router.get("", response_model=list[WarehouseOut])
 async def list_warehouses(
     principal: Principal = Depends(get_current_principal),
@@ -1492,5 +1543,6 @@ app.include_router(shop_router)
 app.include_router(shop_orders_router)
 app.include_router(warehouses_router)
 app.include_router(restock_router)
+app.include_router(variance_router)
 app.include_router(uoms_router)
 app.include_router(webhooks_router)
