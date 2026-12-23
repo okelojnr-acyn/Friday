@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, ApiError } from "../../lib/api";
+import { daysLeftText, useRestock } from "../../lib/inventory";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { Icon } from "../../ui/Icon";
@@ -10,7 +11,7 @@ interface CreatePurchaseOrderPanelProps {
   reorderPoint: number;
 }
 
-/** The "Create purchase order" action on a low-stock product -- same
+/** The "Create purchase order" action on a product to restock -- same
  * targeted-special-case shape as Invoicing's PayWithCardPanel: rendered
  * by FormView only for inventory's product resource, only when the
  * product actually needs reordering, rather than a general per-resource
@@ -19,8 +20,12 @@ export function CreatePurchaseOrderPanel({ productId, onHandQty, reorderPoint }:
   const [status, setStatus] = useState<"idle" | "creating" | "created">("idle");
   const [poNumber, setPoNumber] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const restock = useRestock();
+  const line = restock?.find((r) => r.product_id === productId);
 
-  if (reorderPoint <= 0 || onHandQty > reorderPoint) return null;
+  // The restock list decides when Inventory has it; the old reorder-point rule otherwise.
+  if (restock === undefined) return null;
+  if (restock === null ? reorderPoint <= 0 || onHandQty > reorderPoint : !line) return null;
 
   async function create() {
     setStatus("creating");
@@ -38,7 +43,10 @@ export function CreatePurchaseOrderPanel({ productId, onHandQty, reorderPoint }:
   return (
     <Card style={{ marginTop: 12 }}>
       <div className="field-label" style={{ marginBottom: 8 }}>
-        <Icon name="history" size={13} /> On hand ({onHandQty}) is at or below the reorder point ({reorderPoint})
+        <Icon name="history" size={13} />{" "}
+        {line
+          ? `${line.flag === "now" ? "Buy now" : "Buy soon"}: ${onHandQty} on hand${daysLeftText(line) ? `, ${daysLeftText(line).toLowerCase()}` : ""}. Suggested order: ${line.order_units}.`
+          : `On hand (${onHandQty}) is at or below the reorder point (${reorderPoint})`}
       </div>
       {error ? <div className="error-banner">{error}</div> : null}
       {status === "created" ? (
