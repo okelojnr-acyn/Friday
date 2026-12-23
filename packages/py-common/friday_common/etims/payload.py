@@ -17,6 +17,9 @@ from .codes import (
     PAYMENT_OTHER,
     PRODUCT_FINISHED,
     PRODUCT_SERVICE,
+    PURCHASE_CREDIT_NOTE,
+    PURCHASE_RECEIPT,
+    PURCHASE_TYPE_NORMAL,
     RECEIPT_CREDIT_NOTE,
     RECEIPT_SALE,
     REG_MANUAL,
@@ -172,6 +175,102 @@ def sale_body(doc: SaleDocument) -> dict:
             "btmMsg": None,
             "prchrAcptcYn": "N",
         },
+        "itemList": items,
+    }
+    for c in CODES:
+        body[f"taxblAmt{c}"] = money(taxable[c])
+        body[f"taxRt{c}"] = rates[c]
+        body[f"taxAmt{c}"] = money(tax[c])
+    return body
+
+
+@dataclass
+class PurchaseDocument:
+    """A purchase from a supplier (/insertTrnsPurchase): goods received, or
+    a credit note from the supplier when credit_note_of is set."""
+
+    number: int  # invcNo: our own purchase sequence per branch
+    issued_at: datetime  # when the purchase was confirmed
+    lines: list[SaleLine]
+    supplier_pin: str = ""
+    supplier_name: str = ""
+    supplier_branch: str = ""
+    supplier_invoice_no: int | None = None  # the supplier's eTIMS invoice number, when it has one
+    prices_include_tax: bool = True
+    payment_method: str = "cash"
+    credit_note_of: int = 0  # our number of the purchase it returns
+    received_at: datetime | None = None  # into the warehouse, when known
+    rates: dict[str, int] = field(default_factory=dict)  # code -> percent
+    remark: str = ""
+    user: str = "friday"
+
+
+def purchase_body(doc: PurchaseDocument) -> dict:
+    """The /insertTrnsPurchase request (spec 3.3.7.3). Same line maths and
+    tax bands as a sale, plus the supplier's details."""
+    when = kra_time(doc.issued_at)
+    items = []
+    taxable = {c: Decimal(0) for c in CODES}
+    tax = {c: Decimal(0) for c in CODES}
+    for seq, line in enumerate(doc.lines, start=1):
+        code = line.tax_code if line.tax_code in CODES else "B"
+        a = line_amounts(line, doc.prices_include_tax)
+        taxable[code] += a["gross"]
+        tax[code] += a["vat"]
+        items.append(
+            {
+                "itemSeq": seq,
+                "itemCd": line.item_code or None,
+                "itemClsCd": line.item_class or None,
+                "itemNm": line.name[:200],
+                "bcd": line.barcode or None,
+                "spplrItemClsCd": None,
+                "spplrItemCd": None,
+                "spplrItemNm": None,
+                "pkgUnitCd": line.packaging_unit or "NT",
+                "pkg": float(a["qty"]),
+                "qtyUnitCd": line.quantity_unit or "U",
+                "qty": float(a["qty"]),
+                "prc": money(a["price"]),
+                "splyAmt": money(a["supply"]),
+                "dcRt": round(line.discount_bp / 100, 2),
+                "dcAmt": money(a["discount"]),
+                "taxblAmt": money(a["gross"]),
+                "taxTyCd": code,
+                "taxAmt": money(a["vat"]),
+                "totAmt": money(a["gross"]),
+                "itemExprDt": None,
+            }
+        )
+    rates = {c: doc.rates.get(c, TAX_TYPES[c][1]) for c in CODES}
+    credit = doc.credit_note_of > 0
+    body = {
+        "invcNo": doc.number,
+        "orgInvcNo": doc.credit_note_of,
+        "spplrTin": doc.supplier_pin or None,
+        "spplrBhfId": doc.supplier_branch or None,
+        "spplrNm": doc.supplier_name[:60] or None,
+        "spplrInvcNo": doc.supplier_invoice_no,
+        "regTyCd": REG_MANUAL,
+        "pchsTyCd": PURCHASE_TYPE_NORMAL,
+        "rcptTyCd": PURCHASE_CREDIT_NOTE if credit else PURCHASE_RECEIPT,
+        "pmtTyCd": PAYMENT_METHODS.get(doc.payment_method, PAYMENT_OTHER),
+        "pchsSttsCd": SALES_STATUS_APPROVED,
+        "cfmDt": when,
+        "pchsDt": when[:8],
+        "wrhsDt": kra_time(doc.received_at) if doc.received_at else None,
+        "cnclReqDt": None,
+        "cnclDt": None,
+        "rfdDt": when if credit else None,
+        "totItemCnt": len(items),
+        "totTaxblAmt": money(sum(taxable.values())),
+        "totTaxAmt": money(sum(tax.values())),
+        "totAmt": money(sum(taxable.values())),
+        "remark": doc.remark[:400] or None,
+        "regrId": doc.user[:20],
+        "regrNm": doc.user[:60],
+        "modrId": doc.user[:20],
+        "modrNm": doc.user[:60],
         "itemList": items,
     }
     for c in CODES:

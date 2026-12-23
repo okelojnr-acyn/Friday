@@ -11,6 +11,7 @@ from friday_common.etims import (
     EtimsConfig,
     EtimsError,
     OscuClient,
+    PurchaseDocument,
     SaleDocument,
     SaleLine,
     StockMovement,
@@ -18,6 +19,7 @@ from friday_common.etims import (
     item_body,
     item_code,
     normalize_pin,
+    purchase_body,
     sale_body,
     stock_io_body,
     stock_master_body,
@@ -155,6 +157,63 @@ async def test_client_saves_stock():
     await client.save_stock_io(stock_io_body(StockMovement(number=1, kind=STOCK_SALE, occurred_at=datetime.now(UTC), lines=[line])))
     assert [c[0] for c in calls] == ["/etims-api/saveStockMaster", "/etims-api/insertStockIO"]
     assert calls[0][1]["tin"] == "P051234567X" and calls[0][1]["rsdQty"] == 4.0
+
+
+def test_purchase_body_matches_kras_sample():
+    # KRA's /insertTrnsPurchase sample: 2 x 3,500 and 1 x 3,500, type B; the
+    # sample's VAT figures (1,260 and 630) are given as they are.
+    lines = [
+        SaleLine(name="test item 1", quantity=Decimal(2), unit_price_cents=350000, total_cents=700000, vat_cents=126000,
+                 item_code="KE1NTXU0000001", item_class="5059690800"),
+        SaleLine(name="test item 2", quantity=Decimal(1), unit_price_cents=350000, total_cents=350000, vat_cents=63000,
+                 item_code="KE1NTXU0000002", item_class="5022110801"),
+    ]
+    doc = PurchaseDocument(number=1, issued_at=datetime(2020, 1, 27, 18, 3, tzinfo=UTC), lines=lines,
+                           supplier_pin="A123456789Z", rates={"B": 18}, user="Test")
+    body = purchase_body(doc)
+    want = {"invcNo": 1, "orgInvcNo": 0, "spplrTin": "A123456789Z", "spplrBhfId": None, "spplrNm": None, "spplrInvcNo": None,
+            "regTyCd": "M", "pchsTyCd": "N", "rcptTyCd": "P", "pmtTyCd": "01", "pchsSttsCd": "02",
+            "cfmDt": "20200127210300", "pchsDt": "20200127", "wrhsDt": None, "rfdDt": None, "totItemCnt": 2,
+            "taxblAmtB": 10500.0, "taxRtB": 18, "taxAmtB": 1890.0, "taxblAmtA": 0.0,
+            "totTaxblAmt": 10500.0, "totTaxAmt": 1890.0, "totAmt": 10500.0}
+    assert {k: body[k] for k in want} == want
+    assert body["itemList"][0] == {
+        "itemSeq": 1, "itemCd": "KE1NTXU0000001", "itemClsCd": "5059690800", "itemNm": "test item 1", "bcd": None,
+        "spplrItemClsCd": None, "spplrItemCd": None, "spplrItemNm": None, "pkgUnitCd": "NT", "pkg": 2.0,
+        "qtyUnitCd": "U", "qty": 2.0, "prc": 3500.0, "splyAmt": 7000.0, "dcRt": 0, "dcAmt": 0.0,
+        "taxblAmt": 7000.0, "taxTyCd": "B", "taxAmt": 1260.0, "totAmt": 7000.0, "itemExprDt": None,
+    }
+
+
+def test_purchase_credit_note_and_supplier_details():
+    line = SaleLine(name="Rice 2kg", quantity=Decimal(1), unit_price_cents=30000, total_cents=30000, vat_cents=0, tax_code="A")
+    when = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
+    body = purchase_body(PurchaseDocument(number=4, credit_note_of=3, issued_at=when, received_at=when, lines=[line],
+                                          supplier_pin="P051234567X", supplier_name="Mama Mboga Wholesale",
+                                          supplier_branch="01", supplier_invoice_no=88, payment_method="mpesa"))
+    assert body["rcptTyCd"] == "R" and body["orgInvcNo"] == 3 and body["rfdDt"] == "20261223120000"
+    assert body["wrhsDt"] == "20261223120000" and body["spplrInvcNo"] == 88 and body["spplrBhfId"] == "01"
+    assert body["taxblAmtA"] == 300.0 and body["taxAmtA"] == 0.0
+
+
+async def test_client_purchases_and_supplier_sales():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path.endswith("selectTrnsPurchaseSalesList"):
+            if json.loads(request.content)["lastReqDt"] == "20990101000000":
+                return httpx.Response(200, json={"resultCd": "001", "resultMsg": "There is no search result", "resultDt": "x", "data": None})
+            return httpx.Response(200, json={"resultCd": "000", "resultMsg": "ok", "resultDt": "x",
+                                             "data": {"saleList": [{"spplrTin": "A123456789Z", "spplrInvcNo": 2}]}})
+        return httpx.Response(200, json={"resultCd": "000", "resultMsg": "ok", "resultDt": "x", "data": None})
+
+    client = OscuClient(EtimsConfig(tin="P051234567X", cmc_key="k"), transport=kra(handler))
+    line = SaleLine(name="Rice", quantity=Decimal(1), unit_price_cents=100, total_cents=100, vat_cents=0)
+    await client.save_purchase(purchase_body(PurchaseDocument(number=1, issued_at=datetime.now(UTC), lines=[line])))
+    assert (await client.supplier_sales("20261201000000"))[0]["spplrInvcNo"] == 2
+    assert await client.supplier_sales("20990101000000") == []
+    assert seen == ["/etims-api/insertTrnsPurchase", "/etims-api/selectTrnsPurchaseSalesList", "/etims-api/selectTrnsPurchaseSalesList"]
 
 
 def kra(handler):

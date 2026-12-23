@@ -103,6 +103,17 @@ class OscuClient:
         """/saveItem: registers a product before it can be sold."""
         await self._call("saveItem", item)
 
+    async def save_purchase(self, body: dict) -> None:
+        """/insertTrnsPurchase: one purchase or supplier credit note (purchase_body)."""
+        await self._call("insertTrnsPurchase", body)
+
+    async def supplier_sales(self, last_request: str = "20180101000000") -> list[dict]:
+        """/selectTrnsPurchaseSalesList: sales that suppliers filed with KRA
+        to this PIN since last_request (yyyyMMddHHmmss): the purchases to
+        confirm. Empty when there are none."""
+        data = await self._call("selectTrnsPurchaseSalesList", {"lastReqDt": last_request}, allow_empty=True)
+        return (data or {}).get("saleList") or []
+
     async def save_stock_io(self, body: dict) -> None:
         """/insertStockIO: one stock in/out (stock_io_body)."""
         await self._call("insertStockIO", body)
