@@ -19,8 +19,10 @@ from .codes import (
     PRODUCT_SERVICE,
     RECEIPT_CREDIT_NOTE,
     RECEIPT_SALE,
+    REG_MANUAL,
     SALES_STATUS_APPROVED,
     SALES_TYPE_NORMAL,
+    STOCK_TYPES,
     TAX_TYPES,
 )
 
@@ -177,6 +179,91 @@ def sale_body(doc: SaleDocument) -> dict:
         body[f"taxRt{c}"] = rates[c]
         body[f"taxAmt{c}"] = money(tax[c])
     return body
+
+
+@dataclass
+class StockMovement:
+    """One stock in/out (/insertStockIO): opening stock, a purchase
+    received, a sale, a return, an adjustment or goods discarded."""
+
+    number: int  # sarNo: one sequence per branch, like trader_no
+    kind: str  # a STOCK_* code from codes.py (4.15)
+    occurred_at: datetime
+    lines: list[SaleLine]
+    original_number: int = 0  # orgSarNo: the movement this one reverses; 0 = itself
+    prices_include_tax: bool = True
+    customer_pin: str = ""
+    customer_name: str = ""
+    remark: str = ""
+    user: str = "friday"
+
+
+def stock_io_body(mv: StockMovement) -> dict:
+    """The /insertStockIO request (spec 3.3.8.2). Amounts follow the sale's
+    rules (line_amounts), so a sale and its stock-out add up the same."""
+    if mv.kind not in STOCK_TYPES:
+        raise ValueError(f"unknown stock in/out type {mv.kind!r}")
+    items = []
+    taxable = tax = Decimal(0)
+    for seq, line in enumerate(mv.lines, start=1):
+        code = line.tax_code if line.tax_code in CODES else "B"
+        a = line_amounts(line, mv.prices_include_tax)
+        taxable += a["gross"]
+        tax += a["vat"]
+        items.append(
+            {
+                "itemSeq": seq,
+                "itemCd": line.item_code or None,
+                "itemClsCd": line.item_class or None,
+                "itemNm": line.name[:200],
+                "bcd": line.barcode or None,
+                "pkgUnitCd": line.packaging_unit or "NT",
+                "pkg": float(a["qty"]),
+                "qtyUnitCd": line.quantity_unit or "U",
+                "qty": float(a["qty"]),
+                "itemExprDt": None,
+                "prc": money(a["price"]),
+                "splyAmt": money(a["supply"]),
+                "totDcAmt": money(a["discount"]),
+                "taxblAmt": money(a["gross"]),
+                "taxTyCd": code,
+                "taxAmt": money(a["vat"]),
+                "totAmt": money(a["gross"]),
+            }
+        )
+    return {
+        "sarNo": mv.number,
+        "orgSarNo": mv.original_number or mv.number,
+        "regTyCd": REG_MANUAL,
+        "custTin": mv.customer_pin or None,
+        "custNm": mv.customer_name[:100] or None,
+        "custBhfId": None,
+        "sarTyCd": mv.kind,
+        "ocrnDt": kra_time(mv.occurred_at)[:8],
+        "totItemCnt": len(items),
+        "totTaxblAmt": money(taxable),
+        "totTaxAmt": money(tax),
+        "totAmt": money(taxable),
+        "remark": mv.remark[:400] or None,
+        "regrId": mv.user[:20],
+        "regrNm": mv.user[:60],
+        "modrId": mv.user[:20],
+        "modrNm": mv.user[:60],
+        "itemList": items,
+    }
+
+
+def stock_master_body(code: str, remaining: Decimal | float, user: str = "friday") -> dict:
+    """The /saveStockMaster request (spec 3.3.8.3): how many of one item the
+    branch holds now, after a movement."""
+    return {
+        "itemCd": code,
+        "rsdQty": float(Decimal(str(remaining)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        "regrId": user[:20],
+        "regrNm": user[:60],
+        "modrId": user[:20],
+        "modrNm": user[:60],
+    }
 
 
 def item_code(product_type: str, packaging_unit: str, quantity_unit: str, seq: int, country: str = "KE") -> str:

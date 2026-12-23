@@ -7,19 +7,22 @@ from decimal import Decimal
 
 import httpx
 import pytest
-
 from friday_common.etims import (
     EtimsConfig,
     EtimsError,
     OscuClient,
     SaleDocument,
     SaleLine,
+    StockMovement,
     is_kra_pin,
     item_body,
     item_code,
     normalize_pin,
     sale_body,
+    stock_io_body,
+    stock_master_body,
 )
+from friday_common.etims.codes import STOCK_PURCHASE, STOCK_SALE
 
 
 def test_kra_pin_format():
@@ -96,6 +99,62 @@ def test_item_code_and_body():
     assert item_code("2", "NT", "U", 12) == "KE2NTU0000012"
     body = item_body(code="KE2NTU0000012", name="Bread", item_class="5022110801", tax_code="B", price_cents=6500, is_service=False)
     assert body["itemTyCd"] == "2" and body["dftPrc"] == 65.0 and body["taxTyCd"] == "B" and body["useYn"] == "Y"
+
+
+def test_stock_io_body_matches_kras_sample():
+    # KRA's /insertStockIO sample: two items, 10 x 3,500 each, tax type B,
+    # VAT inside (the sample's 5,338.98 is 18/118 of 35,000).
+    line = lambda code, name: SaleLine(
+        name=name, quantity=Decimal(10), unit_price_cents=350000, total_cents=3500000, vat_cents=533898,
+        item_code=code, item_class="5059690800",
+    )
+    mv = StockMovement(number=2, kind=STOCK_SALE, occurred_at=datetime(2020, 1, 26, 9, 0, tzinfo=UTC),
+                       lines=[line("KE1NTXU0000001", "test item 1"), line("KE1NTXU0000002", "test item 2")],
+                       customer_pin="A123456789Z", user="Test")
+    body = stock_io_body(mv)
+    assert {k: body[k] for k in ("sarNo", "orgSarNo", "regTyCd", "custTin", "sarTyCd", "ocrnDt", "totItemCnt")} == {
+        "sarNo": 2, "orgSarNo": 2, "regTyCd": "M", "custTin": "A123456789Z", "sarTyCd": "11", "ocrnDt": "20200126", "totItemCnt": 2,
+    }
+    assert body["totTaxblAmt"] == 70000.0 and body["totTaxAmt"] == 10677.96 and body["totAmt"] == 70000.0
+    first = body["itemList"][0]
+    assert first == {
+        "itemSeq": 1, "itemCd": "KE1NTXU0000001", "itemClsCd": "5059690800", "itemNm": "test item 1", "bcd": None,
+        "pkgUnitCd": "NT", "pkg": 10.0, "qtyUnitCd": "U", "qty": 10.0, "itemExprDt": None, "prc": 3500.0,
+        "splyAmt": 35000.0, "totDcAmt": 0.0, "taxblAmt": 35000.0, "taxTyCd": "B", "taxAmt": 5338.98, "totAmt": 35000.0,
+    }
+    assert body["regrId"] == body["modrNm"] == "Test"
+
+
+def test_stock_reversal_and_bad_type():
+    line = SaleLine(name="Rice 2kg", quantity=Decimal(3), unit_price_cents=30000, total_cents=90000, vat_cents=0, tax_code="A")
+    back = stock_io_body(StockMovement(number=7, original_number=5, kind=STOCK_PURCHASE,
+                                       occurred_at=datetime(2026, 12, 23, 21, 30, tzinfo=UTC), lines=[line]))
+    # 21:30 UTC is already the 24th in Nairobi.
+    assert back["orgSarNo"] == 5 and back["sarTyCd"] == "02" and back["ocrnDt"] == "20261224" and back["custTin"] is None
+    with pytest.raises(ValueError):
+        stock_io_body(StockMovement(number=1, kind="99", occurred_at=datetime.now(UTC), lines=[line]))
+
+
+def test_stock_master_body():
+    assert stock_master_body("KE1NTXU0000002", 10, user="Test") == {
+        "itemCd": "KE1NTXU0000002", "rsdQty": 10.0, "regrId": "Test", "regrNm": "Test", "modrId": "Test", "modrNm": "Test",
+    }
+    assert stock_master_body("X", Decimal("2.005"))["rsdQty"] == 2.01
+
+
+async def test_client_saves_stock():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"resultCd": "000", "resultMsg": "It is succeeded", "resultDt": "20261223120000", "data": None})
+
+    client = OscuClient(EtimsConfig(tin="P051234567X", cmc_key="k"), transport=kra(handler))
+    await client.save_stock_master(stock_master_body("KE1NTXU0000002", 4))
+    line = SaleLine(name="Rice", quantity=Decimal(1), unit_price_cents=100, total_cents=100, vat_cents=0)
+    await client.save_stock_io(stock_io_body(StockMovement(number=1, kind=STOCK_SALE, occurred_at=datetime.now(UTC), lines=[line])))
+    assert [c[0] for c in calls] == ["/etims-api/saveStockMaster", "/etims-api/insertStockIO"]
+    assert calls[0][1]["tin"] == "P051234567X" and calls[0][1]["rsdQty"] == 4.0
 
 
 def kra(handler):
