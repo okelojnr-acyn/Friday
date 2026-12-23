@@ -60,6 +60,9 @@
 .hosp-dish:hover:not(:disabled) { border-color: var(--accent); }
 .hosp-dish:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hosp-dish:disabled { opacity: 0.6; cursor: progress; }
+.hosp-left { font-size: 12px; font-weight: 600; color: var(--accent-text); }
+.hosp-left.is-out { color: var(--danger-text); }
+.hosp-dish:disabled:has(.is-out) { cursor: not-allowed; }
 .hosp-lines ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .hosp-lines li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
 .hosp-lines li > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }

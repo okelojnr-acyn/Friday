@@ -126,3 +126,29 @@ export function daysLeftText(r: RestockRow): string {
   const n = Math.round(d);
   return `About ${n} ${n === 1 ? "day" : "days"} left`;
 }
+
+/** Count against sales over a few days (GET /api/inventory/variance). */
+export interface Variance {
+  days: number;
+  rows: {
+    product_id: string;
+    name: string;
+    sold: number | string;
+    wasted: number | string;
+    count_gap: number | string;
+    wasted_value_cents: number;
+    gap_value_cents: number;
+  }[];
+  wasted_value_cents: number;
+  gap_value_cents: number;
+}
+
+/** The variance report, or null on an Inventory that predates it (404). */
+export async function fetchVariance(days = 7): Promise<Variance | null> {
+  try {
+    return await api.get<Variance>(`/api/inventory/variance?days=${days}`);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
+}

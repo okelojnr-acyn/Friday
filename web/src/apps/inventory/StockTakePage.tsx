@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useBarcodeScanner } from "../../lib/useBarcodeScanner";
 import { api, ApiError } from "../../lib/api";
-import { fetchProductCatalog, type Product } from "../../lib/inventory";
+import { fetchProductCatalog, fetchVariance, type Product, type Variance } from "../../lib/inventory";
 import { localDay } from "../../lib/localTime";
 import { formatMoney } from "../../lib/orgSettings";
 import { fmtQty } from "../../lib/units";
@@ -221,6 +221,56 @@ export function StockTakePage() {
           </div>
         </>
       )}
+      <VarianceReport />
     </div>
+  );
+}
+
+/** Last week's waste and what counts found missing that sales don't
+ * explain (a restaurant: portions, unlogged waste, theft), at cost.
+ * Hidden on an Inventory without the report, or when there's nothing. */
+function VarianceReport() {
+  const [v, setV] = useState<Variance | null>(null);
+  useEffect(() => {
+    fetchVariance(7).then(setV, () => setV(null));
+  }, []);
+  if (!v || v.rows.length === 0) return null;
+  const missing = -Math.min(0, v.gap_value_cents);
+  return (
+    <section className="card card-padded" style={{ display: "grid", gap: 10, marginTop: 16 }} aria-label="Last 7 days: waste and counts">
+      <strong>Last 7 days: waste and what counts found</strong>
+      <p className="field-label" style={{ margin: 0 }}>
+        Thrown away: {formatMoney(v.wasted_value_cents)} at cost.{" "}
+        {missing ? `Counts found ${formatMoney(missing)} missing that sales don't explain.` : "Counts matched sales."}
+      </p>
+      <table className="table" style={{ width: "100%" }}>
+        <thead>
+          <tr>
+            <th>Product</th>
+            <th style={{ textAlign: "right" }}>Sold</th>
+            <th style={{ textAlign: "right" }}>Thrown away</th>
+            <th style={{ textAlign: "right" }}>Count found</th>
+            <th style={{ textAlign: "right" }}>At cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          {v.rows.map((r) => {
+            const gap = Number(r.count_gap);
+            return (
+              <tr key={r.product_id}>
+                <td>{r.name}</td>
+                <td style={{ textAlign: "right" }}>{fmtQty(Number(r.sold))}</td>
+                <td style={{ textAlign: "right" }}>{fmtQty(Number(r.wasted))}</td>
+                <td style={{ textAlign: "right", color: gap < 0 ? "var(--danger)" : undefined }}>
+                  {gap > 0 ? "+" : ""}
+                  {fmtQty(gap)}
+                </td>
+                <td style={{ textAlign: "right" }}>{formatMoney(r.gap_value_cents - r.wasted_value_cents)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
   );
 }

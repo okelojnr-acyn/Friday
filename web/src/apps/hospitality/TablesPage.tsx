@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, ApiError } from "../../lib/api";
+import { fetchProductCatalog, type Product } from "../../lib/inventory";
 import { formatMoney } from "../../lib/orgSettings";
-import { H, minutesSince, msg, payAtTill, readyToServe, type Booking, type MenuItem, type Order, type OrderLine, type Table, type TillBill } from "../../lib/hospitality";
+import { FEW_PORTIONS, H, minutesSince, msg, payAtTill, portionsLeft, promisedIngredients, readyToServe, type Booking, type MenuItem, type Order, type OrderLine, type Table, type TillBill } from "../../lib/hospitality";
 import { Button } from "../../ui/Button";
 import { FieldWrap, Input, Select } from "../../ui/Field";
 import { Modal } from "../../ui/Modal";
@@ -14,6 +15,8 @@ export function TablesPage() {
   const [tables, setTables] = useState<Table[] | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [menu, setMenu] = useState<MenuItem[]>([]);
+  // Ingredient stock for "N left" / "Sold out"; empty without Inventory (dishes stay on).
+  const [stock, setStock] = useState<Map<string, Product>>(new Map());
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,6 +29,7 @@ export function TablesPage() {
         setMenu(m);
       })
       .catch((err) => setError(err instanceof ApiError && err.status === 404 ? "Update Friday to use Hospitality." : msg(err)));
+    fetchProductCatalog().then((ps) => setStock(new Map(ps.map((p) => [p.id, p]))), () => {});
   }, []);
   useEffect(() => {
     load();
@@ -124,6 +128,8 @@ export function TablesPage() {
         <BillPanel
           order={current}
           menu={menu}
+          stock={stock}
+          promised={promisedIngredients(orders, menu)}
           tables={tables ?? []}
           onChange={(o) => setOrders((cur) => (o.status === "open" ? cur.map((x) => (x.id === o.id ? o : x)) : cur.filter((x) => x.id !== o.id)))}
           onSplit={(o) => setOrders((cur) => [...cur, o])}
@@ -150,9 +156,11 @@ export function priceAt(m: MenuItem, outlet: string): number | null {
   return outlet && outlet in own ? own[outlet] ?? null : m.price_cents;
 }
 
-function BillPanel({ order, menu, tables, onChange, onSplit, onClose }: {
+function BillPanel({ order, menu, stock, promised, tables, onChange, onSplit, onClose }: {
   order: Order;
   menu: MenuItem[];
+  stock: Map<string, Product>;
+  promised: Map<string, number>;
   tables: Table[];
   onChange: (o: Order) => void;
   onSplit: (o: Order) => void;
@@ -262,14 +270,20 @@ function BillPanel({ order, menu, tables, onChange, onSplit, onClose }: {
             <Input value={note} maxLength={200} placeholder="No onions, well done" onChange={(e) => setNote(e.target.value)} />
           </FieldWrap>
           <ul className="hosp-menu-grid">
-            {shown.map((m) => (
-              <li key={m.id}>
-                <button type="button" className="hosp-dish" disabled={busy} onClick={() => tap(m)}>
-                  <span>{m.name}</span>
-                  <span className="hosp-muted hosp-num">{formatMoney(priceAt(m, outlet) ?? 0)}</span>
-                </button>
-              </li>
-            ))}
+            {shown.map((m) => {
+              const left = portionsLeft(m.recipe, stock, promised);
+              return (
+                <li key={m.id}>
+                  <button type="button" className="hosp-dish" disabled={busy || left === 0} onClick={() => tap(m)}>
+                    <span>{m.name}</span>
+                    <span className="hosp-muted hosp-num">{formatMoney(priceAt(m, outlet) ?? 0)}</span>
+                    {left !== null && left < FEW_PORTIONS ? (
+                      <span className={`hosp-left${left === 0 ? " is-out" : ""}`}>{left === 0 ? "Sold out" : `${left} left`}</span>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </div>
 

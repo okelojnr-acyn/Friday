@@ -245,3 +245,41 @@ export function ticketText(t: Ticket, cols: number, now = new Date()): string {
   const lines = t.lines.map((l) => `${l.quantity} x ${l.name}${l.note ? `\n    ${l.note}` : ""}`);
   return [t.where.toUpperCase(), time, rule, ...lines, rule, "", ""].join("\n");
 }
+
+/** Under this many servings left, the bill's menu says "N left". */
+export const FEW_PORTIONS = 5;
+
+interface StockFacts {
+  on_hand_qty: number | string;
+  track_inventory: boolean;
+}
+
+/** Ingredient quantities (base units) already promised to dishes on open
+ * bills: stock leaves Inventory only when a bill is paid, so without this
+ * two tables could order the last plate. */
+export function promisedIngredients(orders: Order[], menu: MenuItem[]): Map<string, number> {
+  const recipeOf = new Map(menu.map((m) => [m.id, m.recipe]));
+  const out = new Map<string, number>();
+  for (const o of orders)
+    for (const l of o.lines) {
+      if (l.voided_at || !l.menu_item_id) continue;
+      for (const i of recipeOf.get(l.menu_item_id) ?? []) out.set(i.product_id, (out.get(i.product_id) ?? 0) + Number(i.quantity) * l.quantity);
+    }
+  return out;
+}
+
+/** Servings the stock still allows: the fewest any counted ingredient
+ * allows (on hand, less what open bills promised, over one serving's
+ * quantity). null when nothing in the recipe is counted (no recipe,
+ * untracked or unknown products), so the dish is never wrongly sold out. */
+export function portionsLeft(recipe: Ingredient[], stock: Map<string, StockFacts>, promised: Map<string, number> = new Map()): number | null {
+  let least: number | null = null;
+  for (const i of recipe) {
+    const p = stock.get(i.product_id);
+    const per = Number(i.quantity);
+    if (!p || !p.track_inventory || !(per > 0)) continue;
+    const n = Math.max(0, Math.floor((Number(p.on_hand_qty) - (promised.get(i.product_id) ?? 0)) / per + 1e-9));
+    least = least === null ? n : Math.min(least, n);
+  }
+  return least;
+}
