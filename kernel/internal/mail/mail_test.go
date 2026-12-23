@@ -34,3 +34,11 @@ func TestNoSMTPPrintsBodyInDev(t *testing.T) {
 		t.Fatalf("log: %q", out)
 	}
 }
+
+func TestNeverMailsInvalidDomains(t *testing.T) {
+	// A host that can't be reached: Send must return before dialling it.
+	m := &Mailer{host: "127.0.0.1", port: "1", from: "Friday <no-reply@x.test>"}
+	if err := m.Send("pos-ab12@cashier.invalid", "Code", "123456"); err != nil {
+		t.Fatalf("tried to mail a .invalid address: %v", err)
+	}
+}

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { TillSheet } from "./TillSheet";
-import { ApiError } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import {
   clearPosPin,
@@ -14,6 +13,8 @@ import {
   revokePosDevice,
   setMyPosPin,
   setPosPinFor,
+  addPosCashier,
+  isTillOnly,
   trustThisTill,
   unlockPosPin,
   type PosCashier,
@@ -37,7 +38,8 @@ function when(iso: string) {
 }
 
 function errText(err: unknown, fallback: string) {
-  return err instanceof ApiError ? err.message : fallback;
+  // ApiError is an Error too; a plain Error is our own check ("type the name").
+  return err instanceof Error && err.message ? err.message : fallback;
 }
 
 /** "Cashier PIN" sheet from the till menu. Everyone on a full session can
@@ -237,6 +239,7 @@ function ManagerPanel() {
               <span>
                 <b>{p.name || p.email}</b>
                 <small>
+                  {isTillOnly(p.email) ? " · till only" : ""}
                   {" "}
                   · {p.has_pin ? (p.locked_until ? `locked until ${new Date(p.locked_until).toLocaleTimeString([], { timeStyle: "short" })}` : "has a PIN") : "no PIN"}
                 </small>
@@ -273,6 +276,8 @@ function ManagerPanel() {
         </ul>
       </section>
 
+      <AddCashier onAdded={load} />
+
       <section className="till-pin-section">
         <h3>Recent PIN activity</h3>
         {events.length === 0 ? <p className="till-text">Nothing yet.</p> : null}
@@ -289,5 +294,47 @@ function ManagerPanel() {
         </ul>
       </section>
     </>
+  );
+}
+
+/** A cashier with no email (many shop staff have none): a name and a PIN.
+ * They sign in only with that PIN, on a till trusted above. */
+function AddCashier({ onAdded }: { onAdded: () => Promise<void> }) {
+  const [name, setName] = useState("");
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  return (
+    <section className="till-pin-section">
+      <h3>Add a cashier without email</h3>
+      <p className="till-text">For staff who only use the till: a name and a PIN. They can't open Friday anywhere else.</p>
+      {!open ? (
+        <button type="button" className="till-btn" onClick={() => (setOpen(true), setNote(null))}>
+          Add a cashier
+        </button>
+      ) : (
+        <>
+          <input
+            className="till-pin-input wide"
+            value={name}
+            maxLength={80}
+            placeholder="Name, e.g. Juma"
+            aria-label="Cashier's name"
+            onChange={(e) => setName(e.target.value)}
+          />
+          <PinInput
+            label="Add cashier"
+            onSubmit={async (pin) => {
+              if (!name.trim()) throw new Error("Type the cashier's name first.");
+              await addPosCashier(name.trim(), pin);
+              setNote(`${name.trim()} can sign in on a trusted till with that PIN.`);
+              setName("");
+              setOpen(false);
+              await onAdded();
+            }}
+          />
+        </>
+      )}
+      {note ? <p className="till-pin-ok">{note}</p> : null}
+    </section>
   );
 }

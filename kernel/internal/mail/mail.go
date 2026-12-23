@@ -12,6 +12,7 @@ import (
 	"net/mail"
 	"net/smtp"
 	"os"
+	"strings"
 )
 
 type Mailer struct {
@@ -42,6 +43,11 @@ func envOr(key, fallback string) string {
 // the body stays out of the log: on a real server, sign-in codes in
 // the kernel log would let anyone who can read it sign in.
 func (m *Mailer) Send(to, subject, body string) error {
+	// ".invalid" never delivers (RFC 2606): till-only cashiers have such an
+	// address (auth.TillOnlyDomain). Sending would only bounce.
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(to)), ".invalid") {
+		return nil
+	}
 	if m.host == "" {
 		if os.Getenv("FRIDAY_DEV") == "1" {
 			log.Printf("[mail:dev] to=%s subject=%q\n%s", to, subject, body)
