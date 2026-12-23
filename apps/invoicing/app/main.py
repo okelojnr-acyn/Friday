@@ -68,7 +68,7 @@ from friday_common.etims import normalize_pin
 from friday_common.clock import business_tz, day_bounds, local_date, local_midnight
 from friday_common.etims.kernel import automation_on, get_etims_config
 
-from . import etims_digitax, etims_oscu
+from . import etims_digitax, etims_kra_lists, etims_oscu
 from .etims_routes import receipt_etims
 from .etims_routes import router as etims_router
 from . import flow_pay
@@ -2161,6 +2161,7 @@ app.include_router(doc_share.external_router)
 app.include_router(webhooks_router)
 app.include_router(external_router)
 app.include_router(etims_digitax.hooks)
+app.include_router(etims_kra_lists.router)
 
 
 @app.on_event("startup")

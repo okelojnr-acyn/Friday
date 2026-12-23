@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import type { Product } from "../../lib/inventory";
 import { PACKAGING_UNITS } from "../../lib/etims";
+import { ItemClassPicker } from "./ItemClassPicker";
 import { fixedFactor, fmtQty, unitLabel, useUnits, type Unit } from "../../lib/units";
 import { formatMoney, useOrgSettings } from "../../lib/orgSettings";
 import { removeProductImage, uploadProductImage, useProductImage } from "../../lib/productImages";
@@ -278,17 +279,7 @@ export function ProductEditor({
           <details className="wide inv-etims" open={!!product?.etims_item_class}>
             <summary>eTIMS details</summary>
             <div className="inv-fields">
-              <FieldWrap label="eTIMS item classification">
-                <Input
-                  inputMode="numeric"
-                  name="etims-item-class"
-                  autoComplete="off"
-                  value={itemClass}
-                  maxLength={10}
-                  onChange={(e) => setItemClass(e.target.value.replace(/\D/g, ""))}
-                  placeholder="KRA code, e.g. 5022110801"
-                />
-              </FieldWrap>
+              <ItemClassPicker value={itemClass} onChange={setItemClass} />
               <FieldWrap label="eTIMS packaging">
                 <Select value={pkgUnit} onChange={(e) => setPkgUnit(e.target.value)}>
                   {Object.entries(PACKAGING_UNITS).map(([code, label]) => (

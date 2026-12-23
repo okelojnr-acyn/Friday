@@ -310,12 +310,14 @@ Built and tested:
   and printed with the QR code.
 - Device initialisation from Business settings (section 4): KRA's answer
   checked against the business's PIN and branch, the CMC key sealed.
+- KRA's code lists, item classes and branches, refreshed daily from the first
+  pass after initialisation, and KRA's notices (shown on the eTIMS filing page);
+  products pick their item class from KRA's list.
 - Item registration (`/saveItem`) from Inventory; buyer PIN capture and check
   at the counter; the offline sale queue; sealed key storage and service-token
   access in the kernel; the switch that keeps automated filing off by default.
 
 Completed before certification:
-- The code-list, item-class, branch and notice downloads after initialisation.
 - Wiring purchases, stock movements, imports, branch customers, users and
   insurers into the Inventory, CRM and People screens.
 - Sending alerts for Friday Cloud Labs support.

@@ -68,6 +68,16 @@ export const undoFiled = (id: string) => api.post<EtimsRow>(`${base}/invoices/${
 export const setBuyer = (id: string, pin: string, name: string) => api.put<EtimsRow>(`${base}/invoices/${id}/buyer`, { pin, name });
 /** DigiTax: send a failed one again, or ask about a pending one now. */
 export const retryEtims = (id: string) => api.post<EtimsRow>(`${base}/invoices/${id}/retry`);
+/** A notice KRA's eTIMS sent this business (OSCU/VSCU only). */
+export interface KraNotice {
+  notice_no: number;
+  title: string;
+  content: string;
+  detail_url: string;
+  registered_by: string;
+  registered_at: string; // yyyyMMddHHmmss, as KRA sends it
+}
+export const listKraNotices = () => api.get<KraNotice[]>(`${base}/notices`);
 export const sendToKra = () => api.post<{ sent: number; failed: number }>(`${base}/send`);
 
 /** The month's gross sales by day and the Turnover Tax due (1.5%), for
