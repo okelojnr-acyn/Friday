@@ -47,6 +47,13 @@ PURCHASE_TYPE_NORMAL = "N"
 PURCHASE_RECEIPT = "P"
 PURCHASE_CREDIT_NOTE = "R"
 
+# 4.16 Import item status (code class 26).
+IMPORT_UNSENT = "1"
+IMPORT_WAITING = "2"
+IMPORT_APPROVED = "3"
+IMPORT_CANCELLED = "4"
+IMPORT_STATUSES = {IMPORT_UNSENT, IMPORT_WAITING, IMPORT_APPROVED, IMPORT_CANCELLED}
+
 # 4.13 Registration type (code class 31): what Friday sends is typed in
 # by a person, so "M"; "A" is for movements a system makes on its own.
 REG_MANUAL = "M"

@@ -15,6 +15,10 @@ from friday_common.etims import (
     SaleDocument,
     SaleLine,
     StockMovement,
+    branch_customer_body,
+    branch_insurance_body,
+    branch_user_body,
+    import_item_body,
     is_kra_pin,
     item_body,
     item_code,
@@ -214,6 +218,59 @@ async def test_client_purchases_and_supplier_sales():
     assert (await client.supplier_sales("20261201000000"))[0]["spplrInvcNo"] == 2
     assert await client.supplier_sales("20990101000000") == []
     assert seen == ["/etims-api/insertTrnsPurchase", "/etims-api/selectTrnsPurchaseSalesList", "/etims-api/selectTrnsPurchaseSalesList"]
+
+
+def test_branch_and_import_bodies_match_kras_samples():
+    assert branch_customer_body(number="999991113", pin="A123456789Z", name="Taxpayer1113", user="Test") == {
+        "custNo": "999991113", "custTin": "A123456789Z", "custNm": "Taxpayer1113", "adrs": None, "telNo": None,
+        "email": None, "faxNo": None, "useYn": "Y", "remark": None,
+        "regrId": "Test", "regrNm": "Test", "modrId": "Test", "modrNm": "Test",
+    }
+    assert branch_user_body(user_id="userId3", name="User Name3", password="12341234", user="Test") == {
+        "userId": "userId3", "userNm": "User Name3", "pwd": "12341234", "adrs": None, "cntc": None, "authCd": None,
+        "remark": None, "useYn": "Y", "regrId": "Test", "regrNm": "Test", "modrId": "Test", "modrNm": "Test",
+    }
+    assert branch_insurance_body(code="ISRCC01", name="ISRCCNAME", rate=20, user="Test") == {
+        "isrccCd": "ISRCC01", "isrccNm": "ISRCCNAME", "isrcRt": 20, "useYn": "Y",
+        "regrId": "Test", "regrNm": "Test", "modrId": "Test", "modrNm": "Test",
+    }
+    assert import_item_body(task_code="2231943", declared_on="20191217", seq=1, hs_code="1231531231",
+                            item_class="5022110801", item_code="KE1NTXU0000001", status="1", remark="remark", user="Test") == {
+        "taskCd": "2231943", "dclDe": "20191217", "itemSeq": 1, "hsCd": "1231531231", "itemClsCd": "5022110801",
+        "itemCd": "KE1NTXU0000001", "imptItemSttsCd": "1", "remark": "remark", "modrId": "Test", "modrNm": "Test",
+    }
+    assert branch_customer_body(number="1", pin="P051234567X", name="Duka", active=False)["useYn"] == "N"
+    with pytest.raises(ValueError):
+        import_item_body(task_code="t", declared_on="20261223", seq=1, hs_code="h", item_class="c", item_code="i", status="9")
+
+
+async def test_client_lists_and_branch_saves():
+    lists = {"selectNoticeList": "noticeList", "selectItemClsList": "itemClsList", "selectItemList": "itemList",
+             "selectBhfList": "bhfList", "selectImportItemList": "itemList", "selectStockMoveList": "stockList"}
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        fn = request.url.path.rsplit("/", 1)[1]
+        body = json.loads(request.content)
+        seen.append((fn, body.get("lastReqDt")))
+        if fn in lists:
+            if body["lastReqDt"] == "20990101000000":
+                return httpx.Response(200, json={"resultCd": "001", "resultMsg": "There is no search result", "resultDt": "x", "data": None})
+            return httpx.Response(200, json={"resultCd": "000", "resultMsg": "ok", "resultDt": "x", "data": {lists[fn]: [{"fn": fn}]}})
+        return httpx.Response(200, json={"resultCd": "000", "resultMsg": "ok", "resultDt": "x", "data": None})
+
+    c = OscuClient(EtimsConfig(tin="P051234567X", cmc_key="k"), transport=kra(handler))
+    for method, fn in [(c.notices, "selectNoticeList"), (c.item_classes, "selectItemClsList"), (c.items, "selectItemList"),
+                       (c.branches, "selectBhfList"), (c.import_items, "selectImportItemList"), (c.stock_moves, "selectStockMoveList")]:
+        assert await method("20261201000000") == [{"fn": fn}]
+        assert await method("20990101000000") == []
+    await c.save_branch_customer(branch_customer_body(number="1", pin="A123456789Z", name="Buyer"))
+    await c.save_branch_user(branch_user_body(user_id="u1", name="Cashier", password="x"))
+    await c.save_branch_insurance(branch_insurance_body(code="NHIF", name="SHA", rate=100))
+    await c.update_import_item(import_item_body(task_code="t", declared_on="20261223", seq=1, hs_code="h",
+                                                item_class="c", item_code="i", status="3"))
+    assert [f for f, _ in seen[-4:]] == ["saveBhfCustomer", "saveBhfUser", "saveBhfInsurance", "updateImportItem"]
+    assert len(seen) == 16
 
 
 def kra(handler):

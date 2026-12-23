@@ -103,6 +103,52 @@ class OscuClient:
         """/saveItem: registers a product before it can be sold."""
         await self._call("saveItem", item)
 
+    async def _list(self, function: str, key: str, last_request: str) -> list[dict]:
+        """A KRA list call that takes lastReqDt (yyyyMMddHHmmss): what changed
+        since then, [] when nothing did."""
+        data = await self._call(function, {"lastReqDt": last_request}, allow_empty=True)
+        return (data or {}).get(key) or []
+
+    async def notices(self, last_request: str = "20180101000000") -> list[dict]:
+        """/selectNoticeList: KRA's notices to this taxpayer."""
+        return await self._list("selectNoticeList", "noticeList", last_request)
+
+    async def item_classes(self, last_request: str = "20180101000000") -> list[dict]:
+        """/selectItemClsList: KRA's item classification codes (itemClsCd)."""
+        return await self._list("selectItemClsList", "itemClsList", last_request)
+
+    async def items(self, last_request: str = "20180101000000") -> list[dict]:
+        """/selectItemList: the items this branch has registered with KRA."""
+        return await self._list("selectItemList", "itemList", last_request)
+
+    async def branches(self, last_request: str = "20180101000000") -> list[dict]:
+        """/selectBhfList: the taxpayer's branches as KRA knows them."""
+        return await self._list("selectBhfList", "bhfList", last_request)
+
+    async def import_items(self, last_request: str = "20180101000000") -> list[dict]:
+        """/selectImportItemList: imported goods declared at customs, to match."""
+        return await self._list("selectImportItemList", "itemList", last_request)
+
+    async def stock_moves(self, last_request: str = "20180101000000") -> list[dict]:
+        """/selectStockMoveList: stock moved to this branch by another branch."""
+        return await self._list("selectStockMoveList", "stockList", last_request)
+
+    async def save_branch_customer(self, body: dict) -> None:
+        """/saveBhfCustomer (branch_customer_body)."""
+        await self._call("saveBhfCustomer", body)
+
+    async def save_branch_user(self, body: dict) -> None:
+        """/saveBhfUser (branch_user_body)."""
+        await self._call("saveBhfUser", body)
+
+    async def save_branch_insurance(self, body: dict) -> None:
+        """/saveBhfInsurance (branch_insurance_body)."""
+        await self._call("saveBhfInsurance", body)
+
+    async def update_import_item(self, body: dict) -> None:
+        """/updateImportItem (import_item_body)."""
+        await self._call("updateImportItem", body)
+
     async def save_purchase(self, body: dict) -> None:
         """/insertTrnsPurchase: one purchase or supplier credit note (purchase_body)."""
         await self._call("insertTrnsPurchase", body)

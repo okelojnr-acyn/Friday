@@ -13,6 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from .codes import (
     CREDIT_NOTE_REFUND,
+    IMPORT_STATUSES,
     PAYMENT_METHODS,
     PAYMENT_OTHER,
     PRODUCT_FINISHED,
@@ -360,6 +361,107 @@ def stock_master_body(code: str, remaining: Decimal | float, user: str = "friday
         "rsdQty": float(Decimal(str(remaining)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         "regrId": user[:20],
         "regrNm": user[:60],
+        "modrId": user[:20],
+        "modrNm": user[:60],
+    }
+
+
+def _who(user: str) -> dict:
+    return {"regrId": user[:20], "regrNm": user[:60], "modrId": user[:20], "modrNm": user[:60]}
+
+
+def branch_customer_body(
+    *,
+    number: str,
+    pin: str,
+    name: str,
+    address: str = "",
+    phone: str = "",
+    email: str = "",
+    active: bool = True,
+    remark: str = "",
+    user: str = "friday",
+) -> dict:
+    """The /saveBhfCustomer request (spec 3.3.4.2): a customer of this branch."""
+    return {
+        "custNo": number[:9],
+        "custTin": pin,
+        "custNm": name[:60],
+        "adrs": address[:300] or None,
+        "telNo": phone[:20] or None,
+        "email": email[:50] or None,
+        "faxNo": None,
+        "useYn": "Y" if active else "N",
+        "remark": remark[:1000] or None,
+        **_who(user),
+    }
+
+
+def branch_user_body(
+    *,
+    user_id: str,
+    name: str,
+    password: str,
+    address: str = "",
+    contact: str = "",
+    active: bool = True,
+    remark: str = "",
+    user: str = "friday",
+) -> dict:
+    """The /saveBhfUser request (spec 3.3.4.3): a person who issues receipts
+    at this branch. KRA asks for a password field; send a random one, never
+    the person's Friday password."""
+    return {
+        "userId": user_id[:20],
+        "userNm": name[:60],
+        "pwd": password[:255],
+        "adrs": address[:200] or None,
+        "cntc": contact[:20] or None,
+        "authCd": None,
+        "remark": remark[:2000] or None,
+        "useYn": "Y" if active else "N",
+        **_who(user),
+    }
+
+
+def branch_insurance_body(*, code: str, name: str, rate: float, active: bool = True, user: str = "friday") -> dict:
+    """The /saveBhfInsurance request (spec 3.3.4.4): an insurer this branch
+    bills (pharmacies, clinics)."""
+    return {
+        "isrccCd": code[:10],
+        "isrccNm": name[:100],
+        "isrcRt": rate,
+        "useYn": "Y" if active else "N",
+        **_who(user),
+    }
+
+
+def import_item_body(
+    *,
+    task_code: str,
+    declared_on: str,
+    seq: int,
+    hs_code: str,
+    item_class: str,
+    item_code: str,
+    status: str,
+    remark: str = "",
+    user: str = "friday",
+) -> dict:
+    """The /updateImportItem request (spec 3.3.5.2): match an imported item
+    from customs (selectImportItemList) to our item, approve or cancel it.
+    declared_on is the customs declaration date, yyyyMMdd."""
+    if status not in IMPORT_STATUSES:
+        raise ValueError(f"unknown import item status {status!r}")
+    return {
+        "taskCd": task_code,
+        "dclDe": declared_on,
+        "itemSeq": seq,
+        "hsCd": hs_code,
+        "itemClsCd": item_class,
+        "itemCd": item_code,
+        "imptItemSttsCd": status,
+        "remark": remark[:400] or None,
         "modrId": user[:20],
         "modrNm": user[:60],
     }
