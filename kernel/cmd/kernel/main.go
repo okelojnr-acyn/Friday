@@ -275,6 +275,7 @@ func main() {
 	orgEtims := &org.Etims{Pool: pool, InternalToken: eventsToken, Automation: os.Getenv("ETIMS_AUTOMATION") == "1", PublicURL: kernelPublicURL}
 	mux.Handle("GET /orgs/etims", requireAuth(http.HandlerFunc(orgEtims.Get)))
 	mux.Handle("PUT /orgs/etims", requireAuth(http.HandlerFunc(orgEtims.Put)))
+	mux.Handle("POST /orgs/etims/initialize", requireAuth(http.HandlerFunc(orgEtims.Initialize)))
 	mux.HandleFunc("GET /internal/etims/{org_id}", orgEtims.GetInternal)
 	mux.HandleFunc("GET /internal/etims-digitax", orgEtims.DigitaxOrgs)
 	mux.Handle("GET /orgs/apps", requireAuth(http.HandlerFunc(catalog.List)))
