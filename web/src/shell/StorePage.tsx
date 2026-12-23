@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { fetchCatalog } from "../lib/catalog";
+import { fetchRestock, type RestockRow } from "../lib/inventory";
 import { listRecords } from "../lib/resourceApi";
 import type { AppCatalogEntry, RecordRow } from "../lib/types";
 import { ApiError } from "../lib/api";
@@ -57,6 +58,7 @@ export function StorePage() {
   const [tasks, setTasks] = useState<RecordRow[] | null>(null);
   const [tickets, setTickets] = useState<RecordRow[] | null>(null);
   const [products, setProducts] = useState<RecordRow[] | null>(null);
+  const [restock, setRestock] = useState<RestockRow[] | null>(null);
 
   useEffect(() => {
     fetchCatalog()
@@ -97,6 +99,7 @@ export function StorePage() {
     }
     if (can("inventory")) {
       listRecords("inventory", "product").then(setProducts).catch(() => setProducts([]));
+      fetchRestock().then(setRestock).catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apps, me]);
@@ -143,10 +146,13 @@ export function StorePage() {
 
   const stockStats = useMemo(() => {
     const rows = (products ?? []).filter((p) => p.track_inventory);
-    const low = rows.filter((p) => Number(p.on_hand_qty) <= Math.max(0, Number(p.reorder_point) || 0));
+    // Buy-now lines from the restock list when Inventory has it; else the reorder point.
+    const low = restock
+      ? restock.filter((r) => r.flag === "now")
+      : rows.filter((p) => Number(p.on_hand_qty) <= Math.max(0, Number(p.reorder_point) || 0));
     const filled = rows.length === 0 ? 0 : Math.min(5, low.length === 0 ? 0 : Math.max(1, Math.ceil((low.length / rows.length) * 5)));
     return { lowCount: low.length, trackedCount: rows.length, filled };
-  }, [products]);
+  }, [products, restock]);
 
   const activity = useMemo<ActivityItem[]>(() => {
     const items: ActivityItem[] = [];

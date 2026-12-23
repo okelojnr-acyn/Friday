@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
-import type { Product } from "../../lib/inventory";
+import { useRestock, type Product } from "../../lib/inventory";
 import type { RecordRow } from "../../lib/types";
 import { formatMoney } from "../../lib/orgSettings";
 import { categoryTint, useProductImage } from "../../lib/productImages";
 import { fmtQty, unitLabel, useUnits } from "../../lib/units";
 import "./inventory.css";
 
-// Low: at or under the reorder point when one is set, else 5.
+// Old rule (Inventory without /restock): at or under the reorder point when one is set, else 5.
 const LOW = (p: Product) => p.track_inventory && p.on_hand_qty <= (p.reorder_point ? p.reorder_point : 5);
 
 function initials(name: string) {
@@ -19,7 +19,20 @@ function initials(name: string) {
     .join("");
 }
 
-function Card({ p, variants, categories, onOpen }: { p: Product; variants: Product[]; categories: string[]; onOpen: () => void }) {
+function Card({
+  p,
+  variants,
+  categories,
+  buyNow,
+  onOpen,
+}: {
+  p: Product;
+  variants: Product[];
+  categories: string[];
+  /** Ids the restock list says to buy now; null on the old API. */
+  buyNow: Set<string> | null;
+  onOpen: () => void;
+}) {
   const photo = useProductImage(p);
   const { byId: unitById } = useUnits();
   const unit = unitLabel(unitById.get(p.base_uom_id ?? ""));
@@ -29,7 +42,8 @@ function Card({ p, variants, categories, onOpen }: { p: Product; variants: Produ
   const to = Math.max(...priced.map((v) => v.price_cents));
   const stock = variants.length ? variants.reduce((s, v) => s + (v.track_inventory ? v.on_hand_qty : 0), 0) : p.on_hand_qty;
   const tracked = variants.length ? variants.some((v) => v.track_inventory) : p.track_inventory;
-  const low = variants.length ? variants.some(LOW) : LOW(p);
+  const isLow = (v: Product) => (buyNow ? buyNow.has(v.id) : LOW(v));
+  const low = variants.length ? variants.some(isLow) : isLow(p);
   return (
     <button
       type="button"
@@ -68,6 +82,11 @@ function Card({ p, variants, categories, onOpen }: { p: Product; variants: Produ
 export function ProductCards({ records, onOpen }: { records: RecordRow[]; onOpen: (p: RecordRow) => void }) {
   const products = records as unknown as Product[];
   const [q, setQ] = useState("");
+  const restock = useRestock();
+  const buyNow = useMemo(
+    () => (restock ? new Set(restock.filter((r) => r.flag === "now").map((r) => r.product_id)) : null),
+    [restock],
+  );
   const [category, setCategory] = useState("");
 
   const variantsOf = useMemo(() => {
@@ -122,7 +141,7 @@ export function ProductCards({ records, onOpen }: { records: RecordRow[]; onOpen
             </h2>
             <div className="inv-grid">
               {g.items.map((p) => (
-                <Card key={p.id} p={p} variants={variantsOf.get(p.id) ?? []} categories={categories} onOpen={() => onOpen(p as unknown as RecordRow)} />
+                <Card key={p.id} p={p} variants={variantsOf.get(p.id) ?? []} categories={categories} buyNow={buyNow} onOpen={() => onOpen(p as unknown as RecordRow)} />
               ))}
             </div>
           </section>

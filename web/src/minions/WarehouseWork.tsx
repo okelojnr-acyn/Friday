@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "../lib/api";
+import { daysLeftText, useRestock } from "../lib/inventory";
 import { useMyPermissions } from "../lib/permissions";
 import { Button } from "../ui/Button";
 import { FieldWrap, Input, Select } from "../ui/Field";
@@ -57,7 +58,14 @@ export function WarehouseWork() {
     }
   }
 
-  const low = (products ?? []).filter((p) => qty(p.on_hand_qty) <= Math.max(0, qty(p.reorder_point)));
+  const restock = useRestock();
+  // The restock list (sales rate + supplier lead time) when Inventory has it; else the reorder point.
+  const low =
+    restock && products
+      ? restock.map((r) => ({ id: r.product_id, name: r.name, note: `${qty(r.on_hand_qty)} left${daysLeftText(r) ? `, ${daysLeftText(r).toLowerCase()}` : ""}${r.flag === "soon" ? " (soon)" : ""}, order ${r.order_units}` }))
+      : (products ?? [])
+          .filter((p) => qty(p.on_hand_qty) <= Math.max(0, qty(p.reorder_point)))
+          .map((p) => ({ id: p.id, name: p.name, note: `${qty(p.on_hand_qty)} left, reorder at ${qty(p.reorder_point)}` }));
 
   return (
     <>
@@ -97,16 +105,14 @@ export function WarehouseWork() {
 
       <section aria-label="Running low">
         <h2 className="minions-group">Running low</h2>
-        {products && low.length === 0 ? <p className="field-label">Nothing is below its reorder point.</p> : null}
+        {products && low.length === 0 ? <p className="field-label">Nothing needs buying yet.</p> : null}
         {low.length ? (
           <ul className="minions-rows">
             {low.map((p) => (
               <li key={p.id} className="minions-row">
                 <div className="minions-row-main">
                   <span className="minions-row-title">{p.name}</span>
-                  <span className="field-label">
-                    {qty(p.on_hand_qty)} left, reorder at {qty(p.reorder_point)}
-                  </span>
+                  <span className="field-label">{p.note}</span>
                 </div>
               </li>
             ))}

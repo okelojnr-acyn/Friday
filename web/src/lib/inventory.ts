@@ -1,4 +1,5 @@
-import { api } from "./api";
+import { useEffect, useState } from "react";
+import { api, ApiError } from "./api";
 import type { RecordRow } from "./types";
 
 export interface Product {
@@ -72,4 +73,56 @@ export function shortWarning(
   if (qtyInOrder * factor <= onHand) return null;
   const left = Math.max(0, Math.floor(onHand / factor));
   return `Only ${left} ${p.name} on record. Selling anyway; count it when you can.`;
+}
+
+/** One line of Inventory's restock list (GET /api/inventory/restock):
+ * a product to buy now or soon, from its sales rate and supplier lead
+ * time. Quantities are in base units; order_units in purchase units. */
+export interface RestockRow {
+  product_id: string;
+  name: string;
+  on_hand_qty: number | string;
+  flag: "now" | "soon";
+  daily: number | string;
+  days_left: number | string | null;
+  lead_days: number | string;
+  reorder_at: number | string;
+  order_qty: number | string;
+  order_units: number;
+}
+
+/** The restock list, or null when this business's Inventory predates it
+ * (its kernel/apps change only at the owner's Update): callers then keep
+ * the old "at or under the reorder point" rule. */
+export async function fetchRestock(): Promise<RestockRow[] | null> {
+  try {
+    return await api.get<RestockRow[]>("/api/inventory/restock");
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+/** fetchRestock as state: undefined while loading or unreadable, null on the old API. */
+export function useRestock(): RestockRow[] | null | undefined {
+  const [rows, setRows] = useState<RestockRow[] | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    fetchRestock()
+      .then((r) => live && setRows(r))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  return rows;
+}
+
+/** "About 3 days left" for a restock line, or "" when it isn't selling. */
+export function daysLeftText(r: RestockRow): string {
+  if (r.days_left === null) return "";
+  const d = Number(r.days_left);
+  if (d < 1) return "Runs out today";
+  const n = Math.round(d);
+  return `About ${n} ${n === 1 ? "day" : "days"} left`;
 }

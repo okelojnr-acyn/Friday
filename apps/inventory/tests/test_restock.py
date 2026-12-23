@@ -1,0 +1,106 @@
+"""The restock rule (app/restock.py) and GET /restock reading the ledger."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from friday_common.db import make_engine
+from friday_common.settings import get_settings
+from sqlalchemy import text
+
+from app.restock import daily_rate, lead_time, suggest
+
+D = Decimal
+FOUR_A_DAY = [D(4)] * 28
+
+
+def test_daily_rate_weighs_the_last_week_double():
+    assert daily_rate(FOUR_A_DAY) == 4
+    # Nothing for three weeks, 7 a day last week: (7*7*2) / (21 + 14) = 2.8
+    assert daily_rate([D(0)] * 21 + [D(7)] * 7) == D("2.8")
+    assert daily_rate([]) == 0
+
+
+def test_lead_time_is_the_median_and_never_under_a_day():
+    assert lead_time([]) == 2
+    assert lead_time([D(3), D(9), D(4)]) == 4
+    assert lead_time([D(2), D(4)]) == 3
+    assert lead_time([D(0)]) == 1  # received the same day
+
+
+def test_selling_four_a_day_with_two_days_lead():
+    # safety 4, reorder at ceil(4*2 + 4) = 12; order 4*(2+7) + 4 - 10 = 30
+    s = suggest(D(10), D(0), D(1), FOUR_A_DAY, D(2))
+    assert (s.flag, s.reorder_at, s.order_qty, s.order_units, s.days_left) == ("now", 12, 30, 30, D("2.5"))
+    # bought by the dozen: 30 base units is 3 cartons
+    assert suggest(D(10), D(0), D(12), FOUR_A_DAY, D(2)).order_units == 3
+
+
+def test_soon_then_fine():
+    assert suggest(D(20), D(0), D(1), FOUR_A_DAY, D(2)).flag == "soon"  # 20 <= 12 + 4*3
+    assert suggest(D(40), D(0), D(1), FOUR_A_DAY, D(2)).flag == ""
+
+
+def test_the_owners_reorder_point_wins():
+    s = suggest(D(10), D(5), D(1), FOUR_A_DAY, D(2))
+    assert (s.reorder_at, s.flag) == (5, "soon")
+
+
+def test_no_sales_keeps_the_old_rule():
+    s = suggest(D(3), D(10), D(1), [D(0)] * 28, D(2))
+    assert (s.flag, s.order_qty, s.days_left) == ("now", 17, None)
+    assert suggest(D(3), D(0), D(1), [], D(2)).flag == ""  # no point, no sales: never flagged
+
+
+def test_a_restaurant_ingredient_in_kilos():
+    # 0.6 kg of rice a day (recipes), 1 kg on hand, 3-day supplier, sold in 25 kg bags
+    s = suggest(D(1), D(0), D(25), [D("0.6")] * 28, D(3))
+    assert s.flag == "now" and s.order_units == 1 and s.reorder_at == 3
+
+
+async def test_restock_reads_sales_and_supplier_lead_time(client, principal):
+    fast = (await client.post("/products", json={"name": "Maize flour", "price_cents": 19000, "on_hand_qty": 10})).json()
+    slow = (await client.post("/products", json={"name": "Candles", "price_cents": 2000, "on_hand_qty": 50})).json()
+    await client.post("/products", json={"name": "Never sold", "price_cents": 100, "on_hand_qty": 1})
+    org, now, sch = uuid.UUID(principal.org_id), datetime.now(UTC), get_settings().db_schema
+    move = (
+        f'INSERT INTO "{sch}".stock_moves (id, org_id, product_id, product_name, qty_delta, reason, reference, created_at)'
+        " VALUES (:id, :org, :p, 'x', :q, 'pos_sale', :ref, :at)"
+    )
+    async with make_engine().begin() as conn:
+        await conn.execute(text("SELECT set_config('app.current_org_id', :o, true)"), {"o": str(org)})
+        for day in range(28):  # flour: 4 a day; candles: 1 a week
+            at = now - timedelta(days=day, hours=1)
+            await conn.execute(text(move), {"id": uuid.uuid4(), "org": org, "p": uuid.UUID(fast["id"]), "q": -4, "ref": f"F{day}", "at": at})
+            if day % 7 == 0:
+                await conn.execute(text(move), {"id": uuid.uuid4(), "org": org, "p": uuid.UUID(slow["id"]), "q": -1, "ref": f"C{day}", "at": at})
+        # One flour order took 5 days to arrive.
+        po = uuid.uuid4()
+        await conn.execute(
+            text(
+                f'INSERT INTO "{sch}".purchase_orders (id, org_id, number, status, created_at, updated_at, received_at)'
+                " VALUES (:id, :org, 'PO-T1', 'received', :c, :c, :r)"
+            ),
+            {"id": po, "org": org, "c": now - timedelta(days=12), "r": now - timedelta(days=7)},
+        )
+        await conn.execute(
+            text(
+                f'INSERT INTO "{sch}".purchase_order_lines (id, org_id, purchase_order_id, product_id, description, quantity)'
+                " VALUES (:id, :org, :po, :p, 'flour', 10)"
+            ),
+            {"id": uuid.uuid4(), "org": org, "po": po, "p": uuid.UUID(fast["id"])},
+        )
+
+    r = await client.get("/restock")
+    assert r.status_code == 200, r.text
+    rows = r.json()
+    assert [x["name"] for x in rows] == ["Maize flour"]  # candles last weeks; never-sold isn't flagged
+    flour = rows[0]
+    assert flour["flag"] == "now" and Decimal(str(flour["lead_days"])) == 5
+    assert Decimal(str(flour["daily"])) == 4 and Decimal(str(flour["days_left"])) == D("2.5")
+    # safety 4*5/2=10, order 4*(5+7)+10-10 = 48
+    assert Decimal(str(flour["order_qty"])) == 48 and flour["order_units"] == 48
+
+    # "Create purchase order" on the product orders the same amount.
+    po = (await client.post(f"/purchase_orders/from-product/{fast['id']}")).json()
+    assert Decimal(str(po["lines"][0]["quantity"])) == 48

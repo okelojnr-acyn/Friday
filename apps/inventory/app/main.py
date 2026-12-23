@@ -1,8 +1,7 @@
 import hashlib
-import math
 import uuid
 from decimal import Decimal
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from friday_common.importer import ImportBatch, ImportField, ImportTarget, import_router
@@ -30,6 +29,7 @@ from .shop import staff_router as shop_orders_router
 from .supplier import router as supplier_router
 from .supplier import staff_router as po_invoice_router
 from .purchases import price_purchase_vat, publish_purchase_received
+from . import restock
 from .purchases import router as purchases_router
 from .uom import ensure_standard_units, fixed_factor, settle_units
 from .uom import router as uoms_router
@@ -1161,10 +1161,10 @@ async def create_purchase_order_from_product(
     for a human to pick a supplier and actually send."""
     product = await _get_owned(session, principal, product_id)
     now = datetime.now(UTC)
-    # Enough purchase units to reach twice the reorder point (base units).
-    short = Decimal(product.reorder_point) * 2 - Decimal(product.on_hand_qty)
-    per_unit = Decimal(product.purchase_factor or 1)
-    quantity = max(math.ceil(short / per_unit) if short > 0 else 1, 1)
+    # The restock rule's amount (sales rate + supplier lead time; with no
+    # sales yet, up to twice the reorder point), in purchase units.
+    [(_, suggestion)] = await _restock(session, _org(principal), [product])
+    quantity = max(suggestion.order_units, 1)
     uom_id, uom_name, factor = await purchase_unit_for(session, _org(principal), product.id, None, None)
     po = PurchaseOrder(
         org_id=_org(principal),
@@ -1192,6 +1192,104 @@ async def create_purchase_order_from_product(
     await session.commit()
     await session.refresh(po, attribute_names=["lines"])
     return PurchaseOrderOut.from_model(po)
+
+
+async def _restock(
+    session: AsyncSession, org: uuid.UUID, products: list[Product]
+) -> list[tuple[Product, restock.Suggestion]]:
+    """Each product's restock suggestion from the ledger: units sold per
+    day over the last WINDOW_DAYS (till sales, which include restaurant
+    recipe ingredients) and its last three purchase orders' lead times."""
+    ids = [p.id for p in products]
+    if not ids:
+        return []
+    # shortcut: days are UTC days; use the business's timezone if late-evening sales skew a day.
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    since = today - timedelta(days=restock.WINDOW_DAYS - 1)
+    # Day number since `since`, worked out in SQL so the session's TimeZone can't shift it.
+    day = func.floor(func.extract("epoch", StockMove.created_at - since) / 86400)
+    sold_rows = await session.execute(
+        select(StockMove.product_id, day, -func.sum(StockMove.qty_delta))
+        .where(
+            StockMove.org_id == org,
+            StockMove.product_id.in_(ids),
+            StockMove.reason.in_(("pos_sale", "sale")),
+            StockMove.created_at >= since,
+        )
+        .group_by(StockMove.product_id, day)
+    )
+    sold: dict[uuid.UUID, list[Decimal]] = {i: [Decimal(0)] * restock.WINDOW_DAYS for i in ids}
+    for pid, d, qty in sold_rows:
+        i = int(d)
+        if 0 <= i < restock.WINDOW_DAYS:
+            sold[pid][i] += Decimal(qty)
+    ranked = (
+        select(
+            PurchaseOrderLine.product_id.label("pid"),
+            (func.extract("epoch", PurchaseOrder.received_at - PurchaseOrder.created_at) / 86400).label("days"),
+            func.row_number()
+            .over(partition_by=PurchaseOrderLine.product_id, order_by=PurchaseOrder.received_at.desc())
+            .label("n"),
+        )
+        .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)
+        .where(
+            PurchaseOrder.org_id == org,
+            PurchaseOrder.status == "received",
+            PurchaseOrder.received_at.is_not(None),
+            PurchaseOrderLine.product_id.in_(ids),
+        )
+        .subquery()
+    )
+    leads: dict[uuid.UUID, list[Decimal]] = {}
+    for pid, days in await session.execute(select(ranked.c.pid, ranked.c.days).where(ranked.c.n <= 3)):
+        leads.setdefault(pid, []).append(Decimal(str(round(float(days), 1))))
+    return [
+        (
+            p,
+            restock.suggest(
+                p.on_hand_qty, p.reorder_point, p.purchase_factor or 1, sold[p.id], restock.lead_time(leads.get(p.id, []))
+            ),
+        )
+        for p in products
+    ]
+
+
+restock_router = APIRouter(prefix="/restock", tags=["restock"])
+
+
+@restock_router.get("")
+async def list_restock(
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("stock.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """What to buy now and soon: tracked products whose stock reaches the
+    reorder level (the owner's, or one from the sales rate) now or within
+    a few days, most urgent first, with how much to order."""
+    rows = await session.execute(
+        select(Product).where(Product.org_id == _org(principal), Product.track_inventory.is_(True), Product.kind == "product")
+    )
+    out = []
+    for p, s in await _restock(session, _org(principal), list(rows.scalars().all())):
+        if not s.flag:
+            continue
+        out.append(
+            {
+                "product_id": str(p.id),
+                "name": p.name,
+                "on_hand_qty": p.on_hand_qty,
+                "flag": s.flag,
+                "daily": round(s.daily, 3),
+                "days_left": None if s.days_left is None else round(s.days_left, 1),
+                "lead_days": s.lead_days,
+                "reorder_at": round(s.reorder_at, 3),
+                "order_qty": round(s.order_qty, 3),
+                "order_units": s.order_units,
+            }
+        )
+    never = Decimal(10**9)
+    out.sort(key=lambda r: (r["flag"] != "now", r["days_left"] if r["days_left"] is not None else never, r["name"]))
+    return out
 
 
 @warehouses_router.get("", response_model=list[WarehouseOut])
@@ -1393,5 +1491,6 @@ app.include_router(supplier_router)
 app.include_router(shop_router)
 app.include_router(shop_orders_router)
 app.include_router(warehouses_router)
+app.include_router(restock_router)
 app.include_router(uoms_router)
 app.include_router(webhooks_router)
