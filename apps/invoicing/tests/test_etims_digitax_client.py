@@ -39,7 +39,7 @@ def test_sale_body_sends_items_inline_with_the_friday_product_as_barcode():
     assert body["customer_tin"] == "P051234567X" and body["customer_name"] == "Duka Ltd"
     assert body["callback_url"].endswith("/digitax/o1")
     oil, delivery = body["items"]
-    assert oil["item_bar_code"] == "prod-1" and oil["id"] == "prod-1" and oil["is_stockable"]
+    assert oil["item_bar_code"] == "prod-1" and oil["id"] == "prod-1" and not oil["is_stockable"]
     assert oil["item_class_code"] == "50151500" and oil["item_tax_type_code"] == "B"
     assert (oil["quantity"], oil["unit_price"], oil["total_amount"]) == (2.0, 580.0, 1160.0)
     assert (oil["taxable_amount"], oil["tax_amount"]) == (1000.0, 160.0)
@@ -48,6 +48,25 @@ def test_sale_body_sends_items_inline_with_the_friday_product_as_barcode():
     assert delivery["item_class_code"] == "99020000"
     assert sale_body(doc())["items"][1]["item_bar_code"] == delivery["item_bar_code"]
     assert "customer_tin" not in sale_body(doc()) and "callback_url" not in sale_body(doc())
+
+
+def test_totals_are_quantity_times_unit_price_to_the_cent():
+    # KES 29.99 for 2 (INV-202611-F7E042 on the shared box): 14.995 a unit.
+    odd = SaleDocument(
+        number="INV-1", trader_no=0, issued_at=datetime(2026, 11, 25, 18, 10, tzinfo=UTC), payment_method="cash",
+        lines=[SaleLine(name="Diffuser", quantity=Decimal(2), unit_price_cents=1500, total_cents=2999, vat_cents=414, tax_code="B", barcode="p")],
+    )
+    (item,) = sale_body(odd)["items"]
+    assert (item["unit_price"], item["total_amount"]) == (15.0, 30.0)
+    assert round(item["quantity"] * item["unit_price"], 2) == item["total_amount"]
+    assert item["discount_amount"] == 0.01  # the rounding cent
+    assert (item["taxable_amount"], item["tax_amount"]) == (25.85, 4.14)  # Friday's figures, unchanged
+
+
+def test_future_date_waits_and_other_refusals_fail():
+    assert DigitaxError(400, "sale_date sale date cannot be in the future").transient
+    assert not DigitaxError(400, "not enough stock for item").transient
+    assert not DigitaxError(400, "total amount must be equal to quantity times unit price").transient
 
 
 def test_credit_note_body_names_digitax_s_sale():
