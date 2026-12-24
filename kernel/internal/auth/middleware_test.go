@@ -86,6 +86,8 @@ func TestPosKernelRoutes(t *testing.T) {
 	}{
 		{"GET", "/orgs/me/permissions", true},
 		{"GET", "/orgs/members", true},
+		{"GET", "/orgs/locations", true},
+		{"POST", "/orgs/locations", false},
 		{"POST", "/orgs/members", false},
 		{"GET", "/orgs/settings", false},
 		{"GET", "/auth/me", false},
