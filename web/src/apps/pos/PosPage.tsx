@@ -751,7 +751,10 @@ export function PosPage({
     }
     const receipt = buildReceipt(soldLines, soldTotals, tenders, change, sale.client_sale_id, buyer);
     setPaid({ change, total, drawer: drawerNote, receipt });
-    if (hasCash && drawer === "printer") void printAnyway(receipt, true);
+    // The drawer opens with the receipt only on the till's own receipt printer:
+    // without one this opened the browser's print window after every cash sale
+    // (seen live 2026-12-24). "Print receipt" on the thank-you screen still prints.
+    if (hasCash && drawer === "printer" && devs.printer) void printAnyway(receipt, true);
 
     try {
       const saved = await api.post<{ etims_receipt?: ReceiptEtims | null }>("/api/invoicing/pos/sales", sale);
@@ -1047,7 +1050,8 @@ export function PosPage({
     if (!cart) return false;
     setPlacing(true);
     try {
-      const order = await api.post<{ id: string }>(`${H}/orders`, { kind: "takeaway", label: "Till" });
+      // No label: Hospitality calls it "Takeaway" on the bill and the kitchen screen.
+      const order = await api.post<{ id: string }>(`${H}/orders`, { kind: "takeaway" });
       for (const l of lines) {
         const d = dishRef.current.get(l.description);
         if (!d) continue;
