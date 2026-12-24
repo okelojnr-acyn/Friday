@@ -108,6 +108,8 @@ var subscriptions = []subscription{
 	{Event: "invoicing.pay_request.check", App: "invoicing", WebhookPath: "/internal/webhooks/pay-request-check"},
 	// Scheduled 1, 7 and 14 days after a sent invoice falls due: Invoicing reminds the customer if it's still owed.
 	{Event: "invoicing.invoice.remind", App: "invoicing", WebhookPath: "/internal/webhooks/invoice-remind"},
+	// A lease's month billed on its due day: Invoicing texts the tenant the rent and its pay link.
+	{Event: "invoicing.rent.billed", App: "invoicing", WebhookPath: "/internal/webhooks/rent-billed"},
 	// Paystack's transfer.success/failed/reversed for a Minions payout, signature checked by Invoicing's Paystack webhook.
 	{Event: "invoicing.paystack.transfer", App: "minions", WebhookPath: "/internal/webhooks/paystack-transfer"},
 	// Properties: letting a unit bills its tenant (deposit once, rent monthly); ending it stops the rent and frees the unit.

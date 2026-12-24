@@ -245,6 +245,27 @@ class SmsIn(BaseModel):
     phone: str = Field(default="", max_length=20)
 
 
+async def text_pay_link(session, org_id: str, inv, customer, phone: str, staff_email: str, key: str, what: str = "") -> str:
+    """Texts a sent invoice's pay link: the pay request's page, else a new
+    Paystack page for the balance when Paystack is connected, else the
+    amount alone. What send() says; once per `key`."""
+    from .main import start_paystack_checkout  # main imports this module
+
+    config = await sms_config(org_id)
+    ready = _ready(config, phone)
+    if ready != SENT:
+        return ready
+    link = inv.pay_request_url
+    if not link and inv.balance_cents > 0 and (await get_integration_config(org_id, "paystack")).get("secret_key"):
+        link = await start_paystack_checkout(
+            org_id, inv, inv.balance_cents, customer.email if customer else "", staff_email, f"Invoice {inv.number}"
+        )
+        await session.commit()
+    shop, _ = await business(org_id)
+    text = f"{what or 'invoice ' + inv.number} for {money(inv.balance_cents, inv.currency)}" + (". Pay here:" if link else ".")
+    return await send(session, org_id, key, phone, compose(shop, text, link), config)
+
+
 @router.post("/invoices/{invoice_id}/sms")
 async def text_invoice(
     invoice_id: uuid.UUID,
@@ -256,7 +277,7 @@ async def text_invoice(
     """Texts a sent invoice's pay link to the customer: the pay request's
     page, else a new Paystack page for the balance when Paystack is
     connected, else the amount alone. Once per invoice and number."""
-    from .main import _get_invoice, start_paystack_checkout  # main imports this module
+    from .main import _get_invoice  # main imports this module
 
     inv = await _get_invoice(session, principal, invoice_id, scope=scope)
     if inv.status != "sent":
@@ -265,17 +286,7 @@ async def text_invoice(
     phone = body.phone.strip() or (customer.phone if customer else "")
     if not phone:
         raise HTTPException(422, "this customer has no phone saved; type one")
-    config = await sms_config(principal.org_id)
-    raise_for(_ready(config, phone))
-    link = inv.pay_request_url
-    if not link and inv.balance_cents > 0 and (await get_integration_config(principal.org_id, "paystack")).get("secret_key"):
-        link = await start_paystack_checkout(
-            principal.org_id, inv, inv.balance_cents, customer.email if customer else "", principal.email or "", f"Invoice {inv.number}"
-        )
-        await session.commit()
-    shop, _ = await business(principal.org_id)
-    text = f"invoice {inv.number} for {money(inv.balance_cents, inv.currency)}" + (". Pay here:" if link else ".")
-    result = await send(session, principal.org_id, f"invoice:{inv.id}:{e164(phone)}", phone, compose(shop, text, link), config)
+    result = await text_pay_link(session, principal.org_id, inv, customer, phone, principal.email or "", f"invoice:{inv.id}:{e164(phone)}")
     if result == DUPLICATE:
         raise HTTPException(409, "this invoice was already texted to that number")
     raise_for(result)
