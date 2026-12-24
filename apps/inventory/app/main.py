@@ -82,6 +82,8 @@ resource(
             FieldSpec("cost_cents", "Cost", "currency", help="What one unit costs you. Profit and stock value in the books use it; leave it empty and profit counts the full price."),
             FieldSpec("on_hand_qty", "On hand", "number", form_visible=False),
             FieldSpec("reorder_point", "Reorder at", "number", help="When stock falls to this number the product is flagged to buy more. Leave empty for no warning."),
+            FieldSpec("lead_time_days", "Supplier takes (days)", "number", help="How many days an order usually takes to arrive. Friday learns it from your purchase orders; this is used until then."),
+            FieldSpec("shelf_life_days", "Keeps for (days)", "number", help="For fresh goods: Friday suggests ordering daily and never more than sells before it spoils. Leave empty if it keeps."),
             FieldSpec("track_inventory", "Tracks stock", "boolean", help="Off for things you don't count (services, loose items): sales then never change a stock number."),
             FieldSpec(
                 "default_warehouse_id",
@@ -1247,7 +1249,12 @@ async def _restock(
         (
             p,
             restock.suggest(
-                p.on_hand_qty, p.reorder_point, p.purchase_factor or 1, sold[p.id], restock.lead_time(leads.get(p.id, []))
+                p.on_hand_qty,
+                p.reorder_point,
+                p.purchase_factor or 1,
+                sold[p.id],
+                restock.lead_time(leads.get(p.id, []), p.lead_time_days),
+                p.shelf_life_days,
             ),
         )
         for p in products

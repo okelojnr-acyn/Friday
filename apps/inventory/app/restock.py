@@ -13,8 +13,8 @@ from decimal import Decimal
 WINDOW_DAYS = 28  # how far back sales count
 RECENT_DAYS = 7  # the last week counts double, so a trend shows sooner
 DEFAULT_LEAD_DAYS = 2  # no received purchase orders yet
-# shortcut: a weekly order cycle for everything; fresh goods want 1 day and a shelf-life cap (needs a product field).
-REVIEW_DAYS = 7
+REVIEW_DAYS = 7  # the usual order cycle: weekly
+FRESH_DAYS = 7  # keeps this long or less: fresh, ordered daily
 SOON_DAYS = 3  # "buy soon": will reach the reorder level within this many days
 
 
@@ -39,11 +39,12 @@ def daily_rate(sold_per_day: list[Decimal]) -> Decimal:
     return sum((Decimal(q) * w for q, w in zip(sold_per_day, weights)), Decimal(0)) / sum(weights)
 
 
-def lead_time(days: list[Decimal]) -> Decimal:
+def lead_time(days: list[Decimal], usual: int | None = None) -> Decimal:
     """Median days from ordering to receiving over the given purchase
-    orders (newest few); at least one day; DEFAULT_LEAD_DAYS when none."""
+    orders (newest few); at least one day. With no orders yet: the
+    product's usual days (`usual`), else DEFAULT_LEAD_DAYS."""
     if not days:
-        return Decimal(DEFAULT_LEAD_DAYS)
+        return max(Decimal(usual), Decimal(1)) if usual is not None else Decimal(DEFAULT_LEAD_DAYS)
     s = sorted(Decimal(d) for d in days)
     mid = len(s) // 2
     median = s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2
@@ -56,10 +57,13 @@ def suggest(
     purchase_factor: Decimal,
     sold_per_day: list[Decimal],
     lead_days: Decimal,
+    shelf_life_days: int | None = None,
 ) -> Suggestion:
     """The owner's reorder point wins when set; otherwise it comes from
     the sales rate. With no sales yet it falls back to the old rule
-    (flag at the reorder point, top up to twice it)."""
+    (flag at the reorder point, top up to twice it). Fresh goods (keep
+    FRESH_DAYS or less) are ordered daily and never beyond what sells
+    before they spoil."""
     on_hand, reorder_point = Decimal(on_hand), Decimal(reorder_point)
     factor = Decimal(purchase_factor) if Decimal(purchase_factor) > 0 else Decimal(1)
     daily = daily_rate(sold_per_day)
@@ -70,7 +74,10 @@ def suggest(
     # shortcut: a flat buffer of half the lead-time demand, not a z-score; upgrade once 90+ days of moves are kept.
     safety = daily * lead_days / 2
     reorder_at = reorder_point if reorder_point > 0 else Decimal(math.ceil(daily * lead_days + safety))
-    order = max(daily * (lead_days + REVIEW_DAYS) + safety - on_hand, Decimal(0))
+    fresh = shelf_life_days is not None and shelf_life_days <= FRESH_DAYS
+    order = max(daily * (lead_days + (1 if fresh else REVIEW_DAYS)) + safety - on_hand, Decimal(0))
+    if shelf_life_days is not None:
+        order = min(order, max(daily * shelf_life_days - on_hand, Decimal(0)))
     days_left = on_hand / daily
     if on_hand <= reorder_at:
         flag = "now"

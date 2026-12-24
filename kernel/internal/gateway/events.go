@@ -96,6 +96,7 @@ var subscriptions = []subscription{
 	{Event: "minions.cover.set", App: "notify"},
 	{Event: "minions.announcement.posted", App: "notify"},
 	{Event: "hospitality.food_order.placed", App: "notify"},
+	{Event: "fleets.parcel.assigned", App: "notify"},
 	// Scheduled 30 minutes before a meeting: Minions checks it's still on.
 	{Event: "minions.meeting.reminder", App: "minions", WebhookPath: "/internal/webhooks/meeting-reminder"},
 	// Scheduled for a task's due time (and 3 days later): Projects checks it.
