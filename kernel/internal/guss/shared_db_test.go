@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -58,8 +59,11 @@ func TestSharedGuss(t *testing.T) {
 	on, onOwner := newOrg()
 	off, offOwner := newOrg()
 
+	var mu sync.Mutex
 	var pushed []string // the org header of each push to the shared Guss
 	gussSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		pushed = append(pushed, r.Header.Get(OrgHeader)+" "+r.URL.Path)
 		io.WriteString(w, `{}`)
 	}))
@@ -141,10 +145,18 @@ func TestSharedGuss(t *testing.T) {
 	}
 
 	// Pushes reach the shared Guss naming the business; Status says connected.
+	// (SetShared's own push may land too: it runs in the background.)
 	h.AccessChanged(on)
-	if len(pushed) != 1 || pushed[0] != on+" /api/access-changed" {
-		t.Fatalf("pushes %v", pushed)
+	mu.Lock()
+	for _, p := range pushed {
+		if p != on+" /api/access-changed" {
+			t.Fatalf("pushes %v", pushed)
+		}
 	}
+	if len(pushed) == 0 {
+		t.Fatal("no push reached the shared Guss")
+	}
+	mu.Unlock()
 	w = httptest.NewRecorder()
 	h.Status(w, as(on, onOwner, httptest.NewRequest(http.MethodGet, "/guss/status", nil)))
 	if !strings.Contains(w.Body.String(), `"connected":true`) || !strings.Contains(w.Body.String(), `"linked":true`) {
