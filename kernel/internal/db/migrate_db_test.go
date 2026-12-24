@@ -59,10 +59,19 @@ func TestConcurrentMigratorsApplyOnceAndLeaveNoLock(t *testing.T) {
 	}
 	var held int
 	// A leaked lock sits on an idle session; other test packages migrating
-	// right now hold it only inside their own transactions.
-	pool.QueryRow(ctx, `
-		SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-		WHERE l.locktype = 'advisory' AND l.objid = 7302190411 % 4294967296 AND l.granted AND a.state = 'idle'`).Scan(&held)
+	// right now hold it only inside their own transactions. pg_locks and
+	// pg_stat_activity aren't one snapshot, so a package committing between
+	// the two reads looks "idle and holding" for an instant: a leak stays,
+	// that clears, so look again for up to 2 s (flaked on CI 2026-12-24).
+	for try := 0; try < 20; try++ {
+		pool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE l.locktype = 'advisory' AND l.objid = 7302190411 % 4294967296 AND l.granted AND a.state = 'idle'`).Scan(&held)
+		if held == 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	if held != 0 {
 		t.Fatalf("migrations lock still held by %d session(s)", held)
 	}
