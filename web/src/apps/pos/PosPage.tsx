@@ -41,6 +41,8 @@ import { BuyerPin, type Buyer } from "./BuyerPin";
 import { lineTotalCents, tillTotals, type TaxableLine } from "./tax";
 import { fmtQty, unitLabel, useUnits } from "../../lib/units";
 import { ProductTile, VariantPicker } from "./ProductTile";
+import { DishOptions, DishTile, dishLineText, dishPrice, portionsOf, useTillMenu } from "./DishTile";
+import { H, type MenuItem, type TillBill } from "../../lib/hospitality";
 import { ProductEditor } from "../inventory/ProductEditor";
 import { ReturnsPanel } from "./ReturnsPanel";
 import { Handover } from "./Handover";
@@ -138,6 +140,14 @@ export function PosPage({
   const [shelfError, setShelfError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
+  // A restaurant's till: the menu's dishes (Hospitality), or the shop's items.
+  const menu = useTillMenu();
+  const [shelfMode, setShelfMode] = useState<"menu" | "shop">("menu");
+  const onMenu = !!menu && shelfMode === "menu";
+  const [dishOpen, setDishOpen] = useState<MenuItem | null>(null);
+  const [placing, setPlacing] = useState(false);
+  // The order's dish lines, by their text: what Hospitality is told at Payment.
+  const dishRef = useRef(new Map<string, { menu_item_id: string; options: string[]; tax_code: string }>());
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -390,7 +400,10 @@ export function PosPage({
 
   // A product's tax type; a bill's line keeps the dish's own (by its text,
   // which the bill made unique enough: the same dish has the same type).
-  const taxCodeOf = (l: TaxableLine) => (l.product_id ? byId.get(l.product_id)?.tax_code ?? "" : bill?.tax.get(l.description ?? "") ?? "");
+  const taxCodeOf = (l: TaxableLine) =>
+    l.product_id
+      ? (byId.get(l.product_id)?.tax_code ?? "")
+      : (bill?.tax.get(l.description ?? "") ?? dishRef.current.get(l.description ?? "")?.tax_code ?? "");
   // Hospitality's "Take payment": its bill becomes this order (an empty till only).
   useEffect(() => {
     if (!ready || !cartRef.current) return;
@@ -405,7 +418,10 @@ export function PosPage({
   }, [ready, engineRate]);
   // An emptied order isn't that bill any more.
   useEffect(() => {
-    if (lines.length === 0) setBill(null);
+    if (lines.length === 0) {
+      setBill(null);
+      dishRef.current.clear();
+    }
   }, [lines.length]);
 
   useEffect(() => onPendingChange(pendingCount), [pendingCount, onPendingChange]);
@@ -451,6 +467,11 @@ export function PosPage({
   function addProduct(product: Product): string | null {
     const cart = cartRef.current;
     if (!cart) return null;
+    // shortcut: dishes and shop items are separate sales (the dishes become one Hospitality bill); one bill with both needs Hospitality to carry shop lines.
+    if (dishRef.current.size) {
+      flash("This order has dishes: take its payment first, then ring up shop items");
+      return null;
+    }
     // Tapping a product already in the order adds one more of it.
     const i = lines.findIndex((l) => l.product_id === product.id && l.discount_bp === 0);
     const inOrder = lines.filter((l) => l.product_id === product.id).reduce((n, l) => n + l.quantity, 0) + 1;
@@ -996,7 +1017,69 @@ export function PosPage({
   const overrides = overridesNeedingApproval(lines, (id) => byId.get(id)?.price_cents, session?.role, payouts.discountBp);
   const overridesKey = overrides.join("|");
   const [newProduct, setNewProduct] = useState(false);
-  const pay = () => (overrides.length && approval?.key !== overridesKey ? setApproving(true) : setPaying(true));
+  /** Adds a dish (after its add-ons, if it has any). */
+  function addDish(m: MenuItem, chosen: string[]) {
+    const cart = cartRef.current;
+    if (!cart || bill) return;
+    if (lines.some((l) => l.product_id)) {
+      flash("This order has shop items: take its payment first, then the dishes");
+      return;
+    }
+    const text = dishLineText(m.name, chosen);
+    const i = lines.findIndex((l) => !l.product_id && l.description === text && l.discount_bp === 0);
+    dishRef.current.set(text, { menu_item_id: m.id, options: chosen, tax_code: m.tax_code });
+    if (i >= 0) {
+      rebuildCart(lines.map((l, j) => (j === i ? { ...l, quantity: l.quantity + 1 } : l)));
+      setSelected(i);
+      return;
+    }
+    cart.add_line(text, 1, BigInt(dishPrice(m, chosen)), undefined, undefined);
+    refreshCart();
+  }
+
+  /** The dishes become a takeaway order in Hospitality: sent to the kitchen,
+   * priced by Hospitality, and paid here as its bill (the same path as a
+   * table's "Take payment"), so the recipe's ingredients leave stock when
+   * it's paid. Needs the internet. */
+  async function placeMenuOrder(): Promise<boolean> {
+    const cart = cartRef.current;
+    if (!cart) return false;
+    setPlacing(true);
+    try {
+      const order = await api.post<{ id: string }>(`${H}/orders`, { kind: "takeaway", label: "Till" });
+      for (const l of lines) {
+        const d = dishRef.current.get(l.description);
+        if (!d) continue;
+        await api.post(`${H}/orders/${order.id}/lines`, { menu_item_id: d.menu_item_id, quantity: l.quantity, options: d.options });
+      }
+      await api.post(`${H}/orders/${order.id}/send`, {}).catch(() => undefined); // a dish with no station: nothing to send
+      const b = await api.get<{ bill_ref: string; title: string; lines: TillBill["lines"] }>(`${H}/orders/${order.id}/bill`);
+      cart.clear();
+      b.lines.forEach((l) => cart.add_line(l.description, l.quantity, BigInt(l.unit_price_cents), undefined, undefined));
+      refreshCart();
+      setBill({ ref: b.bill_ref, title: b.title || "Takeaway", tax: new Map(b.lines.map((l) => [l.description, l.tax_code || ""])) });
+      dishRef.current.clear();
+      return true;
+    } catch (err) {
+      flash(
+        err instanceof ApiError && err.status === 0
+          ? "Menu orders need the internet: the order is kept, try Payment again when you're back online"
+          : `The kitchen didn't get the order: ${err instanceof Error ? err.message : "try again"}`,
+      );
+      return false;
+    } finally {
+      setPlacing(false);
+    }
+  }
+
+  const payNow = () => (overrides.length && approval?.key !== overridesKey ? setApproving(true) : setPaying(true));
+  const pay = () => {
+    if (dishRef.current.size && !bill) {
+      void placeMenuOrder().then((ok) => ok && payNow());
+      return;
+    }
+    payNow();
+  };
 
   if (!ready) {
     return (
@@ -1370,15 +1453,37 @@ export function PosPage({
             <button
               type="button"
               className="till-pay"
-              disabled={lines.length === 0}
+              disabled={lines.length === 0 || placing}
               onClick={pay}
             >
-              <span>Payment</span>
+              <span>{placing ? "Sending to the kitchen…" : "Payment"}</span>
               <span>{formatMoney(totals.total)}</span>
             </button>
           </section>
 
-          <section className="till-shelf" aria-label="Products">
+          <section className="till-shelf" aria-label={onMenu ? "Menu" : "Products"}>
+            {menu ? (
+              <div className="till-modes" role="tablist" aria-label="What to sell">
+                <button type="button" role="tab" aria-selected={onMenu} className={`till-tab${onMenu ? " active" : ""}`} onClick={() => (setShelfMode("menu"), setCategory(""))}>
+                  Menu
+                </button>
+                <button type="button" role="tab" aria-selected={!onMenu} className={`till-tab${!onMenu ? " active" : ""}`} onClick={() => (setShelfMode("shop"), setCategory(""))}>
+                  Shop items
+                </button>
+              </div>
+            ) : null}
+            {onMenu && menu ? (
+              <MenuShelf
+                menu={menu}
+                products={products}
+                category={category}
+                setCategory={setCategory}
+                search={search}
+                countOf={(m) => lines.filter((l) => dishRef.current.get(l.description)?.menu_item_id === m.id).reduce((n, l) => n + l.quantity, 0)}
+                onPick={(m) => (m.options?.length ? setDishOpen(m) : addDish(m, []))}
+              />
+            ) : (
+            <>
             <div className="till-cats">
               <button type="button" className={`till-cat glass${category === "" ? " active" : ""}`} onClick={() => setCategory("")}>
                 All
@@ -1463,6 +1568,8 @@ export function PosPage({
                 </button>
               ) : null}
             </div>
+          </>
+            )}
           </section>
         </div>
       )}
@@ -1474,6 +1581,16 @@ export function PosPage({
             const got = changed as unknown as ShelfProduct[];
             setProducts((cur) => [...got.filter((g) => !cur.some((c) => c.id === g.id)), ...cur.map((c) => got.find((g) => g.id === c.id) ?? c)]);
             flash(`Added ${got[0]?.name ?? "the product"}`);
+          }}
+        />
+      ) : null}
+      {dishOpen ? (
+        <DishOptions
+          dish={dishOpen}
+          onClose={() => setDishOpen(null)}
+          onAdd={(chosen) => {
+            addDish(dishOpen, chosen);
+            setDishOpen(null);
           }}
         />
       ) : null}
@@ -1512,5 +1629,55 @@ export function PosPage({
       ) : null}
       {notice ? <div className="till-notice glass">{notice}</div> : null}
     </div>
+  );
+}
+
+/** The menu's dishes by menu category, sold-out ones greyed. */
+function MenuShelf({
+  menu,
+  products,
+  category,
+  setCategory,
+  search,
+  countOf,
+  onPick,
+}: {
+  menu: MenuItem[];
+  products: Product[];
+  category: string;
+  setCategory: (c: string) => void;
+  search: string;
+  countOf: (m: MenuItem) => number;
+  onPick: (m: MenuItem) => void;
+}) {
+  const cats = useMemo(() => [...new Set(menu.map((m) => m.category || "Menu"))], [menu]);
+  const left = useMemo(() => portionsOf(menu, products), [menu, products]);
+  const q = search.trim().toLowerCase();
+  const shown = menu.filter((m) => (!category || (m.category || "Menu") === category) && (!q || m.name.toLowerCase().includes(q)));
+  return (
+    <>
+      <div className="till-cats">
+        <button type="button" className={`till-cat glass${category === "" ? " active" : ""}`} onClick={() => setCategory("")}>
+          All
+        </button>
+        {cats.map((c) => (
+          <button
+            key={c}
+            type="button"
+            className={`till-cat glass${category === c ? " active" : ""}`}
+            style={{ ["--cat-bar" as string]: categoryTint(c, cats).bar, ["--cat-soft" as string]: categoryTint(c, cats).soft }}
+            onClick={() => setCategory(category === c ? "" : c)}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
+      <div className="till-grid">
+        {shown.map((m) => (
+          <DishTile key={m.id} dish={m} categories={cats} count={countOf(m)} left={left.get(m.id) ?? null} onPick={() => onPick(m)} />
+        ))}
+        {shown.length === 0 ? <p className="till-text">No dishes here. Add them in Friday, Hospitality, Menu.</p> : null}
+      </div>
+    </>
   );
 }

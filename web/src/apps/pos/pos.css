@@ -416,6 +416,18 @@
   background: var(--tile-soft, rgba(10, 10, 8, 0.04));
   overflow: hidden;
 }
+.till-tile.is-out {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.till-variant.active {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.till-modes {
+  display: flex;
+  gap: 4px;
+  padding: 12px 0 0 16px;
+}
 .till-tile-icon {
   display: grid;
   place-items: center;
