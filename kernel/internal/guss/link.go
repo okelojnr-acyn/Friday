@@ -265,10 +265,15 @@ func (h *Handlers) NewServiceKey(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) Link(w http.ResponseWriter, r *http.Request) {
 	c, _ := auth.FromContext(r.Context())
 	var body struct {
-		Code string `json:"code"`
+		Code        string `json:"code"`
+		SessionOnly bool   `json:"session_only"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, `send {"code": "123456"}`)
+		return
+	}
+	sid, ok := h.linkSid(w, c, body.SessionOnly)
+	if !ok {
 		return
 	}
 	// "123 456", "123-456": only the digits count.
@@ -302,9 +307,9 @@ func (h *Handlers) Link(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = h.Pool.Exec(r.Context(),
-		`INSERT INTO core.guss_links (org_id, telegram_id, telegram_name, user_id) VALUES ($1, $2, $3, $4)
-		 ON CONFLICT (org_id, telegram_id) DO UPDATE SET user_id = EXCLUDED.user_id, telegram_name = EXCLUDED.telegram_name`,
-		c.OrgID, tgID, tgName, c.Subject)
+		`INSERT INTO core.guss_links (org_id, telegram_id, telegram_name, user_id, sid) VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (org_id, telegram_id) DO UPDATE SET user_id = EXCLUDED.user_id, telegram_name = EXCLUDED.telegram_name, sid = EXCLUDED.sid`,
+		c.OrgID, tgID, tgName, c.Subject, sid)
 	if err != nil {
 		log.Printf("guss link: saving the link for org %s, user %s: %v", c.OrgID, c.Subject, err)
 		writeError(w, http.StatusInternalServerError, "couldn't save the link")
@@ -429,15 +434,22 @@ func (h *Handlers) Token(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `send {"telegram_id": 123} or {"user_id": "..."}`)
 		return
 	}
-	var userID, email, role, name string
+	var userID, email, role, name, sid string
 	var err error
 	if body.TelegramID != 0 {
 		err = h.Pool.QueryRow(r.Context(),
-			`SELECT u.id, u.email, m.role, COALESCE(NULLIF(u.full_name, ''), l.telegram_name)
+			`SELECT u.id, u.email, m.role, COALESCE(NULLIF(u.full_name, ''), l.telegram_name), l.sid
 			 FROM core.guss_links l
 			 JOIN core.users u ON u.id = l.user_id
 			 JOIN core.memberships m ON m.org_id = l.org_id AND m.user_id = l.user_id
-			 WHERE l.org_id = $1 AND l.telegram_id = $2`, org, body.TelegramID).Scan(&userID, &email, &role, &name)
+			 WHERE l.org_id = $1 AND l.telegram_id = $2`, org, body.TelegramID).Scan(&userID, &email, &role, &name, &sid)
+		// A session-only link ends with its sign-in (logged out, signed out
+		// from Devices, or unused past its TTL): unlinked, and Guss asks again.
+		if err == nil && sid != "" && !h.sessionLive(r.Context(), sid, userID) {
+			h.Pool.Exec(r.Context(), `DELETE FROM core.guss_links WHERE org_id = $1 AND telegram_id = $2 AND sid = $3`, org, body.TelegramID, sid)
+			log.Printf("guss: session-only link ended with its sign-in: org %s, telegram %d", org, body.TelegramID)
+			err = pgx.ErrNoRows
+		}
 	} else {
 		err = h.Pool.QueryRow(r.Context(),
 			`SELECT u.id, u.email, m.role, COALESCE(NULLIF(u.full_name, ''), u.email)

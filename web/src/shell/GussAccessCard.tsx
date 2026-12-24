@@ -151,6 +151,8 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
   );
   const [busy, setBusy] = useState<string | null>(null);
   const [code, setCode] = useState("");
+  // A link that ends with this sign-in (shared phones, people trying Friday).
+  const [sessionOnly, setSessionOnly] = useState(false);
   const [key, setKey] = useState<string | null>(null);
   // After "Link my Telegram": watch for the link to appear.
   const [waitingFrom, setWaitingFrom] = useState<number | null>(null);
@@ -342,6 +344,10 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
           Link your Telegram
         </div>
         {messages("telegram")}
+        <label className="field-label" style={{ display: "flex", gap: 8, alignItems: "center", margin: "0 0 10px" }}>
+          <input type="checkbox" checked={sessionOnly} onChange={(e) => setSessionOnly(e.target.checked)} />
+          Only while I'm signed in here (Guss stops when I log out)
+        </label>
         {waitingFrom !== null ? (
           <p
             className="field-label"
@@ -363,7 +369,7 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
                     // browser blocks it as a pop-up.
                     const tab = window.open("", "_blank");
                     try {
-                      const { link } = await gussWebLink();
+                      const { link } = await gussWebLink(sessionOnly);
                       if (tab) tab.location.href = link;
                       else window.location.href = link;
                       setWaitingFrom(data.links.length);
@@ -414,7 +420,7 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
             onClick={() =>
               run(
                 async () => {
-                  await linkGussTelegram(code);
+                  await linkGussTelegram(code, sessionOnly);
                   setCode("");
                 },
                 "Telegram linked",

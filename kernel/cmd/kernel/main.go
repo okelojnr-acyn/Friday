@@ -368,7 +368,9 @@ func main() {
 	mux.Handle("GET /me/push/key", requireAuth(http.HandlerFunc(pushes.Key)))
 	mux.Handle("POST /me/push/subscriptions", requireAuth(http.HandlerFunc(pushes.Subscribe)))
 	mux.Handle("POST /me/push/unsubscribe", requireAuth(http.HandlerFunc(pushes.Unsubscribe)))
-	gussHandlers := &guss.Handlers{Pool: pool, Box: secretsBox, Issuer: issuer, WebURL: corsOrigin}
+	gussHandlers := &guss.Handlers{Pool: pool, Box: secretsBox, Issuer: issuer, WebURL: corsOrigin,
+		// The demo Friday: someone trying it links Telegram only for that sign-in.
+		SessionOnly: len(authHandlers.Demo) > 0}
 	mux.Handle("GET /guss/status", requireAuth(http.HandlerFunc(gussHandlers.Status)))
 	mux.Handle("GET /guss/access", requireAuth(http.HandlerFunc(gussHandlers.Access)))
 	mux.Handle("PUT /guss/access", requireAuth(http.HandlerFunc(gussHandlers.SetAccess)))
