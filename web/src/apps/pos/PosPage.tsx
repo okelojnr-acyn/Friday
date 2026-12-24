@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import init, { PosCart, PosOfflineQueue } from "./engine/friday_pos_engine";
 import { api, ApiError } from "../../lib/api";
+import { onConnection } from "../../lib/connection";
+import { syncRetryMs } from "./syncRetry";
 import { useAuth } from "../../lib/auth";
 import { shortWarning, type Product } from "../../lib/inventory";
 import { lookupCode, savedCatalog, syncCatalog } from "../../lib/posCatalog";
@@ -139,6 +141,14 @@ export function PosPage({
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
+  // Who is at the till, by name (an email's letters read as "OK").
+  const [myName, setMyName] = useState("");
+  useEffect(() => {
+    api
+      .get<{ full_name?: string }>("/auth/me")
+      .then((me) => setMyName((me.full_name ?? "").trim()))
+      .catch(() => undefined);
+  }, [session?.token]);
   const [error, setError] = useState<string | null>(null);
 
   const [selected, setSelected] = useState<number | null>(null);
@@ -567,10 +577,17 @@ export function PosPage({
     });
   });
 
+  // Sending waiting sales. A ref, not state, guards it: the listeners below
+  // keep the first render's function, whose `syncing` was always false.
+  const syncingRef = useRef(false);
+  const retryRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; attempt: number }>({ timer: null, attempt: 0 });
+
   async function syncPending() {
     const queue = queueRef.current;
-    if (!queue || queue.len() === 0 || syncing) return;
+    if (!queue || queue.len() === 0 || syncingRef.current) return;
+    syncingRef.current = true;
     setSyncing(true);
+    let unreachable = false;
     const pending: Sale[] = JSON.parse(queue.pending_json());
     for (const sale of pending) {
       try {
@@ -578,21 +595,45 @@ export function PosPage({
         queue.mark_synced(sale.client_sale_id);
         persistQueue();
       } catch (err) {
-        if (!(err instanceof ApiError) || err.status === 0) break; // offline: try the rest later
+        if (!(err instanceof ApiError) || err.status === 0) {
+          unreachable = true; // offline: try the rest soon
+          break;
+        }
       }
     }
+    syncingRef.current = false;
     setSyncing(false);
+    // The network often says "online" a moment before it carries anything:
+    // try again soon (2, 4, 8, 16 s, then every 30 s) instead of waiting.
+    const r = retryRef.current;
+    if (r.timer) clearTimeout(r.timer);
+    r.timer = null;
+    if (unreachable && queue.len() > 0) {
+      r.timer = setTimeout(() => void syncPending(), syncRetryMs(r.attempt));
+      r.attempt += 1;
+    } else {
+      r.attempt = 0;
+    }
   }
 
   useEffect(() => {
     if (!ready) return;
-    syncPending();
-    const onOnline = () => syncPending();
-    window.addEventListener("online", onOnline);
-    const t = setInterval(syncPending, 30_000);
+    void syncPending();
+    const now = () => {
+      retryRef.current.attempt = 0;
+      void syncPending();
+    };
+    window.addEventListener("online", now);
+    // Friday answering again (the connection banner's own checks) also sends.
+    const off = onConnection((c) => {
+      if (c.status === "ok") now();
+    });
+    const t = setInterval(() => void syncPending(), 30_000);
     return () => {
-      window.removeEventListener("online", onOnline);
+      window.removeEventListener("online", now);
+      off();
       clearInterval(t);
+      if (retryRef.current.timer) clearTimeout(retryRef.current.timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
@@ -1133,7 +1174,9 @@ export function PosPage({
             {syncing ? "Sending…" : `${pendingCount} waiting to send`}
           </button>
         ) : (
-          <span className="till-chip ok">All sent</span>
+          <span className="till-chip ok" title="Every sale has reached Friday">
+            ✓ Synced
+          </span>
         )}
         <label className="till-search">
           <Icon name="search" size={18} />
@@ -1156,7 +1199,13 @@ export function PosPage({
           {shelfList ? "List" : "Photos"}
         </button>
         <button type="button" className="till-user" onClick={() => setMenuOpen((o) => !o)} aria-haspopup="menu" aria-label="Till menu">
-          <Avatar label={initials(session?.email ?? "")} title={session?.email ?? ""} size={34} />
+          {myName ? (
+            <Avatar label={initials(myName)} title={`${myName} (${session?.email ?? ""})`} size={34} />
+          ) : (
+            <span className="avatar" title={session?.email ?? ""} style={{ width: 34, height: 34 }}>
+              <Icon name="user" size={18} />
+            </span>
+          )}
           <span style={{ fontSize: 22, lineHeight: 1 }}>☰</span>
         </button>
         {menuOpen ? (

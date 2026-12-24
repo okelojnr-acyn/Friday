@@ -3,6 +3,7 @@
 // plus the handful of chrome icons the shell needs.
 
 export type IconName =
+  | "phone"
   | "utensils"
   | "bed"
   | "flame"
@@ -63,6 +64,13 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   };
 
   switch (name) {
+    case "phone":
+      return (
+        <svg {...common}>
+          <rect x="7" y="2.5" width="10" height="19" rx="2.2" />
+          <path d="M11 18.5h2" />
+        </svg>
+      );
     case "target":
       return (
         <svg {...common}>
