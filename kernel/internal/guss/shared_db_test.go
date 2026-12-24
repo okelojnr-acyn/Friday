@@ -132,10 +132,11 @@ func TestSharedGuss(t *testing.T) {
 	}
 
 	// A code from a business without shared Guss can't be redeemed by it.
+	other := "other-" + off
 	_, err = pool.Exec(ctx, `INSERT INTO core.guss_web_codes (code_hash, org_id, user_id, expires_at) VALUES ($1, $2, $3, now() + interval '5 minutes')`,
-		sha("web:other"), off, offOwner)
+		sha("web:"+other), off, offOwner)
 	must(err)
-	if c, _ := svc(h.Redeem, "/guss/svc/redeem", "", `{"code": "other", "telegram_id": 79}`); c != http.StatusNotFound {
+	if c, _ := svc(h.Redeem, "/guss/svc/redeem", "", `{"code": "`+other+`", "telegram_id": 79}`); c != http.StatusNotFound {
 		t.Fatalf("redeemed another business's code: %d", c)
 	}
 
