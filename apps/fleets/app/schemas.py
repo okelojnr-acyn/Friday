@@ -136,6 +136,8 @@ class ParcelUpdate(BaseModel):
     recipient_name: str | None = None
     recipient_phone: str | None = None
     destination: str | None = None
+    # Proof of delivery without a photo: who received it.
+    received_by: str | None = Field(default=None, max_length=120)
 
 
 class ParcelOut(BaseModel):
@@ -149,6 +151,8 @@ class ParcelOut(BaseModel):
     holder_user_id: str
     holder_email: str
     location_id: uuid.UUID | None
+    received_by: str = ""
+    proof_sha: str = ""
     created_at: datetime
     updated_at: datetime
 

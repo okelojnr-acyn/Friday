@@ -4828,3 +4828,8 @@ button.flow-row:focus-visible { outline: 2px solid var(--accent); outline-offset
 .auth-or { display: flex; align-items: center; gap: 12px; color: var(--text-muted); font-size: 13px; }
 .auth-or::before, .auth-or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .auth-links { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0; }
+
+/* Camera scanning (ui/CameraScanner.tsx) and a driver's proof of delivery (minions/WorkPage.tsx). */
+.camera-scanner { display: grid; gap: 8px; }
+.camera-scanner video { width: 100%; max-height: 45vh; object-fit: cover; border-radius: var(--radius); background: #000; }
+.minions-proof { display: grid; gap: 8px; margin: 8px 0; }

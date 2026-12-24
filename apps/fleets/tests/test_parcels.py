@@ -49,3 +49,37 @@ async def test_scanning_a_parcel_in_out_and_delivered(client, as_principal, prin
     assert (await client.post("/parcels", json={"tracking_code": "WB-2"})).status_code == 409
     r = await client.patch(f"/parcels/{made.json()['id']}", json={"recipient_phone": "0712345678"})
     assert r.json()["recipient_phone"] == "0712345678"
+
+
+async def test_proof_of_delivery_photo_and_receiver(client, as_principal, principal):
+    driver = replace(principal, user_id="u-wanjiru", email="wanjiru@x.test", role="member", perms=("logistics",), locs=(L1,))
+    other = replace(principal, user_id="u-x", email="x@x.test", role="member", perms=("logistics",), locs=(L2,))
+    as_principal(driver)
+    p = (await client.post("/parcels/scan", json={"code": "WB-9", "action": "in"})).json()
+    await client.post("/parcels/scan", json={"code": "WB-9", "action": "delivered"})
+    photo = b"\xff\xd8\xff" + b"0" * 100
+    put = lambda who="", body=photo, ctype="image/jpeg": client.put(  # noqa: E731
+        f"/parcels/{p['id']}/proof?received_by={who}", content=body, headers={"content-type": ctype}
+    )
+    assert (await put(ctype="text/plain")).status_code == 415
+    assert (await put(body=b"")).status_code == 422
+    r = await put("Mama Njeri")
+    assert r.status_code == 200 and r.json()["received_by"] == "Mama Njeri" and r.json()["proof_sha"]
+    got = await client.get(f"/parcels/{p['id']}/proof")
+    assert got.status_code == 200 and got.content == photo and got.headers["content-type"] == "image/jpeg"
+
+    # Someone at another store can't add or see it.
+    as_principal(other)
+    assert (await put("Someone")).status_code == 404
+    assert (await client.get(f"/parcels/{p['id']}/proof")).status_code == 404
+
+    # The manager sees it in the history.
+    as_principal(principal)
+    history = (await client.get(f"/parcels/{p['id']}/events")).json()
+    assert ("proof", "wanjiru@x.test") in [(e["status"], e["by_email"]) for e in history]
+
+    # No photo: just who received it, through the parcel's details.
+    as_principal(driver)
+    q = (await client.post("/parcels/scan", json={"code": "WB-10", "action": "in"})).json()
+    r = await client.patch(f"/parcels/{q['id']}", json={"received_by": "Guard at gate B"})
+    assert r.status_code == 200 and r.json()["received_by"] == "Guard at gate B" and r.json()["proof_sha"] == ""

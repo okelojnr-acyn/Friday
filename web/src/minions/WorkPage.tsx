@@ -1,12 +1,16 @@
 import { SalesWork } from "./SalesWork";
 import { WarehouseWork } from "./WarehouseWork";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "../lib/auth";
 import { api, ApiError } from "../lib/api";
 import { localDay } from "../lib/localTime";
 import { appOn, useMyPermissions } from "../lib/permissions";
 import { Button } from "../ui/Button";
+import { CameraScanner } from "../ui/CameraScanner";
 import { FieldWrap, Input, Select } from "../ui/Field";
+import { shrinkPhoto } from "../lib/productImages";
+import { KERNEL_URL } from "../lib/runtimeConfig";
+import { loadSession } from "../lib/session";
 
 const errorText = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
 
@@ -155,12 +159,31 @@ function ParcelCard({
 }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  // "Delivered" first asks who took it and for a photo at the door (proof of delivery).
+  const [proving, setProving] = useState(false);
+  const [receiver, setReceiver] = useState("");
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [proofError, setProofError] = useState<string | null>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const act = async (action: "delivered" | "returned") => {
     setBusy(true);
     try {
       await onScan(p.tracking_code, action, note);
     } catch {
       // shown above
+    } finally {
+      setBusy(false);
+    }
+  };
+  const deliver = async () => {
+    setBusy(true);
+    setProofError(null);
+    try {
+      // The proof goes first: once delivered, the parcel leaves this list.
+      if (photo || receiver.trim()) await uploadProof(p.id, photo, receiver.trim());
+      await onScan(p.tracking_code, "delivered", note);
+    } catch (err) {
+      setProofError(errorText(err, "Couldn't save the proof; try again"));
     } finally {
       setBusy(false);
     }
@@ -193,10 +216,41 @@ function ParcelCard({
       <FieldWrap label="Note (optional)">
         <Input value={note} maxLength={300} placeholder="e.g. Left with the guard" onChange={(e) => setNote(e.target.value)} />
       </FieldWrap>
+      {proving ? (
+        <div className="minions-proof">
+          <FieldWrap label="Who received it?">
+            <Input value={receiver} maxLength={120} placeholder="e.g. Mama Njeri at the gate" onChange={(e) => setReceiver(e.target.value)} />
+          </FieldWrap>
+          <input
+            ref={camera}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => setPhoto(e.target.files?.[0] ?? null)}
+          />
+          <div className="minions-actions">
+            <Button disabled={busy} onClick={() => camera.current?.click()}>
+              {photo ? "Retake the photo" : "Take a photo"}
+            </Button>
+            <Button variant="primary" disabled={busy} onClick={() => void deliver()}>
+              {busy ? "Saving…" : photo ? "Delivered, with photo" : "Delivered"}
+            </Button>
+          </div>
+          {photo ? <p className="field-label">Photo ready: {photo.name || "from the camera"}</p> : null}
+          {proofError ? (
+            <p className="field-label" role="alert" style={{ color: "var(--danger-text)" }}>
+              {proofError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <div className="minions-actions">
-        <Button variant="primary" disabled={busy} onClick={() => act("delivered")}>
-          Delivered
-        </Button>
+        {proving ? null : (
+          <Button variant="primary" disabled={busy} onClick={() => setProving(true)}>
+            Delivered
+          </Button>
+        )}
         <Button disabled={busy} onClick={() => act("returned")}>
           Couldn't deliver
         </Button>
@@ -205,10 +259,48 @@ function ParcelCard({
   );
 }
 
+/** Proof of delivery (Fleets PUT /parcels/{id}/proof): the photo shrunk to
+ * 1600 px, and who received it. */
+async function uploadProof(id: string, photo: File | null, receiver: string) {
+  if (!photo) {
+    // No photo: only the receiver's name, through the parcel's details.
+    await api.patch(`/api/fleets/parcels/${id}`, { received_by: receiver });
+    return;
+  }
+  const token = loadSession()?.token;
+  const body = await shrinkPhoto(photo, 1600);
+  const res = await fetch(`${KERNEL_URL}/api/fleets/parcels/${id}/proof?received_by=${encodeURIComponent(receiver)}`, {
+    method: "PUT",
+    body,
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": body.type },
+  });
+  if (!res.ok) {
+    const msg = await res
+      .json()
+      .then((b) => b.detail ?? b.error)
+      .catch(() => res.statusText);
+    throw new ApiError(res.status, String(msg));
+  }
+}
+
 function PickUp({ onScan }: { onScan: (code: string, action: "out") => Promise<void> }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const take = async (c: string) => {
+    setScanning(false);
+    setBusy(true);
+    setDone(null);
+    try {
+      await onScan(c, "out");
+      setDone(`${c} is with you now.`);
+    } catch {
+      // shown above
+    } finally {
+      setBusy(false);
+    }
+  };
   async function pick(e: FormEvent) {
     e.preventDefault();
     if (!code.trim()) return;
@@ -226,6 +318,13 @@ function PickUp({ onScan }: { onScan: (code: string, action: "out") => Promise<v
   }
   return (
     <form className="minions-newclaim" onSubmit={pick}>
+      {scanning ? (
+        <CameraScanner onCode={(c) => void take(c)} onClose={() => setScanning(false)} />
+      ) : (
+        <Button type="button" variant="primary" disabled={busy} onClick={() => setScanning(true)}>
+          Scan with the camera
+        </Button>
+      )}
       <FieldWrap label="Tracking code" required>
         <Input value={code} maxLength={128} autoCapitalize="characters" placeholder="e.g. WB-1042" onChange={(e) => setCode(e.target.value)} />
       </FieldWrap>
@@ -234,7 +333,7 @@ function PickUp({ onScan }: { onScan: (code: string, action: "out") => Promise<v
           {done}
         </p>
       ) : null}
-      <Button type="submit" variant="primary" disabled={busy}>
+      <Button type="submit" disabled={busy}>
         {busy ? "Saving…" : "I'm taking it out"}
       </Button>
     </form>
