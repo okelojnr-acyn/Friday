@@ -9,7 +9,9 @@ vi.mock("../lib/guss", async (orig) => ({
     Promise.resolve({ access: {}, apps: [], has_service_key: false, links: [], bot_username: "FridayGuss_bot" }),
   listGussVoids: () => Promise.resolve({ requests: [] }),
   gussWebLink: (...a: unknown[]) => webLink(...a),
+  gussStatus: () => status(),
 }));
+const status = vi.fn(() => Promise.resolve({ connected: true, linked: false, shared: false } as Record<string, boolean>));
 
 import { GussAccessCard } from "./GussAccessCard";
 
@@ -47,5 +49,24 @@ describe("Link my Telegram", () => {
     await vi.waitFor(() => expect(tab.location.href).toBe("https://t.me/FridayGuss_bot?start=link-xyz"));
     expect(screen.queryByRole("img", { name: /QR code/ })).toBeNull();
     open.mockRestore();
+  });
+});
+
+describe("the shared Guss", () => {
+  it("shows next steps, and no Guss key or /link code to enter", async () => {
+    pointer(false);
+    status.mockResolvedValueOnce({ connected: true, linked: false, shared: true });
+    render(<GussAccessCard canManage />);
+    expect(await screen.findByText("Next steps")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Link my Telegram" })).toBeTruthy();
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: /Guss key/ })).toBeNull());
+    expect(screen.queryByLabelText("Link code")).toBeNull();
+  });
+
+  it("a business's own Guss keeps its key and the /link code", async () => {
+    pointer(false);
+    render(<GussAccessCard canManage />);
+    expect(await screen.findByRole("button", { name: "Create Guss key" })).toBeTruthy();
+    expect(screen.getByLabelText("Link code")).toBeTruthy();
   });
 });

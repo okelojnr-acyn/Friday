@@ -3,6 +3,7 @@ import { ApiError } from "../lib/api";
 import {
   decideGussVoid,
   getGussAccess,
+  gussStatus,
   gussWebLink,
   linkGussTelegram,
   listGussVoids,
@@ -144,6 +145,31 @@ function onPhone(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 }
 
+/** What to do next, in order, until the person is linked and their team
+ * has started joining: link, a first sale, the team, then what Guss may do. */
+function NextSteps({ linked, canManage }: { linked: boolean; canManage: boolean }) {
+  const steps: { text: string; done?: boolean }[] = [
+    { text: "Link your Telegram (below): scan the code with your phone, then press Start.", done: linked },
+    { text: 'Send Guss your first sale in Telegram, for example "sold 2 soda at 50". It asks before saving.' },
+    {
+      text: "Bring your team: each person signs in to Friday as themselves and presses Link my Telegram here. Till cashiers without an email get their code from the till's Cashier PIN sheet.",
+    },
+  ];
+  if (canManage) steps.push({ text: "Choose what Guss may do in each app (below). It never goes past a person's own role." });
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ fontWeight: 500, marginBottom: 6 }}>Next steps</div>
+      <ol style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 4 }}>
+        {steps.map((st) => (
+          <li key={st.text} className={st.done ? "field-label" : undefined}>
+            {st.done ? <s>{st.text}</s> : st.text} {st.done ? <Badge tone="success">Done</Badge> : null}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 export function GussAccessCard({ canManage }: { canManage: boolean }) {
   const [data, setData] = useState<GussAccess | null>(null);
   const [draft, setDraft] = useState<Record<string, GussAccessLevel>>({});
@@ -166,8 +192,12 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
   const [waitingFrom, setWaitingFrom] = useState<number | null>(null);
   // On a computer the link is shown as a QR to scan with the phone that has Telegram.
   const [scan, setScan] = useState<{ link: string; qr: QrShape | null } | null>(null);
+  // shared: Friday Host's shared Guss (no key, no bot of its own);
+  // linked: this person's Telegram is linked.
+  const [status, setStatus] = useState<{ shared?: boolean; linked?: boolean } | null>(null);
 
   function load() {
+    gussStatus().then(setStatus).catch(() => undefined);
     getGussAccess()
       .then((d) => {
         setData(d);
@@ -257,6 +287,9 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
 
   return (
     <Card style={{ marginBottom: 12 }}>
+      {!status?.linked || data.links.length < 2 ? (
+        <NextSteps linked={!!status?.linked} canManage={canManage} />
+      ) : null}
       {/* What Guss may do is the owner's setting; everyone else only links their Telegram. */}
       {canManage ? (
         <>
@@ -312,7 +345,7 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
           >
             Save access
           </Button>
-          <Button
+          {status?.shared ? null : <Button
             size="sm"
             variant="secondary"
             disabled={busy !== null}
@@ -325,7 +358,7 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
             }
           >
             {data.has_service_key ? "Replace Guss key" : "Create Guss key"}
-          </Button>
+          </Button>}
         </div>
       ) : null}
       {key ? (
@@ -424,6 +457,9 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
             )}
           </div>
         ) : null}
+        {/* The shared bot links only through Friday (the QR above). */}
+        {status?.shared ? null : (
+          <>
         <p className="field-label" style={{ marginBottom: 8 }}>
           {data.bot_username ? "Or send" : "Send"} /link to your Guss bot and
           enter the 6-digit code here within 30 minutes. Pasting the whole
@@ -464,6 +500,8 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
             {busy === "link" ? "Linking…" : "Link"}
           </Button>
         </div>
+          </>
+        )}
         {data.links.length > 0 ? (
           <div style={{ marginTop: 12 }}>
             {data.links.map((l) => (
