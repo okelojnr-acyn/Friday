@@ -51,6 +51,12 @@ const ROLE_WORDS: Record<string, string> = { owner: "Owner", admin: "Admin", bra
 function UserMenu({ email, role, onLogout }: TopBarProps) {
   const demo = useDemoRoles(); // the demo has no Friday Host account behind it
   const [open, setOpen] = useState(false);
+  // Initials from the person's name ("Amina Otieno" -> AO), not the email's
+  // first letters ("okothchris18" -> OK); the email until the name loads.
+  const [name, setName] = useState("");
+  useEffect(() => {
+    api.get<{ full_name?: string }>("/auth/me").then((me) => setName(me.full_name?.trim() ?? "")).catch(() => undefined);
+  }, [email]);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const { pathname } = useLocation();
@@ -100,7 +106,7 @@ function UserMenu({ email, role, onLogout }: TopBarProps) {
         aria-label={`Your account, ${email}`}
         onClick={() => setOpen((o) => !o)}
       >
-        <Avatar label={initials(email)} title={email} size={30} />
+        <Avatar label={initials(name || email)} title={name || email} size={30} />
         <span className="topbar-email">{email}</span>
         <Icon name="chevron-down" size={14} />
       </button>
