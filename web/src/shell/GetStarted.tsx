@@ -16,12 +16,22 @@ import { appOn, useMyPermissions, type MyPermissions } from "../lib/permissions"
  * Only for people who can change settings; steps follow the apps that are
  * on (a restaurant adds a dish, a landlord a property). */
 
-export type Step = { key: string; title: string; why: string; action: string; to: string; external?: boolean; done: boolean };
+export type Step = { key: string; title: string; why: string; action: string; to: string; external?: boolean; done: boolean; skipped?: boolean };
+
+// Friday Host, where the business type was first chosen and Guss is added.
+const HOST = "https://fridayhost.dev";
 
 const PAYMENTS = ["paystack", "pesapal"];
 
 // Remembered per business, in this browser.
-const keyFor = (org: string, what: "hidden" | "seen" | "celebrated") => `friday.setup.${what}:${org}`;
+const keyFor = (org: string, what: "hidden" | "seen" | "celebrated" | "skipped") => `friday.setup.${what}:${org}`;
+function readSkipped(org: string): string[] {
+  try {
+    return (localStorage.getItem(keyFor(org, "skipped")) ?? "").split(",").filter(Boolean);
+  } catch {
+    return [];
+  }
+}
 function readFlag(k: string): boolean {
   try {
     return localStorage.getItem(k) === "1";
@@ -48,7 +58,9 @@ const any = (path: string) =>
 export async function loadSteps(me: MyPermissions | null, currency: string): Promise<Step[]> {
   const on = (app: string) => appOn(me, app);
   const sells = on("invoicing") && on("inventory");
-  const [products, dishes, units, vehicles, sold, staff, payments, etims] = await Promise.all([
+  const [trade, guss, products, dishes, units, vehicles, sold, staff, payments, etims] = await Promise.all([
+    api.get<{ trade?: string }>("/orgs/trade").then((t) => !!t.trade && t.trade !== "other", () => true),
+    api.get<{ connected: boolean; linked?: boolean }>("/guss/status").catch(() => null),
     on("inventory") ? any("/api/inventory/products?limit=1") : false,
     on("hospitality") ? any("/api/hospitality/menu") : false,
     on("properties") ? any("/api/properties/units") : false,
@@ -59,6 +71,8 @@ export async function loadSteps(me: MyPermissions | null, currency: string): Pro
     api.get<{ enabled?: boolean }>("/orgs/etims").then((e) => !!e.enabled, () => false),
   ]);
   const steps: Step[] = [];
+  // What the business does decides its apps (a restaurant gets the kitchen): first.
+  steps.push({ key: "type", title: "Choose your business type", why: "Friday turns on the apps your type uses and suggests the ones you can turn off.", action: "Choose the type", to: "/apps", done: trade });
   // What the business sells first: its trade's own thing.
   if (on("hospitality"))
     steps.push({ key: "dish", title: "Add a dish and its recipe", why: "The recipe takes the ingredients out of stock with every plate sold, and shows how many servings are left.", action: "Open the menu", to: "/hospitality/menu", done: dishes });
@@ -83,6 +97,12 @@ export async function loadSteps(me: MyPermissions | null, currency: string): Pro
   // eTIMS is Kenya's (KRA); the business's currency says where it is.
   if (currency === "KES")
     steps.push({ key: "etims", title: "Send your sales to KRA (eTIMS)", why: "Once it's set up, every receipt goes to KRA by itself.", action: "Set up eTIMS", to: "/settings/business", done: etims });
+  // Guss last: added in Friday Host, then each person links their own Telegram here.
+  steps.push(
+    guss?.connected
+      ? { key: "guss", title: "Connect Guss on Telegram", why: "Record sales, stock and expenses by chat or voice, and get your money report on your phone.", action: "Link my Telegram", to: "/apps?item=guss", done: !!guss.linked }
+      : { key: "guss", title: "Add Guss on Telegram", why: "Your shop assistant on Telegram: sales by chat or voice, stock and a money report on your phone. Added in Friday Host.", action: "Add Guss", to: `${HOST}/app/guss`, external: true, done: false },
+  );
   return steps;
 }
 
@@ -94,6 +114,7 @@ export function GetStarted() {
   const allowed = !!me && (me.rules["settings.write"] !== undefined || me.role === "owner" || me.role === "admin");
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [hidden, setHidden] = useState(() => readFlag(keyFor(org, "hidden")));
+  const [skipped, setSkipped] = useState<string[]>(() => readSkipped(org));
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const panelId = useId();
@@ -102,6 +123,7 @@ export function GetStarted() {
 
   useEffect(() => {
     setHidden(readFlag(keyFor(org, "hidden")));
+    setSkipped(readSkipped(org));
   }, [org]);
 
   useEffect(() => {
@@ -145,11 +167,23 @@ export function GetStarted() {
   }, [open]);
 
   if (!allowed || hidden || !steps || steps.length === 0) return null;
-  const done = steps.filter((s) => s.done).length;
+  // A skipped step counts as settled (owner: "skip or pick something specific").
+  const shown = steps.map((s) => ({ ...s, skipped: !s.done && skipped.includes(s.key) }));
+  const done = shown.filter((s) => s.done || s.skipped).length;
   const allDone = done === steps.length;
   // Everything done and the panel closed: the guide has done its job.
   if (allDone && !open) return null;
-  const next = steps.find((s) => !s.done);
+  const next = shown.find((s) => !s.done && !s.skipped);
+  const skip = (key: string, on: boolean) => {
+    const list = on ? [...new Set([...skipped, key])] : skipped.filter((k) => k !== key);
+    setSkipped(list);
+    setPicked(null);
+    try {
+      localStorage.setItem(keyFor(org, "skipped"), list.join(","));
+    } catch {
+      // private mode: for this visit only
+    }
+  };
   const expanded = picked ?? next?.key ?? null;
   const pct = Math.round((done / steps.length) * 100);
 
@@ -179,7 +213,7 @@ export function GetStarted() {
             <span style={{ width: `${pct}%` }} />
           </div>
           <ol className="setup-steps">
-            {steps.map((s) => {
+            {shown.map((s) => {
               const isOpen = s.key === expanded && !s.done;
               return (
                 <li key={s.key} className={`setup-step${s.done ? " is-done" : ""}${isOpen ? " is-open" : ""}`}>
@@ -188,6 +222,7 @@ export function GetStarted() {
                       {s.done ? "✓" : ""}
                     </span>
                     <span className="setup-step-title">{s.title}</span>
+                    {s.skipped ? <span className="setup-skipped">Skipped</span> : null}
                     {s.done ? <span className="sr-only"> (done)</span> : null}
                   </button>
                   {isOpen ? (
@@ -202,6 +237,9 @@ export function GetStarted() {
                           {s.action}
                         </Link>
                       )}
+                      <button type="button" className="setup-skip" onClick={() => skip(s.key, !s.skipped)}>
+                        {s.skipped ? "Undo skip" : "Skip"}
+                      </button>
                     </div>
                   ) : null}
                 </li>

@@ -188,7 +188,8 @@ func actor(c *auth.Claims) map[string]string {
 	return map[string]string{"id": "friday:" + c.Subject, "name": c.Email, "role": GussRole(c.Role)}
 }
 
-// Status says whether Guss is connected (GET /guss/status, any member).
+// Status says whether Guss is connected (GET /guss/status, any member), and
+// whether this person has linked their Telegram to it (the setup guide).
 func (h *Handlers) Status(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -200,7 +201,12 @@ func (h *Handlers) Status(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"connected": err == nil})
+	var linked bool
+	if err == nil {
+		h.Pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM core.guss_links WHERE org_id = $1 AND user_id::text = $2)`,
+			claims.OrgID, claims.Subject).Scan(&linked)
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"connected": err == nil, "linked": linked})
 }
 
 // Chat sends a message to Guss (POST /guss/chat). Recording sales and
