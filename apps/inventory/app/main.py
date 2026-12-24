@@ -1369,19 +1369,34 @@ async def stock_variance(
     sold (till sales, which carry a restaurant's recipe ingredients), what
     was thrown away (write-offs) and what counts found missing or extra
     that sales don't explain (count corrections), at today's cost. Only
-    products with waste or a count gap; biggest loss first."""
+    products with waste or a count gap; biggest loss first. by_location:
+    the same losses per store, for the owner's report."""
     since = datetime.now(UTC) - timedelta(days=days)
     org = _org(principal)
     sums = {
         r: func.coalesce(func.sum(case((StockMove.reason == r, StockMove.qty_delta), else_=0)), 0)
         for r in ("pos_sale", "sale", "write_off", "manual_adjustment")
     }
-    rows = await session.execute(
-        select(Product.id, Product.name, Product.cost_cents, *sums.values())
+    # Per product and per store (the move's warehouse's location; None = no store).
+    grouped = await session.execute(
+        select(Product.id, Product.name, Product.cost_cents, Warehouse.location_id, *sums.values())
         .join(StockMove, StockMove.product_id == Product.id)
+        .outerjoin(Warehouse, Warehouse.id == StockMove.warehouse_id)
         .where(Product.org_id == org, StockMove.org_id == org, StockMove.created_at >= since)
-        .group_by(Product.id, Product.name, Product.cost_cents)
+        .group_by(Product.id, Product.name, Product.cost_cents, Warehouse.location_id)
     )
+    per_product: dict = {}
+    stores: dict = {}
+    for pid, name, cost, loc, *qty in grouped:
+        p = per_product.setdefault(pid, [name, cost, Decimal(0), Decimal(0), Decimal(0), Decimal(0)])
+        for i, q in enumerate(qty):
+            p[2 + i] += Decimal(q)
+        _, _, waste, gap = (Decimal(q) for q in qty)
+        if waste or gap:
+            st = stores.setdefault(str(loc) if loc else None, {"wasted_value_cents": 0, "gap_value_cents": 0})
+            st["wasted_value_cents"] += int((-waste * cost).to_integral_value())
+            st["gap_value_cents"] += int((gap * cost).to_integral_value())
+    rows = [(pid, *v) for pid, v in per_product.items()]
     out = []
     for pid, name, cost, pos, sale, waste, gap in rows:
         if not waste and not gap:
@@ -1403,6 +1418,7 @@ async def stock_variance(
         "rows": out,
         "wasted_value_cents": sum(r["wasted_value_cents"] for r in out),
         "gap_value_cents": sum(r["gap_value_cents"] for r in out),
+        "by_location": [{"location_id": loc, **v} for loc, v in sorted(stores.items(), key=lambda kv: (kv[0] is None, kv[0] or ""))],
     }
 
 
