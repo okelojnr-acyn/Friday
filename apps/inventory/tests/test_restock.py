@@ -9,7 +9,7 @@ from friday_common.db import make_engine
 from friday_common.settings import get_settings
 from sqlalchemy import text
 
-from app.restock import daily_rate, lead_time, suggest
+from app.restock import daily_rate, lead_time, overstock, plan_qty, suggest
 
 D = Decimal
 FOUR_A_DAY = [D(4)] * 28
@@ -61,6 +61,21 @@ def test_selling_four_a_day_with_two_days_lead():
     assert suggest(D(10), D(0), D(12), FOUR_A_DAY, D(2)).order_units == 3
 
 
+def test_plan_covers_the_horizon_plus_lead_and_safety():
+    # 4 a day, 2-day lead, 10 on hand: 4*(30+2) + 4 - 10 = 122 over a month; nothing for what isn't selling.
+    assert plan_qty(D(10), D(4), D(2), 30) == 122
+    assert plan_qty(D(500), D(4), D(2), 1) == 0
+    assert plan_qty(D(0), D(0), D(2), 30) == 0
+
+
+def test_overstock_says_why_not_to_buy_more():
+    assert overstock(D(50), D(0)) == "not_selling"
+    assert overstock(D(100), D(2)) == "too_much"  # 50 days
+    assert overstock(D(80), D(2)) == ""  # 40 days
+    assert overstock(D(30), D(5), shelf_life_days=3) == "spoils"  # 6 days of milk that keeps 3
+    assert overstock(D(0), D(0)) == ""
+
+
 def test_soon_then_fine():
     assert suggest(D(20), D(0), D(1), FOUR_A_DAY, D(2)).flag == "soon"  # 20 <= 12 + 4*3
     assert suggest(D(40), D(0), D(1), FOUR_A_DAY, D(2)).flag == ""
@@ -84,7 +99,7 @@ def test_a_restaurant_ingredient_in_kilos():
 
 
 async def test_restock_reads_sales_and_supplier_lead_time(client, principal):
-    fast = (await client.post("/products", json={"name": "Maize flour", "price_cents": 19000, "on_hand_qty": 10})).json()
+    fast = (await client.post("/products", json={"name": "Maize flour", "price_cents": 19000, "cost_cents": 150, "on_hand_qty": 10})).json()
     slow = (await client.post("/products", json={"name": "Candles", "price_cents": 2000, "on_hand_qty": 50})).json()
     await client.post("/products", json={"name": "Never sold", "price_cents": 100, "on_hand_qty": 1})
     org, now, sch = uuid.UUID(principal.org_id), datetime.now(UTC), get_settings().db_schema
@@ -129,6 +144,16 @@ async def test_restock_reads_sales_and_supplier_lead_time(client, principal):
     # "Create purchase order" on the product orders the same amount.
     po = (await client.post(f"/purchase_orders/from-product/{fast['id']}")).json()
     assert Decimal(str(po["lines"][0]["quantity"])) == 48
+
+    # The spend plan over a horizon: flour 4*(7+5) + 10 - 10 = 48 at 150 a unit; candles' 50 cover the week.
+    plan = (await client.get("/restock/plan?days=7")).json()
+    assert plan["days"] == 7 and plan["total_cents"] == 7200
+    assert [(x["name"], Decimal(str(x["qty"]))) for x in plan["lines"]] == [("Maize flour", 48)]
+    assert (await client.get("/restock/plan?days=1")).json()["total_cents"] == 24 * 150
+    assert (await client.get("/restock/plan?days=0")).status_code == 422
+    # Don't spend on: "Never sold" (1 on hand, nothing sold) and candles (50 at ~0.29 a day).
+    over = {x["name"]: x["why"] for x in plan["overstock"]}
+    assert over == {"Never sold": "not_selling", "Candles": "too_much"}
 
 
 async def test_variance_shows_waste_and_what_counts_found_missing(client, kernel_auth_header, principal):
