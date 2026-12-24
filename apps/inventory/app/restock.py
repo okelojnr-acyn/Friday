@@ -88,6 +88,15 @@ def suggest(
     return Suggestion(daily, lead_days, reorder_at, order, _units(order, factor, flag), days_left, flag)
 
 
+def plan_qty(on_hand: Decimal, daily: Decimal, lead_days: Decimal, days: int) -> Decimal:
+    """Base units to buy over the next `days` days: the restock rule over a
+    horizon (sales over days + lead, plus the same safety, less on hand).
+    Nothing for a product that isn't selling."""
+    if daily <= 0:
+        return Decimal(0)
+    return max(daily * (days + lead_days) + daily * lead_days / 2 - Decimal(on_hand), Decimal(0))
+
+
 def _units(order: Decimal, factor: Decimal, flag: str) -> int:
     """Purchase units to cover order; at least one when it's flagged."""
     units = math.ceil(order / factor) if order > 0 else 0
