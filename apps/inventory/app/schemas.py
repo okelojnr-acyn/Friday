@@ -50,6 +50,7 @@ class ProductCreate(BaseModel):
 
 class ProductUpdate(BaseModel):
     name: str | None = None
+    archived: bool | None = None
     kind: str | None = None
     sku: str | None = None
     barcode: str | None = None
@@ -81,6 +82,7 @@ class ProductOut(BaseModel):
     id: uuid.UUID
     org_id: uuid.UUID
     name: str
+    archived: bool = False
     kind: str
     sku: str
     barcode: str

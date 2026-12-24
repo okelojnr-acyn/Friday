@@ -55,6 +55,8 @@ class Product(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    # Removed by the business: kept for its history, out of every list.
+    archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # "service" (consulting hour, labor, a booking) vs "product" (a
     # physical good with stock). Not just a UI label -- create_product and
     # update_product force track_inventory=False whenever kind="service",

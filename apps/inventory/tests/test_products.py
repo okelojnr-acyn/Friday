@@ -171,3 +171,20 @@ async def test_counted_stock_is_sent_to_the_books_and_untracked_sales_move_nothi
     untracked = (await client.post("/products", json={"name": "Rice", "track_inventory": False})).json()
     resp = await client.post(f"/products/{untracked['id']}/adjust-stock", json={"delta": -8, "reason": "sale"})
     assert resp.status_code == 200 and resp.json()["on_hand_qty"] == 0
+
+
+async def test_an_archived_product_leaves_the_list_and_keeps_its_history(client):
+    soda = (await client.post("/products", json={"name": "soda", "price_cents": 50, "on_hand_qty": 2})).json()
+    await client.post("/products", json={"name": "Soda 500 ml", "price_cents": 50})
+
+    resp = await client.patch(f"/products/{soda['id']}", json={"archived": True})
+    assert resp.status_code == 200 and resp.json()["archived"] is True
+
+    names = [p["name"] for p in (await client.get("/products")).json()]
+    assert names == ["Soda 500 ml"]
+    assert [p["name"] for p in (await client.get("/products?q=soda&limit=50")).json()] == ["Soda 500 ml"]
+    assert [p["name"] for p in (await client.get("/products?archived=true")).json()] == ["soda"]
+    # Its stock moves stay; bringing it back is the same switch.
+    assert any(m["product_id"] == soda["id"] for m in (await client.get("/stock_moves")).json())
+    await client.patch(f"/products/{soda['id']}", json={"archived": False})
+    assert len((await client.get("/products")).json()) == 2
