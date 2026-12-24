@@ -554,11 +554,18 @@ func (h *Handlers) Me(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "missing or invalid token")
 		return
 	}
+	// The name, so screens greet people by it (the till showed "OK" from
+	// okothchris18@...). "" when it can't be read or was never given.
+	var name string
+	if h.Pool != nil {
+		h.Pool.QueryRow(r.Context(), `SELECT coalesce(full_name, '') FROM core.users WHERE id::text = $1`, claims.Subject).Scan(&name)
+	}
 	writeJSON(w, http.StatusOK, map[string]string{
-		"user_id": claims.Subject,
-		"org_id":  claims.OrgID,
-		"role":    claims.Role,
-		"email":   claims.Email,
+		"user_id":   claims.Subject,
+		"org_id":    claims.OrgID,
+		"role":      claims.Role,
+		"email":     claims.Email,
+		"full_name": name,
 	})
 }
 

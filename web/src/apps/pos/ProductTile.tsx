@@ -3,8 +3,18 @@ import { TillSheet } from "./TillSheet";
 import { unitLabel, useUnits } from "../../lib/units";
 import { formatMoney } from "../../lib/orgSettings";
 import { categoryTint, useProductImage } from "../../lib/productImages";
+import { Icon, type IconName } from "../../ui/Icon";
 
 const LOW_STOCK = 5;
+
+/** What a tile without a photo shows above its name: a service is time, airtime
+ * and bundles are a phone, anything else a box. */
+export function tileIcon(product: Pick<Product, "kind" | "name">, category: string): IconName {
+  if (product.kind === "service") return "clock";
+  const words = `${product.name} ${category}`.toLowerCase();
+  if (/\b(airtime|bundle|bundles|data|voucher|scratch card|top ?up)\b/.test(words)) return "phone";
+  return "box";
+}
 
 /** A shelf tile (owner's reference, 2026-11-16): the photo fills the tile,
  * the name and price sit in a strip under it, a stripe in the category's
@@ -55,7 +65,12 @@ export function ProductTile({
           <img src={photo} alt="" loading="lazy" draggable={false} />
         </span>
       ) : (
-        <span className="till-tile-blank">{product.name}</span>
+        <span className="till-tile-blank">
+          <span className="till-tile-icon" aria-hidden="true">
+            <Icon name={tileIcon(product, category)} size={26} />
+          </span>
+          {product.name}
+        </span>
       )}
       {count ? <span className="till-tile-count">{count}</span> : null}
       {variants.length ? (
@@ -71,7 +86,9 @@ export function ProductTile({
             {formatMoney(from)}
             {per && per !== "pc" ? <span className="till-tile-from"> /{per}</span> : null}
           </span>
-          {tracked && !variants.length ? (
+          {product.kind === "service" ? (
+            <span className="till-tile-stock">Service</span>
+          ) : tracked && !variants.length ? (
             <span className={`till-tile-stock${low ? " low" : ""}`}>{stock} left</span>
           ) : null}
         </span>

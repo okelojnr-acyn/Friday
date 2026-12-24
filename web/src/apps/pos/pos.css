@@ -406,6 +406,8 @@
 .till-tile-blank {
   display: grid;
   place-items: center;
+  align-content: center;
+  gap: 8px;
   padding: 10px 12px;
   text-align: center;
   font-size: 16px;
@@ -413,6 +415,15 @@
   line-height: 1.25;
   background: var(--tile-soft, rgba(10, 10, 8, 0.04));
   overflow: hidden;
+}
+.till-tile-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--tile-bar, var(--text-muted));
 }
 .till-tile-strip {
   display: grid;
