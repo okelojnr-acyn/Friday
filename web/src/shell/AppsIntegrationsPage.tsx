@@ -174,7 +174,7 @@ function TradeCard({ apps, onChanged }: { apps: AppCatalogEntry[]; onChanged: ()
   );
   const onNote = turnedOn.length ? (
     <span className="field-label">
-      Turned on for a business like yours: {turnedOn.map((n) => APP_ICONS[n]?.label ?? n).join(", ")}.
+      Turned on for a business like yours: {turnedOn.map((n) => apps.find((a) => a.name === n)?.label ?? APP_ICONS[n]?.label ?? n).join(", ")}.
     </span>
   ) : null;
   if (!unusual.length || kept === seen) {
