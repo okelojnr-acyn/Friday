@@ -124,7 +124,7 @@ func TestSharedGuss(t *testing.T) {
 	if c, body := svc(h.Redeem, "/guss/svc/redeem", "", `{"code": "`+code+`", "telegram_id": 77, "name": "Amina"}`); c != 200 || !strings.Contains(body, `"org_id":"`+on+`"`) {
 		t.Fatalf("redeem: %d %s", c, body)
 	}
-	if c, body := svc(h.Whois, "/guss/svc/shared/whois", "", `{"telegram_id": 77}`); c != 200 || !strings.Contains(body, on) {
+	if c, body := svc(h.Whois, "/guss/svc/shared/whois", "", `{"telegram_id": 77}`); c != 200 || !strings.Contains(body, on) || !strings.Contains(body, `"currency":"KES","name":"Shop"`) {
 		t.Fatalf("whois: %d %s", c, body)
 	}
 	if c, _ := svc(h.Whois, "/guss/svc/shared/whois", "", `{"telegram_id": 78}`); c != http.StatusNotFound {

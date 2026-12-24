@@ -116,7 +116,8 @@ func (h *Handlers) SetShared(w http.ResponseWriter, r *http.Request) {
 }
 
 // Whois (POST /guss/svc/shared/whois, shared key): {"telegram_id"} -> the
-// business that Telegram user is in. Linked to several: the newest link.
+// business that Telegram user is in, with what Guss needs to talk like it
+// (name, currency, time zone). Linked to several: the newest link.
 // shortcut: no way to pick another business from Telegram yet; add
 // /switch when someone works in two.
 func (h *Handlers) Whois(w http.ResponseWriter, r *http.Request) {
@@ -131,10 +132,10 @@ func (h *Handlers) Whois(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `send {"telegram_id": 123}`)
 		return
 	}
-	var org string
-	err := h.Pool.QueryRow(r.Context(), `SELECT l.org_id::text FROM core.guss_links l
-		JOIN core.guss_service s ON s.org_id = l.org_id AND s.shared
-		WHERE l.telegram_id = $1 ORDER BY l.created_at DESC LIMIT 1`, body.TelegramID).Scan(&org)
+	var org, name, currency, tz string
+	err := h.Pool.QueryRow(r.Context(), `SELECT l.org_id::text, o.name, o.currency, o.time_zone FROM core.guss_links l
+		JOIN core.guss_service s ON s.org_id = l.org_id AND s.shared JOIN core.orgs o ON o.id = l.org_id
+		WHERE l.telegram_id = $1 ORDER BY l.created_at DESC LIMIT 1`, body.TelegramID).Scan(&org, &name, &currency, &tz)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "not linked")
 		return
@@ -143,5 +144,5 @@ func (h *Handlers) Whois(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"org_id": org})
+	writeJSON(w, http.StatusOK, map[string]string{"org_id": org, "name": name, "currency": currency, "time_zone": tz})
 }
