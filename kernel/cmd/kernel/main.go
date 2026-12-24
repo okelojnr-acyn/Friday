@@ -373,6 +373,7 @@ func main() {
 		SessionOnly: len(authHandlers.Demo) > 0}
 	// Guss's buttons follow apps, roles and jobs: told when they change, never polled.
 	org.OnAccessChange = gussHandlers.AccessChanged
+	org.OnAppsTurnedOn = gussHandlers.ReadNewApps
 	mux.Handle("GET /guss/status", requireAuth(http.HandlerFunc(gussHandlers.Status)))
 	mux.Handle("GET /guss/access", requireAuth(http.HandlerFunc(gussHandlers.Access)))
 	mux.Handle("PUT /guss/access", requireAuth(http.HandlerFunc(gussHandlers.SetAccess)))
