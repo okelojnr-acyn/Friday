@@ -15,7 +15,7 @@ jobs:
       # For the tests that need a real database (they skip without
       # KERNEL_TEST_DATABASE_URL), e.g. internal/auth/webauthn_db_test.go.
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine
         env:
           POSTGRES_USER: friday
           POSTGRES_PASSWORD: friday
@@ -49,7 +49,7 @@ jobs:
       # own "<app>_test" schema on this server at session start -- no
       # separate migration step needed here, just a reachable Postgres.
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine
         env:
           POSTGRES_USER: friday
           POSTGRES_PASSWORD: friday
@@ -141,7 +141,7 @@ jobs:
           code() {
             docker rm -f caddy >/dev/null 2>&1 || true
             docker run -d --name caddy --network host -e FRIDAY_DOMAIN=http://localhost:8080 \
-              -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$PWD/fw:/etc/caddy/fw:ro" public.ecr.aws/docker/library/caddy:2.11-alpine >/dev/null
+              -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$PWD/fw:/etc/caddy/fw:ro" mirror.gcr.io/library/caddy:2.11-alpine >/dev/null
             for i in $(seq 1 20); do c=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/kernel/health) && [ "$c" != 000 ] && break; sleep 1; done
             [ "$c" = "$1" ] || { echo "want $1, got $c"; docker logs caddy; exit 1; }
           }
