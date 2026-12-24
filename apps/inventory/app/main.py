@@ -1,6 +1,6 @@
 import hashlib
 import uuid
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -1320,6 +1320,29 @@ async def list_restock(
     never = Decimal(10**9)
     out.sort(key=lambda r: (r["flag"] != "now", r["days_left"] if r["days_left"] is not None else never, r["name"]))
     return out
+
+
+@restock_router.get("/plan")
+async def restock_plan(
+    days: int = Query(7, ge=1, le=90),
+    principal: Principal = Depends(get_current_principal),
+    _scope: Scope = Depends(require("stock.read")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """What stock will cost over the next `days` days (Guss's owner report:
+    "plan to spend"): per selling product, what to buy and at its cost."""
+    rows = await session.execute(
+        select(Product).where(Product.org_id == _org(principal), Product.track_inventory.is_(True), Product.kind == "product")
+    )
+    lines = []
+    for p, s in await _restock(session, _org(principal), list(rows.scalars().all())):
+        qty = restock.plan_qty(p.on_hand_qty, s.daily, s.lead_days, days)
+        if qty <= 0:
+            continue
+        cost = int((qty * (p.cost_cents or 0)).to_integral_value(rounding=ROUND_CEILING))
+        lines.append({"product_id": str(p.id), "name": p.name, "qty": round(qty, 3), "cost_cents": cost})
+    lines.sort(key=lambda r: (-r["cost_cents"], r["name"]))
+    return {"days": days, "total_cents": sum(r["cost_cents"] for r in lines), "lines": lines}
 
 
 variance_router = APIRouter(prefix="/variance", tags=["restock"])
