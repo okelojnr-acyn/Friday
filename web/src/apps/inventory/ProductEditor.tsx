@@ -125,6 +125,22 @@ export function ProductEditor({
     }
   }
 
+  // Removing archives it (its sales and stock history stay) after a second tap.
+  const [removing, setRemoving] = useState(false);
+  async function remove() {
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await api.patch<Product>(`/api/inventory/products/${product!.id}`, { archived: true });
+      onSaved([saved as unknown as RecordRow]);
+      onClose();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not remove it.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function dropPhoto() {
     if (!product) {
       setFile(null);
@@ -211,6 +227,15 @@ export function ProductEditor({
       onClose={onClose}
       footer={
         <>
+          {isNew ? null : removing ? (
+            <Button variant="danger" onClick={remove} disabled={busy} style={{ marginRight: "auto" }}>
+              Yes, remove {product!.name}
+            </Button>
+          ) : (
+            <Button variant="ghost" onClick={() => setRemoving(true)} disabled={busy} style={{ marginRight: "auto" }}>
+              Remove product
+            </Button>
+          )}
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>

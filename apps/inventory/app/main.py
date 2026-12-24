@@ -285,17 +285,19 @@ async def list_products(
     after: uuid.UUID | None = None,
     location: uuid.UUID | None = None,
     carried: bool = False,
+    archived: bool = False,
     principal: Principal = Depends(get_current_principal),
     scope: Scope = Depends(require("stock.read")),
     session: AsyncSession = Depends(get_org_session),
 ):
     """Products in name order (docs/PRODUCTS-AT-SCALE-PLAN.md, step 1).
+    Archived (removed) products only with `archived=true`, and then only them.
     No `limit`: every product (older clients). `limit`: one page, after the
     product `after`. `q`: the best `limit` (50) matches on name, variant, SKU
     or an exact barcode, names that start with it first."""
     org = _org(principal)
     here = _here(scope, location)
-    stmt = select(Product).where(Product.org_id == org)
+    stmt = select(Product).where(Product.org_id == org, Product.archived.is_(archived))
     if category:
         stmt = stmt.where(Product.category == category)
     if carried and here:

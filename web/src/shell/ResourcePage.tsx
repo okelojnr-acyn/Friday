@@ -218,6 +218,8 @@ export function ResourcePage({ app: appProp }: { app?: string } = {}) {
 
   function handleSaved(saved: RecordRow) {
     setRecords((cur) => {
+      // A removed (archived) product leaves the list.
+      if (saved.archived === true) return (cur ?? []).filter((r) => r.id !== saved.id);
       if (!cur) return [saved];
       const exists = cur.some((r) => r.id === saved.id);
       return exists ? cur.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...cur];
