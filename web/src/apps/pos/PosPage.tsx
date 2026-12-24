@@ -3,6 +3,7 @@ import init, { PosCart, PosOfflineQueue } from "./engine/friday_pos_engine";
 import { api, ApiError } from "../../lib/api";
 import { onConnection } from "../../lib/connection";
 import { syncRetryMs } from "./syncRetry";
+import { startTillTour, TillTour } from "./TillTour";
 import { useAuth } from "../../lib/auth";
 import { shortWarning, type Product } from "../../lib/inventory";
 import { lookupCode, savedCatalog, syncCatalog } from "../../lib/posCatalog";
@@ -1253,11 +1254,11 @@ export function PosPage({
           {register?.location_name ? ` · ${register.location_name}` : ""}
         </span>
         {pendingCount > 0 ? (
-          <button type="button" className="till-chip warn" style={{ border: 0, cursor: "pointer" }} onClick={syncPending}>
+          <button type="button" data-tour="sync" className="till-chip warn" style={{ border: 0, cursor: "pointer" }} onClick={syncPending}>
             {syncing ? "Sending…" : `${pendingCount} waiting to send`}
           </button>
         ) : (
-          <span className="till-chip ok" title="Every sale has reached Friday">
+          <span data-tour="sync" className="till-chip ok" title="Every sale has reached Friday">
             ✓ Synced
           </span>
         )}
@@ -1312,6 +1313,9 @@ export function PosPage({
             </button>
             <button type="button" onClick={() => (setMenuOpen(false), onPinSettings())}>
               <Icon name="shield-check" size={18} /> Cashier PIN
+            </button>
+            <button type="button" onClick={() => (setMenuOpen(false), startTillTour())}>
+              <Icon name="sparkle" size={18} /> Show me around
             </button>
             <div className="till-text" style={{ padding: "8px 12px 2px" }}>
               Cash drawer
@@ -1584,6 +1588,7 @@ export function PosPage({
           }}
         />
       ) : null}
+      {session?.email ? <TillTour who={session.email} /> : null}
       {dishOpen ? (
         <DishOptions
           dish={dishOpen}

@@ -1174,3 +1174,98 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   font-weight: 600;
 }
+
+/* First-login tour (TillTour.tsx): a ring and a small bubble, nothing dimmed. */
+.till-tour-ring {
+  position: fixed;
+  z-index: 60;
+  border-radius: 16px;
+  pointer-events: none;
+  box-shadow: 0 0 0 3px var(--accent), 0 0 0 9px rgba(224, 122, 53, 0.18);
+  transition: left 180ms ease, top 180ms ease, width 180ms ease, height 180ms ease;
+  animation: till-tour-pulse 1.8s ease-in-out infinite;
+}
+@keyframes till-tour-pulse {
+  50% {
+    box-shadow: 0 0 0 3px var(--accent), 0 0 0 14px rgba(224, 122, 53, 0.08);
+  }
+}
+.till-tour-bubble {
+  position: fixed;
+  z-index: 61;
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  padding: 14px 16px 12px;
+  border-radius: 16px;
+  background: #17140f;
+  color: #fbf8f2;
+  box-shadow: 0 18px 40px -18px rgba(20, 16, 8, 0.55);
+  transition: left 180ms ease, top 180ms ease;
+}
+.till-tour-bubble.docked {
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: auto;
+}
+.till-tour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 15px;
+}
+.till-tour-count {
+  display: flex;
+  gap: 4px;
+}
+.till-tour-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(251, 248, 242, 0.3);
+}
+.till-tour-dot.on {
+  width: 16px;
+  background: var(--accent);
+}
+.till-tour-bubble p {
+  margin: 6px 0 12px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: rgba(251, 248, 242, 0.86);
+}
+.till-tour-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.till-tour-actions button {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 0;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.till-tour-later,
+.till-tour-back {
+  background: transparent;
+  color: rgba(251, 248, 242, 0.75);
+}
+.till-tour-next {
+  background: var(--accent);
+  color: #fff;
+}
+.till-tour-actions button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .till-tour-ring,
+  .till-tour-bubble {
+    animation: none;
+    transition: none;
+  }
+}
