@@ -24,6 +24,11 @@ func TestScopeFollowsRolesAndPermissions(t *testing.T) {
 		{"sales.read", "viewer", nil, "all"},
 		{"stock.read", "member", []string{"warehouse"}, "loc"},
 		{"stock.read", "member", []string{"logistics"}, ""},
+		// Parcels (owner, 2026-12-24): drivers their own; warehouse staff the parcels at their store.
+		{"deliveries.write", "member", []string{"logistics"}, "own"},
+		{"deliveries.write", "member", []string{"warehouse"}, "loc"},
+		{"deliveries.write", "member", []string{"cashier"}, ""},
+		{"deliveries.read", "member", []string{"warehouse", "logistics"}, "loc"},
 		{"pay.read", "admin", nil, "all"}, // admins hold every permission
 		{"pay.read", "branch_manager", nil, "own"},
 		{"pay.write", "branch_manager", nil, ""},
