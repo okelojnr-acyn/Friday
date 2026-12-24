@@ -60,7 +60,7 @@ export async function loadSteps(me: MyPermissions | null, currency: string): Pro
   const sells = on("invoicing") && on("inventory");
   const [trade, guss, products, dishes, units, vehicles, sold, staff, payments, etims] = await Promise.all([
     api.get<{ trade?: string }>("/orgs/trade").then((t) => !!t.trade && t.trade !== "other", () => true),
-    api.get<{ connected: boolean; linked?: boolean }>("/guss/status").catch(() => null),
+    api.get<{ connected: boolean; linked?: boolean; shared_available?: boolean }>("/guss/status").catch(() => null),
     on("inventory") ? any("/api/inventory/products?limit=1") : false,
     on("hospitality") ? any("/api/hospitality/menu") : false,
     on("properties") ? any("/api/properties/units") : false,
@@ -101,6 +101,8 @@ export async function loadSteps(me: MyPermissions | null, currency: string): Pro
   steps.push(
     guss?.connected
       ? { key: "guss", title: "Connect Guss on Telegram", why: "Record sales, stock and expenses by chat or voice, and get your money report on your phone.", action: "Link my Telegram", to: "/apps?item=guss", done: !!guss.linked }
+      : guss?.shared_available
+      ? { key: "guss", title: "Turn on Guss on Telegram", why: "Your shop assistant on Telegram, included with Friday Cloud: sales by chat or voice, stock and a money report on your phone. Nothing to set up.", action: "Turn on Guss", to: "/apps?item=guss", done: false }
       : { key: "guss", title: "Add Guss on Telegram", why: "Your shop assistant on Telegram: sales by chat or voice, stock and a money report on your phone. Added in Friday Host.", action: "Add Guss", to: `${HOST}/app/guss`, external: true, done: false },
   );
   return steps;

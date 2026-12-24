@@ -3,6 +3,7 @@ import { TillSheet } from "./TillSheet";
 import { useAuth } from "../../lib/auth";
 import { ApiError } from "../../lib/api";
 import { qrShape, type QrShape } from "../../lib/qr";
+import { QrCode } from "../../ui/QrCode";
 import {
   clearPosPin,
   forgetThisTill,
@@ -304,19 +305,7 @@ function ManagerPanel() {
                     It works once, for 15 minutes, and links their Telegram to Guss as this cashier.
                   </p>
                   {telegram.qr ? (
-                    // Dark on white in either theme: phone cameras need the contrast.
-                    <svg
-                      role="img"
-                      aria-label={`QR code: Telegram link for ${p.name || "the cashier"}`}
-                      width={220}
-                      height={220}
-                      viewBox={`-4 -4 ${telegram.qr.size + 8} ${telegram.qr.size + 8}`}
-                      shapeRendering="crispEdges"
-                      style={{ display: "block", background: "#fff", borderRadius: 8, margin: "8px 0" }}
-                    >
-                      <rect x={-4} y={-4} width={telegram.qr.size + 8} height={telegram.qr.size + 8} fill="#fff" />
-                      <path d={telegram.qr.d} fill="#000" />
-                    </svg>
+                    <QrCode qr={telegram.qr} label={`QR code: Telegram link for ${p.name || "the cashier"}`} />
                   ) : null}
                   <p style={{ wordBreak: "break-all" }}>
                     <a href={telegram.link} target="_blank" rel="noreferrer">

@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { ApiError, api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fetchCatalog, fetchTrade, installApp, saveTrade, uninstallApp, type TradeInfo } from "../lib/catalog";
+import { gussStatus, turnOnSharedGuss } from "../lib/guss";
 import { listIntegrations } from "../lib/integrations";
 import { KERNEL_URL } from "../lib/runtimeConfig";
 import type { AppCatalogEntry } from "../lib/types";
@@ -221,6 +222,9 @@ export function AppsIntegrationsPage() {
   const [params, setParams] = useSearchParams();
   const [apps, setApps] = useState<AppCatalogEntry[] | null>(null);
   const [connected, setConnected] = useState<Set<string>>(new Set());
+  // Friday Cloud: Friday Host's shared Guss (null: this Friday has none).
+  const [sharedGuss, setSharedGuss] = useState<{ on: boolean } | null>(null);
+  const [sharedErr, setSharedErr] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [query, setQuery] = useState("");
@@ -247,6 +251,10 @@ export function AppsIntegrationsPage() {
         setConnected(on);
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load integrations"));
+    // Its own call: an older kernel mustn't hide the integrations.
+    gussStatus()
+      .then((s) => setSharedGuss(s.shared_available ? { on: !!s.shared } : null))
+      .catch(() => setSharedGuss(null));
   }
   useEffect(load, []);
 
@@ -262,12 +270,12 @@ export function AppsIntegrationsPage() {
           key: p.key,
           label: p.label,
           group: p.group,
-          enabled: connected.has(p.key),
+          enabled: connected.has(p.key) || (p.key === "guss" && !!sharedGuss?.on),
           provider: p,
         }),
       ),
     ],
-    [apps, connected],
+    [apps, connected, sharedGuss],
   );
 
   function go(next: Record<string, string | null>) {
@@ -450,6 +458,30 @@ export function AppsIntegrationsPage() {
                 ) : null}
                 {current.provider.etims ? (
                   <EtimsSection canEdit={canManage} digitaxOnly />
+                ) : current.key === "guss" && sharedGuss && !connected.has("guss") ? (
+                  sharedGuss.on ? (
+                    <p style={{ margin: 0 }}>Guss comes with Friday Cloud: nothing to set up. Link your Telegram below.</p>
+                  ) : (
+                    <div>
+                      <p style={{ margin: "0 0 8px" }}>
+                        Guss comes with Friday Cloud: no bot to make and nothing to pay. Turn it on, then link your Telegram.
+                      </p>
+                      {sharedErr ? <div className="error-banner" role="alert" style={{ marginBottom: 8 }}>{sharedErr}</div> : null}
+                      <Button
+                        variant="primary"
+                        onClick={() =>
+                          turnOnSharedGuss()
+                            .then(() => {
+                              setSharedErr("");
+                              load();
+                            })
+                            .catch((err) => setSharedErr(err instanceof ApiError ? err.message : "Could not turn on Guss"))
+                        }
+                      >
+                        Turn on Guss
+                      </Button>
+                    </div>
+                  )
                 ) : (
                   <ProviderEditor
                     key={current.key}
