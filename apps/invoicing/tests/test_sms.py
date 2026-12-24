@@ -296,6 +296,21 @@ async def test_a_sent_invoice_is_texted_with_its_pay_link_and_reports_come_back(
     assert report.status_code == 200
 
 
+async def test_rent_due_today_is_texted_to_the_tenant_once(client, principal, kernel_auth_header, texts):
+    c = (await client.post("/customers", json={"name": "Wanjiru", "phone": "0712 345 678"})).json()
+    inv = (await client.post("/invoices", json={"customer_id": c["id"], "currency": "KES", "lines": [{"description": "Rent", "quantity": 1, "unit_price_cents": 2_500_000}]})).json()
+    await client.patch(f"/invoices/{inv['id']}/status", json={"status": "sent"})
+    hook = "/internal/webhooks/rent-billed"
+    for n in range(2):  # the same bill told twice (a resent event, a second event): one text
+        event = {"id": f"evt-rent-{n}", "org_id": principal.org_id, "payload": {"invoice_id": inv["id"]}}
+        assert (await client.post(hook, json=event, headers=kernel_auth_header)).status_code == 204
+    assert texts == [("+254712345678", "Duka: rent due today for KES 25,000.00.")]
+
+    texts.state["config"] = {}  # no SMS connected: nothing, and no error
+    event = {"id": "evt-rent-x", "org_id": principal.org_id, "payload": {"invoice_id": inv["id"]}}
+    assert (await client.post(hook, json=event, headers=kernel_auth_header)).status_code == 204
+
+
 async def test_till_receipt_by_text(client, texts, monkeypatch):
     async def no_vat(org_id):
         return {"vat_registered": False}
