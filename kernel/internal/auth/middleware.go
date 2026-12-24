@@ -61,6 +61,11 @@ func RequireAuth(issuer *Issuer) func(http.Handler) http.Handler {
 // till itself needs: who is signed in, the org's settings (currency,
 // receipt details), and resuming an idle till with the same PIN.
 func posKernelRoute(via string, r *http.Request) bool {
+	// Guss, as the person it acts for: what that person may do (its buttons
+	// follow it) and who's in the business ("assign WB-12 to Otieno"). Reads only.
+	if via == "guss" {
+		return r.Method == http.MethodGet && (r.URL.Path == "/orgs/me/permissions" || r.URL.Path == "/orgs/members")
+	}
 	if via != PosVia {
 		return false
 	}
