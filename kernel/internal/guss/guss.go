@@ -36,6 +36,9 @@ type Handlers struct {
 	Client *http.Client
 	// WebURL is Friday's web address, for step-up links.
 	WebURL string
+	// SessionOnly: every Telegram link lasts only as long as the Friday
+	// sign-in that made it (the public demo Friday). Others can ask for it.
+	SessionOnly bool
 }
 
 type config struct {

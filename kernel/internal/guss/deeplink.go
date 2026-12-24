@@ -1,6 +1,7 @@
 package guss
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -57,6 +58,14 @@ func (h *Handlers) WebLinkCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "sign in to Friday yourself to link your Telegram")
 		return
 	}
+	var req struct {
+		SessionOnly bool `json:"session_only"`
+	}
+	json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req)
+	sid, ok := h.linkSid(w, c, req.SessionOnly)
+	if !ok {
+		return
+	}
 	var bot string
 	h.Pool.QueryRow(r.Context(), `SELECT bot_username FROM core.guss_service WHERE org_id = $1`, c.OrgID).Scan(&bot)
 	if bot == "" {
@@ -70,8 +79,8 @@ func (h *Handlers) WebLinkCode(w http.ResponseWriter, r *http.Request) {
 	}
 	code := base64.RawURLEncoding.EncodeToString(b)
 	if _, err := h.Pool.Exec(r.Context(),
-		`INSERT INTO core.guss_web_codes (code_hash, org_id, user_id, expires_at) VALUES ($1, $2, $3::uuid, now() + $4::interval)`,
-		sha("web:"+code), c.OrgID, c.Subject, "15 minutes"); err != nil {
+		`INSERT INTO core.guss_web_codes (code_hash, org_id, user_id, expires_at, sid) VALUES ($1, $2, $3::uuid, now() + $4::interval, $5)`,
+		sha("web:"+code), c.OrgID, c.Subject, "15 minutes", sid); err != nil {
 		writeError(w, http.StatusInternalServerError, "couldn't save the code")
 		return
 	}
@@ -98,10 +107,10 @@ func (h *Handlers) Redeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `send {"code": "...", "telegram_id": 123, "name": "..."}`)
 		return
 	}
-	var userID string
+	var userID, sid string
 	err := h.Pool.QueryRow(r.Context(),
-		`DELETE FROM core.guss_web_codes WHERE code_hash = $1 AND org_id = $2 AND expires_at > now() RETURNING user_id::text`,
-		sha("web:"+body.Code), org).Scan(&userID)
+		`DELETE FROM core.guss_web_codes WHERE code_hash = $1 AND org_id = $2 AND expires_at > now() RETURNING user_id::text, sid`,
+		sha("web:"+body.Code), org).Scan(&userID, &sid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		log.Printf("guss redeem: no open web code for org %s", org)
 		writeError(w, http.StatusNotFound, "that link has expired or was used; press Link my Telegram in Friday again")
@@ -112,9 +121,9 @@ func (h *Handlers) Redeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := h.Pool.Exec(r.Context(),
-		`INSERT INTO core.guss_links (org_id, telegram_id, telegram_name, user_id) VALUES ($1, $2, $3, $4::uuid)
-		 ON CONFLICT (org_id, telegram_id) DO UPDATE SET user_id = EXCLUDED.user_id, telegram_name = EXCLUDED.telegram_name`,
-		org, body.TelegramID, body.Name, userID); err != nil {
+		`INSERT INTO core.guss_links (org_id, telegram_id, telegram_name, user_id, sid) VALUES ($1, $2, $3, $4::uuid, $5)
+		 ON CONFLICT (org_id, telegram_id) DO UPDATE SET user_id = EXCLUDED.user_id, telegram_name = EXCLUDED.telegram_name, sid = EXCLUDED.sid`,
+		org, body.TelegramID, body.Name, userID, sid); err != nil {
 		writeError(w, http.StatusInternalServerError, "couldn't save the link")
 		return
 	}
@@ -123,4 +132,31 @@ func (h *Handlers) Redeem(w http.ResponseWriter, r *http.Request) {
 		org, userID).Scan(&email, &role)
 	log.Printf("guss linked by web code: org %s, telegram %d, user %s", org, body.TelegramID, userID)
 	writeJSON(w, http.StatusOK, map[string]any{"email": email, "role": role, "guss_role": GussRole(role)})
+}
+
+// linkSid is the session a new link is tied to: "" for a lasting link, or
+// the sign-in's own when asked for (or on the demo Friday). It has answered
+// when ok is false.
+func (h *Handlers) linkSid(w http.ResponseWriter, c *auth.Claims, asked bool) (string, bool) {
+	if !asked && !h.SessionOnly {
+		return "", true
+	}
+	if c.Sid == "" {
+		writeError(w, http.StatusConflict, "sign out and in again to link Telegram for this sign-in only")
+		return "", false
+	}
+	return c.Sid, true
+}
+
+// sessionIdle: a sign-in not used for this long has expired (the session
+// TTL in cmd/kernel); a session-only link ends with it.
+const sessionIdle = 24 * time.Hour
+
+// sessionLive reads (never refreshes: Guss mustn't keep a web sign-in
+// alive) whether sid is still a live sign-in of userID.
+func (h *Handlers) sessionLive(ctx context.Context, sid, userID string) bool {
+	var live bool
+	err := h.Pool.QueryRow(ctx, `SELECT revoked_at IS NULL AND last_seen_at > now() - make_interval(secs => $3)
+		FROM core.sessions WHERE id::text = $1 AND user_id::text = $2`, sid, userID, sessionIdle.Seconds()).Scan(&live)
+	return err == nil && live
 }

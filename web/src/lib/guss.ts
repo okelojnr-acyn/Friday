@@ -32,10 +32,12 @@ export const getGussAccess = () => api.get<GussAccess>("/guss/access");
 export const setGussAccess = (access: Record<string, GussAccessLevel>) =>
   api.put<{ access: Record<string, GussAccessLevel> }>("/guss/access", { access });
 export const newGussServiceKey = () => api.post<{ key: string }>("/guss/service-key");
-export const linkGussTelegram = (code: string) =>
-  api.post<{ telegram_id: number; telegram_name: string }>("/guss/link", { code });
+/** sessionOnly: the link ends when this sign-in does (log out, signed out, expired). */
+export const linkGussTelegram = (code: string, sessionOnly = false) =>
+  api.post<{ telegram_id: number; telegram_name: string }>("/guss/link", { code, session_only: sessionOnly });
 /** One tap: a Telegram link that opens Guss and links this account. */
-export const gussWebLink = () => api.post<{ link: string; bot: string }>("/guss/link-code");
+export const gussWebLink = (sessionOnly = false) =>
+  api.post<{ link: string; bot: string }>("/guss/link-code", { session_only: sessionOnly });
 export const unlinkGussTelegram = (telegramId: number) => api.del<void>(`/guss/links/${telegramId}`);
 
 export interface GussVoidRequest {
