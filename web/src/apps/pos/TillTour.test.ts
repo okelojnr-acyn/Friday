@@ -19,6 +19,13 @@ describe("placeBubble", () => {
     expect(placeBubble({ left: 440, top: 60, width: 870, height: 610 }, view, bubble)).toEqual({ left: 128, top: 60 });
   });
 
+  it("goes beside the order column's controls, not over the Total", () => {
+    // The numpad (bottom-left): beside it on the right, bottom-aligned.
+    expect(placeBubble({ left: 12, top: 352, width: 415, height: 200 }, view, bubble, 12, "side")).toEqual({ left: 439, top: 412 });
+    // No room on the right: the usual rules.
+    expect(placeBubble({ left: 1000, top: 352, width: 300, height: 200 }, view, bubble, 12, "side")).toEqual({ left: 998, top: 200 });
+  });
+
   it("docks to the bottom edge on a phone", () => {
     expect(placeBubble({ left: 10, top: 10, width: 100, height: 40 }, { width: 400, height: 800 }, bubble)).toBeNull();
   });

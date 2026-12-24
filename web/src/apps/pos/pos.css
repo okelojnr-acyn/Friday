@@ -316,9 +316,16 @@
 }
 
 /* Shelf */
+/* A column: the categories (and a restaurant's Menu | Shop items switch)
+   take what they need, the grid the rest. As grid rows, a third child took
+   the stretchy row and pushed the dishes to the bottom (seen live 2026-12-24). */
 .till-shelf {
-  display: grid;
-  grid-template-rows: auto 1fr;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.till-shelf > .till-grid {
+  flex: 1;
   min-height: 0;
 }
 .till-cats {
@@ -1162,6 +1169,10 @@
 .till-crypto-address { font-family: var(--font-mono, monospace); font-size: 13px; }
 
 /* A Hospitality bill being paid (a table or a guest's stay). */
+/* A bill's note gets its own row, so the order's lines keep the stretchy one. */
+.till-order:has(> .till-notice-inline) {
+  grid-template-rows: auto minmax(150px, 1fr) auto auto auto auto auto;
+}
 .till-notice-inline {
   display: flex;
   flex-wrap: wrap;
@@ -1241,6 +1252,7 @@
   gap: 6px;
 }
 .till-tour-actions button {
+  white-space: nowrap;
   height: 36px;
   padding: 0 14px;
   border-radius: 10px;

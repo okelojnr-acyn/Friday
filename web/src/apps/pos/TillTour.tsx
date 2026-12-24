@@ -8,6 +8,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 export interface TourStep {
   /** The control it points at (CSS selector); a step whose control isn't on screen is skipped. */
   sel: string;
+  /** "side": beside the control first (the order column: above it is the Total). */
+  prefer?: "side";
   title: string;
   text: string;
 }
@@ -16,8 +18,8 @@ export const TILL_STEPS: TourStep[] = [
   { sel: ".till-modes", title: "Menu or shop", text: "Sell dishes from the menu here; switch to Shop items for things sold as they are." },
   { sel: ".till-search", title: "Find or scan", text: "Type a name, or scan a barcode with the scanner or camera. Press / to jump here." },
   { sel: ".till-shelf .till-grid", title: "Tap to add", text: "Tap an item to put it on the order. Tap again for one more." },
-  { sel: ".till-numpad", title: "Change a line", text: "Tap a line on the order, then set its quantity, price or discount here." },
-  { sel: ".till-pay", title: "Take payment", text: "Cash, M-Pesa, card or a mix. The receipt prints or goes by SMS." },
+  { sel: ".till-numpad", prefer: "side", title: "Change a line", text: "Tap a line on the order, then set its quantity, price or discount here." },
+  { sel: ".till-pay", prefer: "side", title: "Take payment", text: "Cash, M-Pesa, card or a mix. The receipt prints or goes by SMS." },
   { sel: "[data-tour='sync']", title: "Works offline", text: "No internet? Keep selling. Sales wait here and send themselves; Synced means Friday has them." },
   { sel: ".till-user", title: "Your till menu", text: "Printer, cash drawer, PINs, switching cashier and closing the register. This tour is here too." },
 ];
@@ -43,10 +45,14 @@ export function placeBubble(
   view: { width: number; height: number },
   bubble: { width: number; height: number },
   gap = 12,
+  prefer?: "side",
 ): Box | null {
   if (view.width < 640) return null;
   const clampX = (x: number) => Math.max(gap, Math.min(x, view.width - bubble.width - gap));
   const clampY = (y: number) => Math.max(gap, Math.min(y, view.height - bubble.height - gap));
+  // Beside it, bottom-aligned with it, when asked and there's room on the right.
+  if (prefer === "side" && target.left + target.width + gap + bubble.width + gap <= view.width)
+    return { left: target.left + target.width + gap, top: clampY(target.top + target.height - bubble.height) };
   const centreX = target.left + target.width / 2 - bubble.width / 2;
   const below = target.top + target.height + gap;
   if (below + bubble.height + gap <= view.height) return { left: clampX(centreX), top: below };
@@ -109,7 +115,7 @@ export function TillTour({ who }: { who: string }) {
       const r = el?.getBoundingClientRect() ?? null;
       setRect(r);
       const b = bubble.current?.getBoundingClientRect();
-      setPos(r && b ? placeBubble(r, { width: window.innerWidth, height: window.innerHeight }, { width: b.width, height: b.height }) : null);
+      setPos(r && b ? placeBubble(r, { width: window.innerWidth, height: window.innerHeight }, { width: b.width, height: b.height }, 12, step.prefer) : null);
       frame = requestAnimationFrame(measure);
     };
     measure();
