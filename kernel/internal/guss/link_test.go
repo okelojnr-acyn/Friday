@@ -25,15 +25,20 @@ func TestParseServiceKey(t *testing.T) {
 }
 
 func TestValidAccess(t *testing.T) {
-	installed := []string{"inventory", "invoicing"}
-	if err := ValidAccess(map[string]string{"inventory": "write", "invoicing": "none"}, installed); err != nil {
+	apps := []string{"inventory", "invoicing", "projects"}
+	if err := ValidAccess(map[string]string{"inventory": "write", "invoicing": "none"}, apps); err != nil {
 		t.Errorf("valid matrix refused: %v", err)
 	}
-	if err := ValidAccess(map[string]string{"inventory": "admin"}, installed); err == nil {
+	if err := ValidAccess(map[string]string{"inventory": "admin"}, apps); err == nil {
 		t.Error("unknown level accepted")
 	}
-	if err := ValidAccess(map[string]string{"accounting": "read"}, installed); err == nil {
-		t.Error("app that isn't installed accepted")
+	if err := ValidAccess(map[string]string{"casino": "read"}, apps); err == nil {
+		t.Error("a name that isn't a Friday app accepted")
+	}
+	// Owner, 2026-12-24: "projects isn't an installed app" blocked allowing
+	// Hospitality. An app that's off keeps its saved choice and never blocks.
+	if err := ValidAccess(map[string]string{"projects": "read", "inventory": "write"}, apps); err != nil {
+		t.Errorf("a turned-off app's saved choice blocked the save: %v", err)
 	}
 }
 

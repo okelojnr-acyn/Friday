@@ -68,9 +68,13 @@ func parseServiceKey(key string) (orgID, secret string, ok bool) {
 
 // ValidAccess checks an access matrix: known levels only, app names in
 // the org's installed apps.
-func ValidAccess(access map[string]string, installed []string) error {
+// ValidAccess checks Guss's per-app access. `apps` is every Friday app,
+// installed or not: the list keeps the owner's choice for an app that's off
+// now (it applies again if the app comes back), so one stale entry ("projects",
+// after a business type turned it off) never blocks saving the rest.
+func ValidAccess(access map[string]string, apps []string) error {
 	known := map[string]bool{}
-	for _, a := range installed {
+	for _, a := range apps {
 		known[a] = true
 	}
 	for app, level := range access {
@@ -78,7 +82,7 @@ func ValidAccess(access map[string]string, installed []string) error {
 			return fmt.Errorf("%s: access must be none, read or write", app)
 		}
 		if !known[app] {
-			return fmt.Errorf("%s isn't an installed app", app)
+			return fmt.Errorf("%s isn't a Friday app", app)
 		}
 	}
 	return nil
@@ -99,6 +103,24 @@ func GussRole(fridayRole string) string {
 	default:
 		return ""
 	}
+}
+
+// fridayApps is every app Friday has (core.apps, seeded from the registry).
+func (h *Handlers) fridayApps(ctx context.Context) ([]string, error) {
+	rows, err := h.Pool.Query(ctx, `SELECT name FROM core.apps ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var apps []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, err
+		}
+		apps = append(apps, a)
+	}
+	return apps, rows.Err()
 }
 
 func (h *Handlers) installedApps(ctx context.Context, orgID string) ([]string, error) {
@@ -217,7 +239,7 @@ func (h *Handlers) SetAccess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `send {"access": {"<app>": "none|read|write"}}`)
 		return
 	}
-	apps, err := h.installedApps(r.Context(), c.OrgID)
+	apps, err := h.fridayApps(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "couldn't load apps")
 		return
