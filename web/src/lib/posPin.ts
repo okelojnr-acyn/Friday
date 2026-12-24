@@ -120,6 +120,11 @@ export const addPosCashier = (fullName: string, pin: string) =>
   api.post<{ user_id: string; full_name: string }>("/pos/cashiers", { full_name: fullName, pin });
 /** True for an account made by addPosCashier (kernel auth.TillOnlyDomain). */
 export const isTillOnly = (email?: string | null) => !!email && email.trim().toLowerCase().endsWith("@cashier.invalid");
+/** A one-time Telegram link (15 minutes) that connects a till-only cashier
+ * to Guss: they have no email to sign in and link it themselves. Needs a
+ * kernel with POST /guss/link-code/{user_id}. */
+export const cashierTelegramLink = (userId: string) =>
+  api.post<{ link: string; bot: string; expires_in: number }>(`/guss/link-code/${userId}`);
 export const unlockPosPin = (userId: string) => api.post<void>(`/pos/pins/${userId}/unlock`);
 export const clearPosPin = (userId: string) => api.del<void>(`/pos/pins/${userId}`);
 export const listPosPinEvents = () => api.get<PosPinEvent[]>("/pos/pin-events");

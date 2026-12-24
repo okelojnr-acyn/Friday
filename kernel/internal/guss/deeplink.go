@@ -66,8 +66,14 @@ func (h *Handlers) WebLinkCode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	h.writeWebLink(w, r, c.OrgID, c.Subject, sid)
+}
+
+// writeWebLink answers with a one-time t.me link (15 minutes) that ties
+// whoever opens it in Telegram to `userID`, once (Redeem).
+func (h *Handlers) writeWebLink(w http.ResponseWriter, r *http.Request, orgID, userID, sid string) {
 	var bot string
-	h.Pool.QueryRow(r.Context(), `SELECT bot_username FROM core.guss_service WHERE org_id = $1`, c.OrgID).Scan(&bot)
+	h.Pool.QueryRow(r.Context(), `SELECT bot_username FROM core.guss_service WHERE org_id = $1`, orgID).Scan(&bot)
 	if bot == "" {
 		writeError(w, http.StatusConflict, "Guss hasn't told Friday its Telegram bot yet; update Guss, or send /link to it")
 		return
@@ -80,14 +86,45 @@ func (h *Handlers) WebLinkCode(w http.ResponseWriter, r *http.Request) {
 	code := base64.RawURLEncoding.EncodeToString(b)
 	if _, err := h.Pool.Exec(r.Context(),
 		`INSERT INTO core.guss_web_codes (code_hash, org_id, user_id, expires_at, sid) VALUES ($1, $2, $3::uuid, now() + $4::interval, $5)`,
-		sha("web:"+code), c.OrgID, c.Subject, "15 minutes", sid); err != nil {
+		sha("web:"+code), orgID, userID, "15 minutes", sid); err != nil {
 		writeError(w, http.StatusInternalServerError, "couldn't save the code")
 		return
 	}
-	log.Printf("guss web link code issued: org %s, user %s", c.OrgID, c.Subject)
+	log.Printf("guss web link code issued: org %s, user %s", orgID, userID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"link": "https://t.me/" + bot + "?start=link-" + code, "bot": bot, "expires_in": int(webCodeTTL.Seconds()),
 	})
+}
+
+// CashierLinkCode (POST /guss/link-code/{user_id}): an owner or admin makes
+// the one-time Telegram link for a till-only cashier, who has no email and
+// so can't sign in to Friday to press Link my Telegram. Only for till-only
+// cashiers of this business: nobody can tie a Telegram to an account that
+// has an email (or more than the member role) this way.
+func (h *Handlers) CashierLinkCode(w http.ResponseWriter, r *http.Request) {
+	c, ok := auth.FromContext(r.Context())
+	if !ok || c.Via != "" || (c.Role != "owner" && c.Role != "admin") {
+		writeError(w, http.StatusForbidden, "only an owner or admin, signed in themselves, can link a cashier's Telegram")
+		return
+	}
+	target := r.PathValue("user_id")
+	var email, role string
+	err := h.Pool.QueryRow(r.Context(), `SELECT u.email, m.role FROM core.memberships m JOIN core.users u ON u.id = m.user_id
+		WHERE m.org_id = $1 AND u.id::text = $2`, c.OrgID, target).Scan(&email, &role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "no such person in this business")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "couldn't look the person up")
+		return
+	}
+	if !auth.IsTillOnly(email) || role != "member" {
+		writeError(w, http.StatusConflict, "only a cashier added without an email is linked this way; anyone else presses Link my Telegram in Friday themselves")
+		return
+	}
+	log.Printf("guss cashier link: org %s, by %s, for %s", c.OrgID, c.Subject, target)
+	h.writeWebLink(w, r, c.OrgID, target, "")
 }
 
 // Redeem (POST /guss/svc/redeem): {"code", "telegram_id", "name"} from

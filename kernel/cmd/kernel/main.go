@@ -388,6 +388,7 @@ func main() {
 	mux.HandleFunc("GET /auth/step-up", authHandlers.StepUpInfo)
 	mux.HandleFunc("POST /auth/step-up/verify", authHandlers.StepUpVerify)
 	mux.Handle("POST /guss/link-code", requireAuth(http.HandlerFunc(gussHandlers.WebLinkCode)))
+	mux.Handle("POST /guss/link-code/{user_id}", requireAuth(http.HandlerFunc(gussHandlers.CashierLinkCode)))
 	mux.Handle("POST /guss/chat", requireAuth(http.HandlerFunc(gussHandlers.Chat)))
 	mux.Handle("GET /guss/report", requireAuth(http.HandlerFunc(gussHandlers.Report)))
 	mux.Handle("GET /guss/voids", requireAuth(http.HandlerFunc(gussHandlers.Voids)))
