@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { TillSheet } from "./TillSheet";
 import { useAuth } from "../../lib/auth";
 import { ApiError } from "../../lib/api";
@@ -111,6 +111,7 @@ function PinInput({ onSubmit, label }: { onSubmit: (pin: string) => Promise<void
 
   const field = (v: string, set: (s: string) => void, ph: string) => (
     <input
+      aria-label={ph === "Again" ? "Type the PIN again" : "PIN, 6 digits"}
       className="till-pin-input"
       type="password"
       inputMode="numeric"
@@ -159,6 +160,11 @@ function ManagerPanel() {
   const [telegram, setTelegram] = useState<{ userId: string; link: string; qr: QrShape | null } | null>(null);
   const [trusted, setTrusted] = useState(!!posDeviceToken());
   const thisId = posDeviceId();
+  // The banner sits at the top of a long sheet: bring each new error into view.
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [error]);
 
   const load = useCallback(async () => {
     try {
@@ -186,7 +192,11 @@ function ManagerPanel() {
 
   return (
     <>
-      {error ? <div className="error-banner">{error}</div> : null}
+      {error ? (
+        <div className="error-banner" role="alert" ref={errorRef}>
+          {error}
+        </div>
+      ) : null}
       <section className="till-pin-section">
         <h3>This till</h3>
         {trusted ? (
@@ -259,7 +269,7 @@ function ManagerPanel() {
                 </button>
                 {p.has_pin ? (
                   <button type="button" className="till-chip glass" onClick={act(() => clearPosPin(p.user_id))}>
-                    Remove
+                    Remove PIN
                   </button>
                 ) : null}
                 {isTillOnly(p.email) ? (
@@ -275,6 +285,9 @@ function ManagerPanel() {
                         // A kernel from before cashier links: say so plainly.
                         if (err instanceof ApiError && err.status === 404 && !err.message.includes("person")) {
                           throw new Error("Update Friday (Friday Host, Update) to link a cashier's Telegram.");
+                        }
+                        if (err instanceof ApiError && err.status === 409 && err.message.includes("bot")) {
+                          throw new Error("Guss isn't connected to this business yet. Set Guss up in Friday Host first, then link the cashier.");
                         }
                         throw err;
                       }

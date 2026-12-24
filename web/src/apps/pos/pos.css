@@ -324,8 +324,14 @@
 .till-cats {
   display: flex;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 12px 40px 12px 16px;
   overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+}
+.till-cats::-webkit-scrollbar {
+  display: none;
 }
 .till-cat {
   flex: none;
@@ -425,9 +431,12 @@
 }
 .till-tile-meta {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 6px;
+  column-gap: 6px;
+  row-gap: 0;
+  min-width: 0;
 }
 .till-tile-price {
   font-size: 15px;
