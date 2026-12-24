@@ -131,6 +131,12 @@ class ParcelCreate(BaseModel):
     destination: str = ""
 
 
+class ParcelAssign(BaseModel):
+    user_id: str = Field(min_length=1, max_length=64)
+    email: str = Field(min_length=3, max_length=200)
+    name: str = Field(default="", max_length=120)
+
+
 class ParcelUpdate(BaseModel):
     description: str | None = None
     recipient_name: str | None = None

@@ -83,3 +83,24 @@ async def test_proof_of_delivery_photo_and_receiver(client, as_principal, princi
     q = (await client.post("/parcels/scan", json={"code": "WB-10", "action": "in"})).json()
     r = await client.patch(f"/parcels/{q['id']}", json={"received_by": "Guard at gate B"})
     assert r.status_code == 200 and r.json()["received_by"] == "Guard at gate B" and r.json()["proof_sha"] == ""
+async def test_a_dispatcher_assigns_a_parcel_to_a_driver(client, as_principal, principal):
+    driver = replace(principal, user_id="u-juma", email="juma@x.test", role="member", perms=("logistics",), locs=(L1,))
+    as_principal(principal)
+    p = (await client.post("/parcels/scan", json={"code": "WB-20", "action": "in"})).json()
+
+    # A driver can't hand parcels around.
+    as_principal(driver)
+    assert (await client.post(f"/parcels/{p['id']}/assign", json={"user_id": "u-x", "email": "x@x.test"})).status_code in (403, 404)
+
+    as_principal(principal)
+    r = await client.post(f"/parcels/{p['id']}/assign", json={"user_id": "u-juma", "email": "Juma@x.test", "name": "Juma"})
+    assert r.status_code == 200 and r.json()["holder_email"] == "juma@x.test" and r.json()["status"] == "out_for_delivery"
+    history = (await client.get(f"/parcels/{p['id']}/events")).json()
+    assert history[-1]["status"] == "assigned"
+
+    # It's now on the driver's list, and he can mark it delivered.
+    as_principal(driver)
+    assert [x["tracking_code"] for x in (await client.get("/parcels")).json()] == ["WB-20"]
+    assert (await client.post("/parcels/scan", json={"code": "WB-20", "action": "delivered"})).json()["status"] == "delivered"
+    as_principal(principal)
+    assert (await client.post(f"/parcels/{p['id']}/assign", json={"user_id": "u-juma", "email": "juma@x.test"})).status_code == 409
