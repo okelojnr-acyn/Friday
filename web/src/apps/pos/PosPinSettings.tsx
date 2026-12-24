@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { TillSheet } from "./TillSheet";
 import { useAuth } from "../../lib/auth";
+import { ApiError } from "../../lib/api";
 import {
   clearPosPin,
   forgetThisTill,
@@ -14,6 +15,7 @@ import {
   setMyPosPin,
   setPosPinFor,
   addPosCashier,
+  cashierTelegramLink,
   isTillOnly,
   trustThisTill,
   unlockPosPin,
@@ -153,6 +155,7 @@ function ManagerPanel() {
   const [error, setError] = useState<string | null>(null);
   const [tillName, setTillName] = useState("Till");
   const [settingFor, setSettingFor] = useState<string | null>(null);
+  const [telegram, setTelegram] = useState<{ userId: string; link: string } | null>(null);
   const [trusted, setTrusted] = useState(!!posDeviceToken());
   const thisId = posDeviceId();
 
@@ -258,7 +261,61 @@ function ManagerPanel() {
                     Remove
                   </button>
                 ) : null}
+                {isTillOnly(p.email) ? (
+                  <button
+                    type="button"
+                    className="till-chip glass"
+                    onClick={act(async () => {
+                      try {
+                        const { link } = await cashierTelegramLink(p.user_id);
+                        setTelegram({ userId: p.user_id, link });
+                      } catch (err) {
+                        // A kernel from before cashier links: say so plainly.
+                        if (err instanceof ApiError && err.status === 404 && !err.message.includes("person")) {
+                          throw new Error("Update Friday (Friday Host, Update) to link a cashier's Telegram.");
+                        }
+                        throw err;
+                      }
+                    })}
+                  >
+                    Link Telegram
+                  </button>
+                ) : null}
               </span>
+              {telegram?.userId === p.user_id ? (
+                <div style={{ flexBasis: "100%" }} className="till-text">
+                  <p>
+                    Send this to {p.name || "the cashier"} and have them open it on their phone in Telegram. It works once,
+                    for 15 minutes, and links their Telegram to Guss as this cashier.
+                  </p>
+                  <p style={{ wordBreak: "break-all" }}>
+                    <a href={telegram.link} target="_blank" rel="noreferrer">
+                      {telegram.link}
+                    </a>
+                  </p>
+                  <span style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="till-chip glass"
+                      onClick={() => navigator.clipboard?.writeText(telegram.link).catch(() => undefined)}
+                    >
+                      Copy link
+                    </button>
+                    {typeof navigator.share === "function" ? (
+                      <button
+                        type="button"
+                        className="till-chip glass"
+                        onClick={() => navigator.share({ title: "Guss", url: telegram.link }).catch(() => undefined)}
+                      >
+                        Share
+                      </button>
+                    ) : null}
+                    <button type="button" className="till-chip glass" onClick={() => setTelegram(null)}>
+                      Done
+                    </button>
+                  </span>
+                </div>
+              ) : null}
               {settingFor === p.user_id ? (
                 <div style={{ flexBasis: "100%" }}>
                   <PinInput
