@@ -69,7 +69,7 @@ async def test_restock_reads_sales_and_supplier_lead_time(client, principal):
     )
     async with make_engine().begin() as conn:
         await conn.execute(text("SELECT set_config('app.current_org_id', :o, true)"), {"o": str(org)})
-        for day in range(28):  # flour: 4 a day; candles: 1 a week
+        for day in range(28):  # flour: 4 a day; candles: 1 a week (any hour: days roll back from now)
             at = now - timedelta(days=day, hours=1)
             await conn.execute(text(move), {"id": uuid.uuid4(), "org": org, "p": uuid.UUID(fast["id"]), "q": -4, "ref": f"F{day}", "at": at})
             if day % 7 == 0:
@@ -133,3 +133,22 @@ async def test_variance_shows_waste_and_what_counts_found_missing(client, kernel
     assert Decimal(str(r["sold"])) == D("2.5") and Decimal(str(r["wasted"])) == 1 and Decimal(str(r["count_gap"])) == D("-0.5")
     assert (r["wasted_value_cents"], r["gap_value_cents"]) == (15000, -7500)
     assert (v["wasted_value_cents"], v["gap_value_cents"]) == (15000, -7500)
+
+
+async def test_restock_days_roll_back_from_now_not_from_midnight(client, principal):
+    """Just after midnight, yesterday's sales still count as the last day
+    (not an empty 'today')."""
+    p = (await client.post("/products", json={"name": "Bread", "price_cents": 6500, "on_hand_qty": 1})).json()
+    org, now, sch = uuid.UUID(principal.org_id), datetime.now(UTC), get_settings().db_schema
+    async with make_engine().begin() as conn:
+        await conn.execute(text("SELECT set_config('app.current_org_id', :o, true)"), {"o": str(org)})
+        for day in range(28):
+            await conn.execute(
+                text(
+                    f'INSERT INTO "{sch}".stock_moves (id, org_id, product_id, product_name, qty_delta, reason, reference, created_at)'
+                    " VALUES (:id, :org, :p, 'x', -2, 'pos_sale', :ref, :at)"
+                ),
+                {"id": uuid.uuid4(), "org": org, "p": uuid.UUID(p["id"]), "ref": f"B{day}", "at": now - timedelta(days=day, minutes=30 + 60 * 23)},
+            )
+    row = next(r for r in (await client.get("/restock")).json() if r["name"] == "Bread")
+    assert Decimal(str(row["daily"])) == 2
