@@ -408,5 +408,6 @@ func (p *People) UpdatePerson(w http.ResponseWriter, r *http.Request) {
 		peopleError(w, http.StatusInternalServerError, "couldn't save")
 		return
 	}
+	AccessChanged(c.OrgID)
 	w.WriteHeader(http.StatusNoContent)
 }
