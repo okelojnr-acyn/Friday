@@ -234,6 +234,7 @@ func (h *Handlers) SetAccess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "couldn't save Guss access")
 		return
 	}
+	go h.AccessChanged(c.OrgID)
 	writeJSON(w, http.StatusOK, map[string]any{"access": body.Access})
 }
 

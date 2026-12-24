@@ -177,6 +177,20 @@ func (a *AppsOn) Forget(orgID string) {
 	a.mu.Lock()
 	delete(a.seen, orgID)
 	a.mu.Unlock()
+	AccessChanged(orgID)
+}
+
+// OnAccessChange is told when what people in a business may do changes:
+// its apps (Forget), someone's role, jobs or membership. Guss keeps each
+// person's buttons and is told to read them again (main wires it to
+// guss.Handlers.AccessChanged), so it never has to poll for them.
+var OnAccessChange func(orgID string)
+
+// AccessChanged calls OnAccessChange, if it's set. Never blocks the request.
+func AccessChanged(orgID string) {
+	if f := OnAccessChange; f != nil {
+		go f(orgID)
+	}
 }
 
 // InstalledApps: the apps a business has on, by name.

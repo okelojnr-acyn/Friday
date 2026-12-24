@@ -166,6 +166,7 @@ func (m *Members) SetRole(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
 	}
+	AccessChanged(claims.OrgID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -215,5 +216,6 @@ func (m *Members) Remove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
 	}
+	AccessChanged(claims.OrgID)
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -125,3 +125,20 @@ func (h *Handlers) Notify(ctx context.Context, orgID, typ string, payload []byte
 	}
 	return nil
 }
+
+// AccessChanged tells the business's Guss that what its people may do
+// changed (an app on or off, a role, a job, Guss's own access): it reads
+// each person's buttons again on their next message instead of polling.
+// Best effort: an older Guss (404) or none connected is fine.
+func (h *Handlers) AccessChanged(orgID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := h.load(ctx, orgID)
+	if err != nil {
+		return // Guss isn't connected here
+	}
+	if _, err := h.callJSON(ctx, c, http.MethodPost, "/api/access-changed", map[string]any{}, nil); err != nil &&
+		!strings.Contains(err.Error(), "404") {
+		log.Printf("guss access-changed for org %s: %v", orgID, err)
+	}
+}

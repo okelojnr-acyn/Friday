@@ -371,6 +371,8 @@ func main() {
 	gussHandlers := &guss.Handlers{Pool: pool, Box: secretsBox, Issuer: issuer, WebURL: corsOrigin,
 		// The demo Friday: someone trying it links Telegram only for that sign-in.
 		SessionOnly: len(authHandlers.Demo) > 0}
+	// Guss's buttons follow apps, roles and jobs: told when they change, never polled.
+	org.OnAccessChange = gussHandlers.AccessChanged
 	mux.Handle("GET /guss/status", requireAuth(http.HandlerFunc(gussHandlers.Status)))
 	mux.Handle("GET /guss/access", requireAuth(http.HandlerFunc(gussHandlers.Access)))
 	mux.Handle("PUT /guss/access", requireAuth(http.HandlerFunc(gussHandlers.SetAccess)))
