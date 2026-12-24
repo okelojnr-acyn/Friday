@@ -173,4 +173,22 @@ func TestCatalogSuggestsByTrade(t *testing.T) {
 	if code, _ := do("owner", "DELETE", "/orgs/apps/nope/install", ""); code != http.StatusNotFound {
 		t.Fatalf("unknown app: %d", code)
 	}
+
+	// The supermarket becomes a restaurant: Hospitality comes on (and only
+	// what was off is named); nothing it had is turned off.
+	pool.Exec(ctx, `DELETE FROM core.app_installs WHERE org_id = $1::uuid AND app_name = 'hospitality'`, org)
+	code, body := do("owner", "PUT", "/orgs/trade", `{"trade":"restaurant","turn_on":true}`)
+	if code != 200 || !bytes.Contains(body, []byte(`"turned_on":["hospitality"]`)) {
+		t.Fatalf("restaurant: %d %s", code, body)
+	}
+	apps = list()
+	if !apps["hospitality"].Installed || !c.On.Reaches(ctx, org, "hospitality") {
+		t.Fatal("hospitality not on for a restaurant")
+	}
+	if apps["fleets"].Installed != true {
+		t.Fatal("turning a trade's apps on turned another one off")
+	}
+	if _, body := do("owner", "PUT", "/orgs/trade", `{"trade":"restaurant","turn_on":true}`); !bytes.Contains(body, []byte(`"turned_on":[]`)) {
+		t.Fatalf("again: %s", body)
+	}
 }

@@ -12,4 +12,7 @@ export interface TradeInfo {
 }
 /** What the business does (an older kernel: null, and nothing is suggested). */
 export const fetchTrade = () => api.cached<TradeInfo>("/orgs/trade", LONG).catch(() => null);
-export const saveTrade = (trade: string) => api.put<void>("/orgs/trade", { trade });
+/** Saves the trade and turns on the apps it uses that are off (never off);
+ * says which. An older kernel ignores turn_on and answers nothing. */
+export const saveTrade = (trade: string) =>
+  api.put<{ trade: string; turned_on: string[] } | undefined>("/orgs/trade", { trade, turn_on: true });
