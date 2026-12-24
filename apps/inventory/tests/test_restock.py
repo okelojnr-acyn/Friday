@@ -183,6 +183,19 @@ async def test_variance_shows_waste_and_what_counts_found_missing(client, kernel
     assert Decimal(str(r["sold"])) == D("2.5") and Decimal(str(r["wasted"])) == 1 and Decimal(str(r["count_gap"])) == D("-0.5")
     assert (r["wasted_value_cents"], r["gap_value_cents"]) == (15000, -7500)
     assert (v["wasted_value_cents"], v["gap_value_cents"]) == (15000, -7500)
+    # No warehouses set up: the losses sit under no store.
+    assert v["by_location"] == [{"location_id": None, "wasted_value_cents": 15000, "gap_value_cents": -7500}]
+
+    # Oil spoiled at the Bamburi store's warehouse: that store's loss.
+    bamburi = str(uuid.uuid4())
+    wh = (await client.post("/warehouses", json={"name": "Bamburi shelf", "location_id": bamburi})).json()
+    body = {"delta": -1, "reason": "write_off", "warehouse_id": wh["id"]}
+    assert (await client.post(f"/products/{oil['id']}/adjust-stock", json=body)).status_code == 200
+    v = (await client.get("/variance?days=7")).json()
+    assert v["by_location"] == [
+        {"location_id": bamburi, "wasted_value_cents": 25000, "gap_value_cents": 0},
+        {"location_id": None, "wasted_value_cents": 15000, "gap_value_cents": -7500},
+    ]
 
 
 async def test_restock_days_roll_back_from_now_not_from_midnight(client, principal):
