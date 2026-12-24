@@ -39,11 +39,14 @@ type Handlers struct {
 	// SessionOnly: every Telegram link lasts only as long as the Friday
 	// sign-in that made it (the public demo Friday). Others can ask for it.
 	SessionOnly bool
+	// Shared is Friday Host's shared Guss (Friday Cloud); nil elsewhere.
+	Shared *Shared
 }
 
 type config struct {
 	URL   string `json:"url"`
 	Token string `json:"token"`
+	Org   string `json:"-"` // set for the shared Guss: the business a call is about
 }
 
 var errNotConnected = errors.New("Guss isn't connected for this organisation")
@@ -63,6 +66,10 @@ func (h *Handlers) load(ctx context.Context, orgID string) (config, error) {
 	err := h.Pool.QueryRow(ctx,
 		`SELECT config FROM core.integration_credentials WHERE org_id = $1 AND provider = 'guss'`, orgID).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
+		// A business's own Guss wins; else the shared one, if it's on.
+		if h.isShared(ctx, orgID) {
+			return config{URL: h.Shared.URL, Token: h.Shared.Token, Org: orgID}, nil
+		}
 		return config{}, errNotConnected
 	}
 	if err != nil {
@@ -151,6 +158,9 @@ func (h *Handlers) callJSON(ctx context.Context, c config, method, path string, 
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
+	if c.Org != "" {
+		req.Header.Set(OrgHeader, c.Org)
+	}
 	resp, err := h.client().Do(req)
 	if err != nil {
 		return http.StatusFailedDependency, errors.New("couldn't reach Guss; check it's running and its address on the Integrations page")
@@ -206,7 +216,9 @@ func (h *Handlers) Status(w http.ResponseWriter, r *http.Request) {
 		h.Pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM core.guss_links WHERE org_id = $1 AND user_id::text = $2)`,
 			claims.OrgID, claims.Subject).Scan(&linked)
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"connected": err == nil, "linked": linked})
+	// shared_available: the setup guide offers "Use Guss" with one tap.
+	writeJSON(w, http.StatusOK, map[string]bool{"connected": err == nil, "linked": linked,
+		"shared": h.isShared(r.Context(), claims.OrgID), "shared_available": h.Shared != nil})
 }
 
 // Chat sends a message to Guss (POST /guss/chat). Recording sales and

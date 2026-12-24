@@ -371,11 +371,15 @@ func (h *Handlers) Unlink(w http.ResponseWriter, r *http.Request) {
 
 // --- Called by Guss with its service key ---
 
-// Service verifies Guss's key and returns the org it belongs to.
+// Service verifies Guss's key and returns the org it belongs to (for the
+// shared Guss: the business it names, if that business uses it).
 func (h *Handlers) service(r *http.Request) (string, bool) {
 	key, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !found {
 		return "", false
+	}
+	if strings.HasPrefix(key, sharedKeyPrefix) {
+		return h.sharedOrg(r)
 	}
 	orgID, secret, ok := parseServiceKey(key)
 	if !ok {
@@ -527,6 +531,10 @@ func (h *Handlers) People(w http.ResponseWriter, r *http.Request) {
 // botUsername is Guss's Telegram bot, "" until Guss has reported it.
 func botUsername(r *http.Request, h *Handlers, orgID string) string {
 	var bot string
-	h.Pool.QueryRow(r.Context(), `SELECT bot_username FROM core.guss_service WHERE org_id = $1`, orgID).Scan(&bot)
+	var shared bool
+	h.Pool.QueryRow(r.Context(), `SELECT bot_username, shared FROM core.guss_service WHERE org_id = $1`, orgID).Scan(&bot, &shared)
+	if shared && h.Shared != nil {
+		return h.Shared.Bot
+	}
 	return bot
 }
