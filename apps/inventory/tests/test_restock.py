@@ -28,6 +28,30 @@ def test_lead_time_is_the_median_and_never_under_a_day():
     assert lead_time([D(0)]) == 1  # received the same day
 
 
+def test_the_usual_supplier_days_until_orders_show_them():
+    assert lead_time([], 5) == 5
+    assert lead_time([], 0) == 1
+    assert lead_time([D(3)], 9) == 3  # real orders win
+
+
+def test_fresh_goods_are_ordered_daily_and_capped_by_shelf_life():
+    # Milk: 10 a day, keeps 3 days, 1-day supplier, 5 on hand.
+    # Weekly: 10*(1+7) + 5 - 5 = 80; fresh: 10*(1+1) + 5 - 5 = 20; cap 10*3 - 5 = 25 -> 20.
+    assert suggest(D(5), D(0), D(1), [D(10)] * 28, D(1)).order_qty == 80
+    assert suggest(D(5), D(0), D(1), [D(10)] * 28, D(1), shelf_life_days=3).order_qty == 20
+    # Keeps 10 days (not fresh): weekly cycle, but never past 10 days' sales: min(80, 100 - 5) = 80; 5 days' keep caps it.
+    assert suggest(D(5), D(0), D(1), [D(10)] * 28, D(1), shelf_life_days=10).order_qty == 80
+    assert suggest(D(45), D(0), D(1), [D(10)] * 28, D(1), shelf_life_days=5).order_qty == 0  # 45 on hand already sells in 4.5 days
+
+
+async def test_restock_days_are_saved_on_products(client):
+    p = (await client.post("/products", json={"name": "Milk", "price_cents": 6500, "lead_time_days": 1, "shelf_life_days": 3})).json()
+    assert (p["lead_time_days"], p["shelf_life_days"]) == (1, 3)
+    r = await client.patch(f"/products/{p['id']}", json={"shelf_life_days": 4})
+    assert r.status_code == 200 and r.json()["shelf_life_days"] == 4 and r.json()["lead_time_days"] == 1
+    assert (await client.post("/products", json={"name": "X", "price_cents": 1, "shelf_life_days": 0})).status_code == 422
+
+
 def test_selling_four_a_day_with_two_days_lead():
     # safety 4, reorder at ceil(4*2 + 4) = 12; order 4*(2+7) + 4 - 10 = 30
     s = suggest(D(10), D(0), D(1), FOUR_A_DAY, D(2))
