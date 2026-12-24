@@ -1330,19 +1330,29 @@ async def restock_plan(
     session: AsyncSession = Depends(get_org_session),
 ):
     """What stock will cost over the next `days` days (Guss's owner report:
-    "plan to spend"): per selling product, what to buy and at its cost."""
+    "plan to spend"): per selling product, what to buy and at its cost; and
+    `overstock`, what not to buy more of ("don't spend on")."""
     rows = await session.execute(
         select(Product).where(Product.org_id == _org(principal), Product.track_inventory.is_(True), Product.kind == "product")
     )
-    lines = []
+    lines, over = [], []
     for p, s in await _restock(session, _org(principal), list(rows.scalars().all())):
+        why = restock.overstock(p.on_hand_qty, s.daily, p.shelf_life_days)
+        if why:
+            # Don't spend on it: the money already sitting in it, and how long it lasts.
+            over.append({
+                "product_id": str(p.id), "name": p.name, "why": why, "on_hand_qty": p.on_hand_qty,
+                "days_left": None if s.days_left is None else round(s.days_left, 1),
+                "value_cents": int((Decimal(p.on_hand_qty) * (p.cost_cents or 0)).to_integral_value()),
+            })
         qty = restock.plan_qty(p.on_hand_qty, s.daily, s.lead_days, days)
         if qty <= 0:
             continue
         cost = int((qty * (p.cost_cents or 0)).to_integral_value(rounding=ROUND_CEILING))
         lines.append({"product_id": str(p.id), "name": p.name, "qty": round(qty, 3), "cost_cents": cost})
     lines.sort(key=lambda r: (-r["cost_cents"], r["name"]))
-    return {"days": days, "total_cents": sum(r["cost_cents"] for r in lines), "lines": lines}
+    over.sort(key=lambda r: (-r["value_cents"], r["name"]))
+    return {"days": days, "total_cents": sum(r["cost_cents"] for r in lines), "lines": lines, "overstock": over}
 
 
 variance_router = APIRouter(prefix="/variance", tags=["restock"])

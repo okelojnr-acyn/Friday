@@ -97,6 +97,24 @@ def plan_qty(on_hand: Decimal, daily: Decimal, lead_days: Decimal, days: int) ->
     return max(daily * (days + lead_days) + daily * lead_days / 2 - Decimal(on_hand), Decimal(0))
 
 
+OVERSTOCK_DAYS = 45  # more stock than this many days' sales: don't reorder
+
+
+def overstock(on_hand: Decimal, daily: Decimal, shelf_life_days: int | None = None) -> str:
+    """Why not to buy more of a product with stock on hand: "not_selling"
+    (nothing sold in WINDOW_DAYS), "spoils" (won't sell before its shelf
+    life), "too_much" (over OVERSTOCK_DAYS of sales); "" when it's fine."""
+    on_hand = Decimal(on_hand)
+    if on_hand <= 0:
+        return ""
+    if daily <= 0:
+        return "not_selling"
+    days = on_hand / daily
+    if shelf_life_days is not None and days > shelf_life_days:
+        return "spoils"
+    return "too_much" if days > OVERSTOCK_DAYS else ""
+
+
 def _units(order: Decimal, factor: Decimal, flag: str) -> int:
     """Purchase units to cover order; at least one when it's flagged."""
     units = math.ceil(order / factor) if order > 0 else 0
