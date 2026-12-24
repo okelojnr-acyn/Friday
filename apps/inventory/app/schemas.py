@@ -30,6 +30,8 @@ class ProductCreate(BaseModel):
     cost_cents: int = 0
     on_hand_qty: Qty = Decimal(0)
     reorder_point: Qty = Decimal(0)
+    lead_time_days: int | None = Field(default=None, ge=0, le=365)
+    shelf_life_days: int | None = Field(default=None, ge=1, le=3650)
     track_inventory: bool = True
     sell_online: bool = True
     default_warehouse_id: uuid.UUID | None = None
@@ -57,6 +59,8 @@ class ProductUpdate(BaseModel):
     price_cents: int | None = None
     cost_cents: int | None = None
     reorder_point: Qty | None = None
+    lead_time_days: int | None = Field(default=None, ge=0, le=365)
+    shelf_life_days: int | None = Field(default=None, ge=1, le=3650)
     track_inventory: bool | None = None
     sell_online: bool | None = None
     default_warehouse_id: uuid.UUID | None = None
@@ -89,6 +93,8 @@ class ProductOut(BaseModel):
     cost_cents: int
     on_hand_qty: Qty
     reorder_point: Qty
+    lead_time_days: int | None = None
+    shelf_life_days: int | None = None
     track_inventory: bool
     sell_online: bool = True
     default_warehouse_id: uuid.UUID | None

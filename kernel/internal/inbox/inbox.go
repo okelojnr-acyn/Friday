@@ -212,6 +212,10 @@ func Compose(typ string, n Notice, loc *time.Location) (Message, bool) {
 		body := strings.Join(slices.DeleteFunc([]string{n.FromName + " " + strings.TrimSpace(n.Note), what, amount, how, paid},
 			func(s string) bool { return strings.TrimSpace(s) == "" }), " · ")
 		return Message{"New online order", body, "/pos.html", "/hospitality"}, true
+	// A dispatcher handed a driver a parcel (Fleets): it's on their Work page.
+	case "fleets.parcel.assigned":
+		body := strings.Join(slices.DeleteFunc([]string{what, strings.TrimSpace(n.Note)}, func(s string) bool { return strings.TrimSpace(s) == "" }), " · ")
+		return Message{"A delivery for you", body, "/minions/work", "/fleets/parcel"}, true
 	case "minions.expense_claim.paid":
 		how := map[string]string{"mpesa": " by M-Pesa", "bank": " by bank transfer", "cash": " in cash", "crypto": " to your wallet", "paystack": " through Paystack"}[n.Method]
 		return Message{"Your claim was paid", fmt.Sprintf("%s (%s)%s.", what, amount, how),
