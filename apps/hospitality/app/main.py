@@ -44,7 +44,7 @@ from friday_common import (
 from friday_common.access import Scope, require
 from friday_common.clock import business_currency, business_tz, local_date
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import (
@@ -1272,6 +1272,26 @@ async def check_out(
 hooks = APIRouter(prefix="/internal/webhooks", tags=["webhooks"])
 
 
+@hooks.post("/stock-level", dependencies=[Depends(require_kernel_token)], status_code=204)
+async def stock_level(body: dict, session: AsyncSession = Depends(get_session)):
+    """inventory.stock.out / .back: an ingredient ran out or came back, so
+    the website menu hides or shows the dishes that need it."""
+    org_id = body["org_id"]
+    await set_org_context(session, org_id)
+    if not await first_delivery(session, body):
+        return
+    pid = str((body.get("payload") or {}).get("product_id") or "")
+    if not pid:
+        return
+    if body.get("type") == "inventory.stock.out":
+        await session.execute(
+            text("INSERT INTO ingredients_out (org_id, product_id) VALUES (:o, :p) ON CONFLICT DO NOTHING"), {"o": org_id, "p": pid}
+        )
+    else:
+        await session.execute(text("DELETE FROM ingredients_out WHERE org_id = :o AND product_id = :p"), {"o": org_id, "p": pid})
+    await session.commit()
+
+
 @hooks.post("/bill-paid", dependencies=[Depends(require_kernel_token)], status_code=204)
 async def bill_paid(body: dict, session: AsyncSession = Depends(get_session)):
     """invoicing.bill.paid: the till took payment for one of this app's bills
@@ -1357,6 +1377,9 @@ async def shop_menu(principal: Principal = Depends(shop_only), session: AsyncSes
             )
         ).scalars()
     )
+    # A dish whose ingredient ran out isn't offered online (the kitchen can't make it).
+    out = {str(r) for r in (await session.execute(text("SELECT product_id FROM ingredients_out WHERE org_id = :o"), {"o": str(_org(principal))})).scalars()}
+    items = [m for m in items if not any(str(i.get("product_id")) in out for i in (m.recipe or []))]
     photos = await _photo_refs(session, "dish", [m.id for m in items])
     return [
         {"id": str(m.id), "name": m.name, "category": m.category, "price_cents": m.price_cents, "description": m.description,

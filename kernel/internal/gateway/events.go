@@ -97,6 +97,9 @@ var subscriptions = []subscription{
 	{Event: "minions.announcement.posted", App: "notify"},
 	{Event: "hospitality.food_order.placed", App: "notify"},
 	{Event: "fleets.parcel.assigned", App: "notify"},
+	// An ingredient ran out or came back: Hospitality's website menu follows.
+	{Event: "inventory.stock.out", App: "hospitality", WebhookPath: "/internal/webhooks/stock-level"},
+	{Event: "inventory.stock.back", App: "hospitality", WebhookPath: "/internal/webhooks/stock-level"},
 	// Scheduled 30 minutes before a meeting: Minions checks it's still on.
 	{Event: "minions.meeting.reminder", App: "minions", WebhookPath: "/internal/webhooks/meeting-reminder"},
 	// Scheduled for a task's due time (and 3 days later): Projects checks it.

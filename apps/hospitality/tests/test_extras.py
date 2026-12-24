@@ -121,3 +121,23 @@ async def test_quantity_changes_until_sent_and_ready_food_is_marked_served(clien
     await client.post(f"/lines/{line['id']}/ready")
     served = await client.post(f"/lines/{line['id']}/served")
     assert served.status_code == 200 and served.json()["served_at"]
+
+
+async def test_the_website_menu_hides_a_dish_whose_ingredient_ran_out(client, principal, as_principal, kernel_auth_header):
+    rice, oil = str(uuid.uuid4()), str(uuid.uuid4())
+    recipe = [{"product_id": rice, "name": "Rice", "quantity": "0.2"}, {"product_id": oil, "name": "Oil", "quantity": "0.03"}]
+    await client.post("/menu", json={"name": "Pilau", "price_cents": 45_000, "listed": True, "recipe": recipe})
+    await client.post("/menu", json={"name": "Tea", "price_cents": 5_000, "listed": True})
+    hook = lambda typ: {**_hook(principal, {"product_id": rice}), "type": typ}  # noqa: E731
+    online = lambda: client.get("/shop/menu")  # noqa: E731
+
+    r = await client.post("/internal/webhooks/stock-level", json=hook("inventory.stock.out"), headers=kernel_auth_header)
+    assert r.status_code == 204
+    assert (await client.post("/internal/webhooks/stock-level", json=hook("inventory.stock.out"))).status_code == 401
+    as_principal(replace(principal, role="shop", via="shop"))
+    assert [d["name"] for d in (await online()).json()] == ["Tea"]
+
+    as_principal(principal)
+    await client.post("/internal/webhooks/stock-level", json=hook("inventory.stock.back"), headers=kernel_auth_header)
+    as_principal(replace(principal, role="shop", via="shop"))
+    assert sorted(d["name"] for d in (await online()).json()) == ["Pilau", "Tea"]

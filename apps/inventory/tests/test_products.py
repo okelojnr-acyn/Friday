@@ -155,7 +155,8 @@ async def test_counted_stock_is_sent_to_the_books_and_untracked_sales_move_nothi
     sent = []
 
     async def fake_publish(event_type, org_id, payload, **_):
-        sent.append((event_type, payload))
+        if event_type == "inventory.stock.adjusted":  # the books' events, not stock out/back
+            sent.append((event_type, payload))
 
     monkeypatch.setattr("app.main.publish_event", fake_publish)
     tracked = (await client.post("/products", json={"name": "Yoghurt", "cost_cents": 65000, "track_inventory": True})).json()
