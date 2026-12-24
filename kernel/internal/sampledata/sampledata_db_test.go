@@ -1,6 +1,7 @@
 package sampledata
 
 import (
+	"fmt"
 	"context"
 	"errors"
 	"net/http"
@@ -285,5 +286,41 @@ func TestReadsAsTheOrgUnderRLS(t *testing.T) {
 	}
 	if w := do(h, "DELETE", org, "owner"); w.Code != 200 || !strings.Contains(w.Body.String(), `"deleted":1`) {
 		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+}
+
+// The restaurant sample's dishes take real ingredients: every recipe line
+// names a product the seed made, so portions left and restock work in a trial.
+func TestRestaurantSampleHasRecipes(t *testing.T) {
+	made := map[string]bool{}
+	n := 0
+	api := func(method, path string, body, out any) error {
+		b := body.(map[string]any)
+		switch path {
+		case "/api/inventory/products":
+			n++
+			id := fmt.Sprintf("p%d", n)
+			made[id] = true
+			out.(*struct {
+				ID string `json:"id"`
+			}).ID = id
+		case "/api/hospitality/menu":
+			lines, _ := b["recipe"].([]map[string]any)
+			if len(lines) == 0 {
+				t.Errorf("%v has no recipe", b["name"])
+			}
+			for _, l := range lines {
+				if !made[l["product_id"].(string)] || l["unit_cost_cents"].(int64) <= 0 {
+					t.Errorf("%v: bad recipe line %v", b["name"], l)
+				}
+			}
+		}
+		return nil
+	}
+	if err := seedRestaurant(api); err != nil {
+		t.Fatal(err)
+	}
+	if n < 10 {
+		t.Fatalf("only %d ingredients", n)
 	}
 }

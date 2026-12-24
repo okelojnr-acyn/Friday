@@ -204,22 +204,60 @@ func seedRestaurant(api apiFunc) error {
 			return err
 		}
 	}
+	// The kitchen's stock in Inventory (base units: kg, litre, piece), so
+	// recipes take it with every plate: portions left, sold out and
+	// restocking show from day one. Two run low on purpose.
+	ingredients, costs := map[string]string{}, map[string]int64{}
+	for _, in := range []struct {
+		name              string
+		cost              int64 // per base unit
+		onHand, reorderAt float64
+	}{
+		{"Maize flour (kg)", 9000, 12, 5}, {"Rice (kg)", 16000, 8, 4}, {"Beef (kg)", 70000, 1.2, 2},
+		{"Chicken (kg)", 55000, 4, 2}, {"Tilapia (piece)", 35000, 6, 3}, {"Sukuma wiki (bunch)", 3000, 10, 5},
+		{"Potatoes (kg)", 8000, 10, 4}, {"Cooking oil (litre)", 33000, 5, 2}, {"Wheat flour (kg)", 10500, 6, 3},
+		{"Milk (litre)", 13000, 3, 4}, {"Tea leaves (kg)", 60000, 1, 0.3}, {"Passion fruit (kg)", 20000, 2, 1},
+		{"Soda 500ml (bottle)", 4500, 24, 12},
+	} {
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := api("POST", "/api/inventory/products", map[string]any{"name": in.name, "category": "Kitchen", "price_cents": 0,
+			"cost_cents": in.cost, "on_hand_qty": in.onHand, "reorder_point": in.reorderAt, "sell_online": false}, &p); err != nil {
+			return err
+		}
+		ingredients[in.name], costs[in.name] = p.ID, in.cost
+	}
+	recipe := func(parts ...any) []map[string]any {
+		var out []map[string]any
+		for i := 0; i+1 < len(parts); i += 2 {
+			name := parts[i].(string)
+			out = append(out, map[string]any{"product_id": ingredients[name], "name": name, "quantity": fmt.Sprint(parts[i+1]),
+				"unit_cost_cents": costs[name]})
+		}
+		return out
+	}
 	for _, m := range []struct {
 		name, cat, station, desc string
 		price                    int64
+		recipe                   []map[string]any
 	}{
-		{"Chicken stew & ugali", "Mains", "kitchen", "Slow-cooked chicken in tomato and onion, with ugali and greens.", 45000},
-		{"Beef pilau", "Mains", "kitchen", "Spiced rice with tender beef, served with kachumbari.", 50000},
-		{"Whole tilapia & ugali", "Mains", "kitchen", "Fried tilapia with ugali and sukuma wiki.", 80000},
-		{"Sukuma & ugali", "Mains", "kitchen", "Sautéed greens with ugali.", 30000},
-		{"Chapati", "Sides", "kitchen", "Soft layered chapati.", 5000},
-		{"Fries", "Sides", "kitchen", "Crispy potato chips.", 25000},
-		{"Tea", "Drinks", "bar", "Kenyan tea with milk.", 5000},
-		{"Fresh passion juice", "Drinks", "bar", "Pressed today.", 15000},
-		{"Soda 500ml", "Drinks", "bar", "", 7000},
+		{"Chicken stew & ugali", "Mains", "kitchen", "Slow-cooked chicken in tomato and onion, with ugali and greens.", 45000,
+			recipe("Chicken (kg)", 0.25, "Maize flour (kg)", 0.2, "Sukuma wiki (bunch)", 0.25, "Cooking oil (litre)", 0.03)},
+		{"Beef pilau", "Mains", "kitchen", "Spiced rice with tender beef, served with kachumbari.", 50000,
+			recipe("Rice (kg)", 0.2, "Beef (kg)", 0.15, "Cooking oil (litre)", 0.03)},
+		{"Whole tilapia & ugali", "Mains", "kitchen", "Fried tilapia with ugali and sukuma wiki.", 80000,
+			recipe("Tilapia (piece)", 1, "Maize flour (kg)", 0.2, "Sukuma wiki (bunch)", 0.25, "Cooking oil (litre)", 0.05)},
+		{"Sukuma & ugali", "Mains", "kitchen", "Sautéed greens with ugali.", 30000,
+			recipe("Sukuma wiki (bunch)", 0.5, "Maize flour (kg)", 0.2, "Cooking oil (litre)", 0.02)},
+		{"Chapati", "Sides", "kitchen", "Soft layered chapati.", 5000, recipe("Wheat flour (kg)", 0.08, "Cooking oil (litre)", 0.01)},
+		{"Fries", "Sides", "kitchen", "Crispy potato chips.", 25000, recipe("Potatoes (kg)", 0.3, "Cooking oil (litre)", 0.05)},
+		{"Tea", "Drinks", "bar", "Kenyan tea with milk.", 5000, recipe("Milk (litre)", 0.15, "Tea leaves (kg)", 0.005)},
+		{"Fresh passion juice", "Drinks", "bar", "Pressed today.", 15000, recipe("Passion fruit (kg)", 0.2)},
+		{"Soda 500ml", "Drinks", "bar", "", 7000, recipe("Soda 500ml (bottle)", 1)},
 	} {
 		if err := api("POST", "/api/hospitality/menu", map[string]any{"name": m.name, "category": m.cat, "station": m.station,
-			"description": m.desc, "price_cents": m.price, "listed": true}, nil); err != nil {
+			"description": m.desc, "price_cents": m.price, "listed": true, "recipe": m.recipe}, nil); err != nil {
 			return err
 		}
 	}
