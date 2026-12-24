@@ -81,6 +81,10 @@ class Product(Base):
     # Cheap equivalent of Odoo's reordering rules: a visible threshold,
     # not a replenishment engine with purchase orders.
     reorder_point: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False, default=0)
+    # Restock (0026): the supplier's usual days, until purchase orders show
+    # it; and how many days it keeps (fresh: ordered daily, capped). None: not set.
+    lead_time_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    shelf_life_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Some products (services, one-off items) never carry stock -- their
     # on_hand_qty stays meaningless and POS/sales shouldn't decrement it.
     track_inventory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
