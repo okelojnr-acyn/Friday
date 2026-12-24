@@ -14,6 +14,7 @@ import { PayWithCardPanel } from "../../apps/invoicing/PayWithCardPanel";
 import { DocumentActionsPanel } from "../../apps/invoicing/DocumentActionsPanel";
 import { PrintDocumentBar } from "../../apps/invoicing/PrintDocumentBar";
 import { CreatePurchaseOrderPanel } from "../../apps/inventory/CreatePurchaseOrderPanel";
+import { AssignDriverPanel, SendForDeliveryPanel } from "../../apps/fleets/DeliveryPanels";
 import { PayPurchaseOrderPanel } from "../../apps/inventory/PayPurchaseOrderPanel";
 import { PayRequestPanel } from "../../apps/invoicing/PayRequestPanel";
 import { SpentPanel } from "../../apps/projects/SpentPanel";
@@ -171,6 +172,8 @@ export function FormView({ spec, app, schema, record, onClose, onSaved }: FormVi
         />
       ) : null}
       {isEdit && isVehicle ? <HireHistoryPanel vehicle={record!} /> : null}
+      {isEdit && app === "fleets" && spec.name === "parcel" ? <AssignDriverPanel parcel={record!} onChanged={onSaved} /> : null}
+      {isEdit && app === "invoicing" && spec.name === "invoice" ? <SendForDeliveryPanel invoice={record!} /> : null}
       {isEdit && app === "inventory" && spec.name === "product" ? <StockByLocationPanel productId={record!.id} /> : null}
       {isEdit && app === "invoicing" && spec.name === "customer" ? <CustomerStatementPanel customerId={record!.id} /> : null}
       {isEdit && app === "inventory" && spec.name === "product" ? (

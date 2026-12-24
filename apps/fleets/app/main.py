@@ -39,6 +39,7 @@ from .schemas import (
     HireReturn,
     MaintenanceLogCreate,
     MaintenanceLogOut,
+    ParcelAssign,
     ParcelCreate,
     ParcelEventOut,
     ParcelOut,
@@ -572,6 +573,44 @@ async def get_proof(
     if proof is None:
         raise HTTPException(404, "no proof photo")
     return Response(content=proof.data, media_type=proof.content_type, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@parcels_router.post("/{parcel_id}/assign", response_model=ParcelOut)
+async def assign_parcel(
+    parcel_id: uuid.UUID,
+    body: ParcelAssign,
+    principal: Principal = Depends(get_current_principal),
+    scope: Scope = Depends(require("deliveries.write")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """A dispatcher hands a parcel to a driver: it's out for delivery with
+    them, and they get a notice (Minions, and Guss on Telegram). Only
+    someone over drivers (all, a store's or a team's), never a driver
+    passing their own parcels on."""
+    if not scope.everywhere and scope.kind == "own":
+        raise HTTPException(403, "a manager assigns deliveries")
+    parcel = await _get_parcel(session, principal, scope, parcel_id)
+    if parcel.status == "delivered":
+        raise HTTPException(409, f"parcel {parcel.tracking_code} was already delivered")
+    parcel.holder_user_id, parcel.holder_email = body.user_id, body.email.strip().lower()
+    parcel.status = "out_for_delivery"
+    parcel.updated_at = datetime.now(UTC)
+    who = body.name.strip() or parcel.holder_email
+    session.add(_event(parcel, principal, "assigned", f"to {who}"))
+    await publish_event(
+        "fleets.parcel.assigned",
+        principal.org_id,
+        {
+            "to_user_ids": [body.user_id],
+            "from_name": principal.email,
+            "description": " · ".join(x for x in (parcel.tracking_code, parcel.recipient_name, parcel.description) if x),
+            "note": parcel.destination,
+        },
+        session=session,
+    )
+    await session.commit()
+    await session.refresh(parcel)
+    return parcel
 
 
 @parcels_router.post("/scan", response_model=ParcelOut)

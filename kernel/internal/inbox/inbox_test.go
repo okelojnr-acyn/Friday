@@ -33,6 +33,9 @@ func TestComposeAndMoney(t *testing.T) {
 	if m, _ := Compose("projects.task.overdue", Notice{Level: 2, Task: "Count shelf 4", AssigneeName: "Sam"}, nil); m.Title != "A task in your team is 3 days overdue" || m.Body != "Count shelf 4, given to Sam" {
 		t.Errorf("overdue level 2: %+v", m)
 	}
+	if m, _ := Compose("fleets.parcel.assigned", Notice{Description: "WB-1 · Amina", Note: "Bamburi, Mtopanga Rd"}, nil); m.Title != "A delivery for you" || m.Body != "WB-1 · Amina · Bamburi, Mtopanga Rd" || m.Path("member") != "/minions/work" {
+		t.Errorf("parcel assigned: %+v", m)
+	}
 	if m, _ := Compose("projects.task.assigned", Notice{FromName: "Tom", Task: "Count shelf 4"}, nil); m.Title != "Tom gave you a task" || m.Path("member") != "/minions/" {
 		t.Errorf("assigned: %+v", m)
 	}
