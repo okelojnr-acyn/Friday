@@ -9,7 +9,7 @@ from friday_common.db import make_engine
 from friday_common.settings import get_settings
 from sqlalchemy import text
 
-from app.restock import daily_rate, lead_time, plan_qty, suggest
+from app.restock import daily_rate, lead_time, overstock, plan_qty, suggest
 
 D = Decimal
 FOUR_A_DAY = [D(4)] * 28
@@ -66,6 +66,14 @@ def test_plan_covers_the_horizon_plus_lead_and_safety():
     assert plan_qty(D(10), D(4), D(2), 30) == 122
     assert plan_qty(D(500), D(4), D(2), 1) == 0
     assert plan_qty(D(0), D(0), D(2), 30) == 0
+
+
+def test_overstock_says_why_not_to_buy_more():
+    assert overstock(D(50), D(0)) == "not_selling"
+    assert overstock(D(100), D(2)) == "too_much"  # 50 days
+    assert overstock(D(80), D(2)) == ""  # 40 days
+    assert overstock(D(30), D(5), shelf_life_days=3) == "spoils"  # 6 days of milk that keeps 3
+    assert overstock(D(0), D(0)) == ""
 
 
 def test_soon_then_fine():
@@ -143,6 +151,9 @@ async def test_restock_reads_sales_and_supplier_lead_time(client, principal):
     assert [(x["name"], Decimal(str(x["qty"]))) for x in plan["lines"]] == [("Maize flour", 48)]
     assert (await client.get("/restock/plan?days=1")).json()["total_cents"] == 24 * 150
     assert (await client.get("/restock/plan?days=0")).status_code == 422
+    # Don't spend on: "Never sold" (1 on hand, nothing sold) and candles (50 at ~0.29 a day).
+    over = {x["name"]: x["why"] for x in plan["overstock"]}
+    assert over == {"Never sold": "not_selling", "Candles": "too_much"}
 
 
 async def test_variance_shows_waste_and_what_counts_found_missing(client, kernel_auth_header, principal):
