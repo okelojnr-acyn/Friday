@@ -686,6 +686,20 @@ async def adjust_stock(
     return product
 
 
+async def stock_crossed(session: AsyncSession, org_id: str, product_id, before: Decimal, after: Decimal) -> None:
+    """inventory.stock.out / inventory.stock.back when a product runs out
+    (on hand reaches 0) or comes back: Hospitality hides dishes that need
+    it from the website menu, and shows them again."""
+    if (Decimal(before) > 0) == (Decimal(after) > 0):
+        return
+    await publish_event(
+        "inventory.stock.out" if Decimal(after) <= 0 else "inventory.stock.back",
+        org_id,
+        {"product_id": str(product_id)},
+        session=session,
+    )
+
+
 async def _change_stock(
     session: AsyncSession,
     principal: Principal,
@@ -700,7 +714,9 @@ async def _change_stock(
     (imported opening stock, or its undo) books against Owner's Equity
     both ways."""
     now = datetime.now(UTC)
-    product.on_hand_qty = Decimal(product.on_hand_qty) + delta
+    before = Decimal(product.on_hand_qty)
+    product.on_hand_qty = before + delta
+    await stock_crossed(session, principal.org_id, product.id, before, product.on_hand_qty)
     product.updated_at = now
     move = StockMove(
         org_id=_org(principal),
@@ -925,10 +941,15 @@ async def pos_sale_recorded(body: dict, session: AsyncSession = Depends(get_sess
         if delta is None:
             continue  # not a tracked product of this org, or already applied
         # Atomic: two tills selling the same item at once both count.
-        await session.execute(
-            text("UPDATE products SET on_hand_qty = on_hand_qty + :delta, updated_at = :now WHERE id = :pid AND org_id = :org"),
+        after = await session.scalar(
+            text(
+                "UPDATE products SET on_hand_qty = on_hand_qty + :delta, updated_at = :now"
+                " WHERE id = :pid AND org_id = :org RETURNING on_hand_qty"
+            ),
             {"delta": delta, "now": now, "pid": pid, "org": org_id},
         )
+        if after is not None:
+            await stock_crossed(session, str(org_id), pid, Decimal(after) - Decimal(delta), Decimal(after))
     await session.commit()
 
 
@@ -1122,7 +1143,9 @@ async def set_purchase_order_status(
                 continue
             # Ordered in cartons of 24: 2 cartons add 48 base units.
             base_qty = (Decimal(line.quantity) * Decimal(line.uom_factor)).quantize(Decimal("0.001"))
-            product.on_hand_qty = Decimal(product.on_hand_qty) + base_qty
+            before = Decimal(product.on_hand_qty)
+            product.on_hand_qty = before + base_qty
+            await stock_crossed(session, principal.org_id, product.id, before, product.on_hand_qty)
             product.updated_at = po.updated_at
             session.add(
                 StockMove(

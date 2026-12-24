@@ -1,5 +1,6 @@
 """The restock rule (app/restock.py) and GET /restock reading the ledger."""
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -176,3 +177,21 @@ async def test_restock_days_roll_back_from_now_not_from_midnight(client, princip
             )
     row = next(r for r in (await client.get("/restock")).json() if r["name"] == "Bread")
     assert Decimal(str(row["daily"])) == 2
+
+
+async def test_running_out_and_coming_back_are_told_to_hospitality(client, kernel_auth_header, principal):
+    oil = (await client.post("/products", json={"name": "Oil", "price_cents": 30000, "on_hand_qty": 1})).json()
+    sch = get_settings().db_schema
+    async with make_engine().begin() as conn:
+        await conn.execute(text(f'DELETE FROM "{sch}".event_outbox'))
+    sale = {
+        "id": str(uuid.uuid4()), "org_id": principal.org_id,
+        "payload": {"invoice_number": "POS-OUT-1", "location_id": None,
+                    "lines": [{"product_id": oil["id"], "quantity": 1, "unit_cost_cents": 30000, "uom_factor": 1.0}]},
+    }
+    assert (await client.post("/internal/webhooks/pos-sale", headers=kernel_auth_header, json=sale)).status_code == 204
+    assert (await client.post(f"/products/{oil['id']}/adjust-stock", json={"delta": 5, "reason": "received"})).status_code == 200
+    async with make_engine().begin() as conn:
+        rows = (await conn.execute(text(f"SELECT type, payload FROM \"{sch}\".event_outbox WHERE type LIKE 'inventory.stock.%' ORDER BY created_at"))).all()
+    assert [r[0] for r in rows] == ["inventory.stock.out", "inventory.stock.back"]
+    assert all((r[1] if isinstance(r[1], dict) else json.loads(r[1]))["product_id"] == oil["id"] for r in rows)
