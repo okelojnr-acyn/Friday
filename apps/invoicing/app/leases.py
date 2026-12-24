@@ -8,6 +8,7 @@ own next bill (invoicing.recurring.due, delivered by the kernel when it
 falls due); ending the lease stops it.
 """
 
+import logging
 import uuid
 from datetime import UTC, date, datetime
 
@@ -23,6 +24,7 @@ from . import sms, statements
 from .models import Customer, Invoice, InvoiceLine
 
 hooks = APIRouter(prefix="/internal/webhooks", tags=["webhooks"])
+log = logging.getLogger("friday.invoicing.leases")
 
 
 def first_due(start: date, due_day: int) -> date:
@@ -161,3 +163,28 @@ async def recurring_due(body: dict, session: AsyncSession = Depends(get_session)
         await bill_next(session, template, now)
     await schedule_next(session, template)
     await session.commit()
+
+
+@hooks.post("/rent-billed", dependencies=[Depends(require_kernel_token)], status_code=204)
+async def rent_billed(body: dict, session: AsyncSession = Depends(get_session)):
+    """invoicing.rent.billed (a lease's month, on its due day): texts the
+    tenant the rent and its pay link, once per bill. Best effort: no SMS
+    connected or no phone on file means no text, never an error."""
+    org_id = body["org_id"]
+    await set_org_context(session, org_id)
+    if not await first_delivery(session, body):
+        return
+    inv = await session.get(Invoice, uuid.UUID(body.get("payload", {})["invoice_id"]))
+    await session.commit()
+    if inv is None or str(inv.org_id) != org_id or inv.status != "sent" or inv.balance_cents <= 0 or inv.customer_id is None:
+        return
+    customer = await session.get(Customer, inv.customer_id)
+    if customer is None or not customer.phone:
+        return
+    try:
+        result = await sms.text_pay_link(session, org_id, inv, customer, customer.phone, "", f"rent:{inv.id}", what="rent due today")
+    except Exception as exc:  # noqa: BLE001 -- a pay link must never fail the delivery
+        log.warning("rent text for %s failed: %s", inv.number, exc)
+        return
+    if result != sms.SENT:
+        log.info("rent text for %s not sent: %s", inv.number, result)

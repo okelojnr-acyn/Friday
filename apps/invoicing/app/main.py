@@ -19,8 +19,11 @@ from friday_common import (
     get_integration_config,
     get_org_session,
     get_settings,
+    publish_event,
     resource,
 )
+from friday_common.phone import e164
+from pydantic import BaseModel, Field
 from friday_common.integrations import FlowError, IntegrationConfigUnavailable, PesapalProvider, ResendProvider, StripeProvider
 from friday_common.public import paid_page, webhook_url
 from sqlalchemy import func, select, tuple_, update
@@ -515,6 +518,36 @@ async def send_pay_request(
     return InvoiceOut.from_model(inv)
 
 
+class MpesaPromptIn(BaseModel):
+    # Empty: the customer's phone on file.
+    phone: str = Field(default="", max_length=20)
+
+
+@invoices_router.post("/{invoice_id}/mpesa-prompt")
+async def invoice_mpesa_prompt(
+    invoice_id: uuid.UUID,
+    body: MpesaPromptIn,
+    principal: Principal = Depends(get_current_principal),
+    scope: Scope = Depends(require("invoices.write")),
+    session: AsyncSession = Depends(get_org_session),
+):
+    """Sends the M-Pesa prompt for a sent invoice's balance (rent, a
+    restaurant bill) straight to the payer's phone, through Paystack. The
+    payment lands by Paystack's webhook, like a till's prompt."""
+    inv = await _get_invoice(session, principal, invoice_id, scope=scope)
+    if inv.kind != "invoice" or inv.status != "sent" or inv.balance_cents <= 0:
+        raise HTTPException(400, "only a sent invoice with something owed can be prompted")
+    customer = await session.get(Customer, inv.customer_id) if inv.customer_id else None
+    phone = body.phone.strip() or (customer.phone if customer else "")
+    if not phone:
+        raise HTTPException(422, "this customer has no phone saved; type one")
+    prompt = await start_mpesa_prompt(
+        principal.org_id, inv, inv.balance_cents, phone, customer.email if customer else "", principal.email or ""
+    )
+    await session.commit()
+    return {"invoice_id": str(inv.id), "amount_cents": inv.balance_cents, "currency": inv.currency, "sent_to": e164(phone), "prompt": prompt}
+
+
 @invoices_router.post("/{invoice_id}/payments", response_model=InvoiceOut, status_code=201)
 async def record_payment(
     invoice_id: uuid.UUID,
@@ -689,6 +722,8 @@ async def bill_next(session: AsyncSession, template: Invoice, now: datetime) -> 
     template.next_recurrence_at = _advance(template.next_recurrence_at, template.recurring_interval)
     if rent:
         await statements.schedule_reminders(session, str(template.org_id), new_invoice)
+        # The tenant gets the rent and its pay link today (leases.rent_billed).
+        await publish_event("invoicing.rent.billed", str(template.org_id), {"invoice_id": str(new_invoice.id)}, session=session)
     return new_invoice
 
 

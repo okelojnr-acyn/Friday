@@ -380,6 +380,26 @@ async def test_mpesa_prompt_goes_to_the_customers_phone_without_a_page(client, p
     assert (await client.get(f"/pos/sales/{out['invoice_id']}/status")).json()["status"] == "paid"
 
 
+async def test_an_invoice_is_prompted_to_the_payers_phone(client, principal, paystack):
+    """Rent or a restaurant bill: the prompt for the balance, to the phone on file."""
+    c = (await client.post("/customers", json={"name": "Wanjiru", "phone": "0712 345 678"})).json()
+    inv = (await client.post("/invoices", json={"customer_id": c["id"], "currency": "KES", "lines": [{"description": "Rent", "quantity": 1, "unit_price_cents": 2_500_000}]})).json()
+    assert (await client.post(f"/invoices/{inv['id']}/mpesa-prompt", json={})).status_code == 400, "a draft isn't prompted"
+    await client.patch(f"/invoices/{inv['id']}/status", json={"status": "sent"})
+    r = await client.post(f"/invoices/{inv['id']}/mpesa-prompt", json={})
+    assert r.status_code == 200, r.text
+    assert r.json()["sent_to"] == "+254712345678" and r.json()["amount_cents"] == 2_500_000
+    amount, currency, _email, phone, provider, reference = paystack["prompts"][-1]
+    assert (amount, currency, phone, provider) == (2_500_000, "KES", "+254712345678", "mpesa")
+    assert (await client.post(f"/invoices/{inv['id']}/mpesa-prompt", json={"phone": "12"})).status_code == 422
+
+    # Paid on the phone: Paystack's webhook settles it like a till's prompt.
+    _paid(paystack, reference, 2_500_000, channel="mobile_money")
+    raw, headers = _signed({"event": "charge.success", "data": {"reference": reference, "amount": 2_500_000}})
+    assert (await client.post("/external/webhooks/paystack", content=raw, headers=headers)).status_code == 200
+    assert (await client.get(f"/invoices/{inv['id']}")).json()["status"] == "paid"
+
+
 async def test_a_bad_phone_number_is_refused(client, paystack):
     r = await client.post("/pos/sales/pay-with-paystack", json=dict(_sale(1000), phone="12345"))
     assert r.status_code == 422
