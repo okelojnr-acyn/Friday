@@ -179,7 +179,10 @@ func (c *Catalog) Trade(w http.ResponseWriter, r *http.Request) {
 }
 
 // SetTrade (PUT /orgs/trade {"trade": "pharmacy"}): owners and admins.
-// It changes no app: the Apps page then suggests which to turn off.
+// It turns no app off (the Apps page then suggests which). With
+// "turn_on": true it turns on the trade's apps that are off (a supermarket
+// that becomes a restaurant gets Hospitality, and Guss its buttons) and
+// answers {"trade", "turned_on": [...]}; without it, 204 as before.
 func (c *Catalog) SetTrade(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -191,7 +194,8 @@ func (c *Catalog) SetTrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Trade string `json:"trade"`
+		Trade  string `json:"trade"`
+		TurnOn bool   `json:"turn_on"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "send {\"trade\": \"...\"}", http.StatusBadRequest)
@@ -205,5 +209,25 @@ func (c *Catalog) SetTrade(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if !in.TurnOn {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	on := []string{}
+	for _, app := range TradeApps[in.Trade] {
+		if !c.known(app) {
+			continue
+		}
+		tag, err := c.Pool.Exec(r.Context(), `INSERT INTO core.app_installs (org_id, app_name) VALUES ($1, $2) ON CONFLICT DO NOTHING`, claims.OrgID, app)
+		if err != nil {
+			http.Error(w, "db error", http.StatusInternalServerError)
+			return
+		}
+		if tag.RowsAffected() == 1 {
+			on = append(on, app)
+		}
+	}
+	c.On.Forget(claims.OrgID)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"trade": in.Trade, "turned_on": on})
 }

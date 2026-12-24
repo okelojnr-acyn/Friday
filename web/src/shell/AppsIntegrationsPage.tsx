@@ -81,6 +81,7 @@ function TradeCard({ apps, onChanged }: { apps: AppCatalogEntry[]; onChanged: ()
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [kept, setKept] = useState(() => readKept(session?.orgId));
+  const [turnedOn, setTurnedOn] = useState<string[]>([]);
 
   function loadTrade() {
     void fetchTrade().then((i) => {
@@ -103,7 +104,8 @@ function TradeCard({ apps, onChanged }: { apps: AppCatalogEntry[]; onChanged: ()
     setBusy(true);
     setError(null);
     try {
-      await saveTrade(choice);
+      const saved = await saveTrade(choice);
+      setTurnedOn(saved?.turned_on ?? []);
       setEditing(false);
       loadTrade();
       onChanged();
@@ -139,7 +141,7 @@ function TradeCard({ apps, onChanged }: { apps: AppCatalogEntry[]; onChanged: ()
   if (!info.trade || editing) {
     return (
       <Card className="hub-trade">
-        <FieldWrap label="What does the business do?" hint="Friday then suggests the apps you can turn off.">
+        <FieldWrap label="What does the business do?" hint="Friday turns on the apps it uses, and suggests the ones you can turn off.">
           <Select value={choice} onChange={(e) => setChoice(e.target.value)}>
             <option value="" disabled>
               Choose…
@@ -170,11 +172,17 @@ function TradeCard({ apps, onChanged }: { apps: AppCatalogEntry[]; onChanged: ()
       Change
     </Button>
   );
+  const onNote = turnedOn.length ? (
+    <span className="field-label">
+      Turned on for a business like yours: {turnedOn.map((n) => APP_ICONS[n]?.label ?? n).join(", ")}.
+    </span>
+  ) : null;
   if (!unusual.length || kept === seen) {
     return (
       <div className="hub-trade-line">
         <span className="field-label">Business: {tradeLabel}</span>
         {change}
+        {onNote}
       </div>
     );
   }
