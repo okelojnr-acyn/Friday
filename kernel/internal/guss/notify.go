@@ -142,3 +142,27 @@ func (h *Handlers) AccessChanged(orgID string) {
 		log.Printf("guss access-changed for org %s: %v", orgID, err)
 	}
 }
+
+// ReadNewApps lets the business's Guss read apps just turned on that the
+// owner never decided about (no entry in its access), so a restaurant's
+// Guss answers "what's sold out" the day it becomes a restaurant. Read
+// only: writing (a dish finished, rent recorded) stays the owner's choice,
+// and an app set to "none" stays none. Then Guss is told to read its
+// buttons again. Nothing happens for a business without Guss.
+func (h *Handlers) ReadNewApps(orgID string, apps []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tag, err := h.Pool.Exec(ctx, `
+		UPDATE core.guss_service SET updated_at = now(),
+		       access = access || (SELECT coalesce(jsonb_object_agg(a, 'read'), '{}'::jsonb)
+		                           FROM unnest($2::text[]) a WHERE NOT (access ? a))
+		WHERE org_id = $1 AND EXISTS (SELECT 1 FROM unnest($2::text[]) a WHERE NOT (access ? a))`, orgID, apps)
+	if err != nil {
+		log.Printf("guss read for new apps, org %s: %v", orgID, err)
+		return
+	}
+	if tag.RowsAffected() > 0 {
+		log.Printf("guss may now read %v in org %s (turned on, never decided)", apps, orgID)
+		h.AccessChanged(orgID)
+	}
+}

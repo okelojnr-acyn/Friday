@@ -180,6 +180,28 @@ func (a *AppsOn) Forget(orgID string) {
 	AccessChanged(orgID)
 }
 
+// GussReadable is the apps of `on` that Guss's access lets it read.
+func GussReadable(on []string, access map[string]string) []string {
+	out := []string{}
+	for _, app := range on {
+		if lvl := access[app]; lvl == "read" || lvl == "write" {
+			out = append(out, app)
+		}
+	}
+	return out
+}
+
+// OnAppsTurnedOn is told which apps a business just turned on (an app's
+// switch, or its business type's apps). main wires it to Guss: an app the
+// owner never decided about lets Guss read it (guss.ReadNewApps).
+var OnAppsTurnedOn func(orgID string, apps []string)
+
+func appsTurnedOn(orgID string, apps []string) {
+	if f := OnAppsTurnedOn; f != nil && len(apps) > 0 {
+		go f(orgID, apps)
+	}
+}
+
 // OnAccessChange is told when what people in a business may do changes:
 // its apps (Forget), someone's role, jobs or membership. Guss keeps each
 // person's buttons and is told to read them again (main wires it to

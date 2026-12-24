@@ -88,6 +88,12 @@ func (p *People) MyPermissions(w http.ResponseWriter, r *http.Request) {
 		peopleError(w, http.StatusInternalServerError, "couldn't load the business's apps")
 		return
 	}
+	// Guss asking for the person it acts for: only the apps Guss itself may
+	// read (Apps & integrations, Guss), so it never offers a button that
+	// Friday then refuses ("Guss may not use Hospitality yet").
+	if c.Via == "guss" {
+		on = GussReadable(on, c.Access)
+	}
 	peopleJSON(w, http.StatusOK, map[string]any{
 		"role":      c.Role,
 		"perms":     orEmpty(c.Perms),

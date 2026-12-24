@@ -7,6 +7,7 @@ package org
 import (
 	"context"
 	"encoding/json"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -135,10 +136,14 @@ func (c *Catalog) SetInstalled(installed bool) http.HandlerFunc {
 
 		var err error
 		if installed {
-			_, err = c.Pool.Exec(r.Context(), `
+			var tag pgconn.CommandTag
+			tag, err = c.Pool.Exec(r.Context(), `
 				INSERT INTO core.app_installs (org_id, app_name) VALUES ($1, $2)
 				ON CONFLICT DO NOTHING
 			`, claims.OrgID, appName)
+			if err == nil && tag.RowsAffected() == 1 {
+				appsTurnedOn(claims.OrgID, []string{appName})
+			}
 		} else {
 			_, err = c.Pool.Exec(r.Context(), `
 				DELETE FROM core.app_installs WHERE org_id = $1 AND app_name = $2
@@ -227,6 +232,7 @@ func (c *Catalog) SetTrade(w http.ResponseWriter, r *http.Request) {
 			on = append(on, app)
 		}
 	}
+	appsTurnedOn(claims.OrgID, on)
 	c.On.Forget(claims.OrgID)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"trade": in.Trade, "turned_on": on})
