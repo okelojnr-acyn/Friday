@@ -87,6 +87,11 @@ describe("setup steps", () => {
     answers({ "/guss/status": { connected: false } });
     const none = (await loadSteps(owner(SHOP), "KES")).at(-1);
     expect(none).toMatchObject({ key: "guss", done: false, external: true, to: "https://fridayhost.dev/app/guss" });
+    // Friday Cloud: Guss is turned on here, nothing bought in Friday Host.
+    answers({ "/guss/status": { connected: false, shared_available: true } });
+    const shared = (await loadSteps(owner(SHOP), "KES")).at(-1);
+    expect(shared).toMatchObject({ key: "guss", done: false, action: "Turn on Guss", to: "/apps?item=guss" });
+    expect(shared?.external).toBeUndefined();
   });
 });
 

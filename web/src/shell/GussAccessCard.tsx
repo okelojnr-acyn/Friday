@@ -13,7 +13,9 @@ import {
   type GussAccessLevel,
   type GussVoidRequest,
 } from "../lib/guss";
+import { qrShape, type QrShape } from "../lib/qr";
 import { Badge } from "../ui/Badge";
+import { QrCode } from "../ui/QrCode";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { FieldWrap, Input, Select } from "../ui/Field";
@@ -136,6 +138,12 @@ function GussApprovals() {
 /** Guss inside Friday: which apps Guss may read or change, its key, and
  * who is linked. Each person's Friday role is their role in Guss, so the
  * same chain of command applies in Telegram. */
+/** A phone or tablet (touch first): open Telegram straight away; a
+ * computer gets a QR instead. */
+function onPhone(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+}
+
 export function GussAccessCard({ canManage }: { canManage: boolean }) {
   const [data, setData] = useState<GussAccess | null>(null);
   const [draft, setDraft] = useState<Record<string, GussAccessLevel>>({});
@@ -156,6 +164,8 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
   const [key, setKey] = useState<string | null>(null);
   // After "Link my Telegram": watch for the link to appear.
   const [waitingFrom, setWaitingFrom] = useState<number | null>(null);
+  // On a computer the link is shown as a QR to scan with the phone that has Telegram.
+  const [scan, setScan] = useState<{ link: string; qr: QrShape | null } | null>(null);
 
   function load() {
     getGussAccess()
@@ -178,6 +188,7 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
     if (waitingFrom === null) return;
     if (linkCount > waitingFrom) {
       setWaitingFrom(null);
+      setScan(null);
       setNotice({
         where: "telegram",
         text: "Linked: Guss knows your Telegram now",
@@ -365,6 +376,13 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
               onClick={() =>
                 run(
                   async () => {
+                    // A computer: show the link as a QR for the phone that has Telegram.
+                    if (!onPhone()) {
+                      const { link } = await gussWebLink(sessionOnly);
+                      setScan({ link, qr: await qrShape(link).catch(() => null) });
+                      setWaitingFrom(data.links.length);
+                      return;
+                    }
                     // Opened now, while the click still counts, or the
                     // browser blocks it as a pop-up.
                     const tab = window.open("", "_blank");
@@ -387,10 +405,23 @@ export function GussAccessCard({ canManage }: { canManage: boolean }) {
             >
               {busy === "open" ? "Opening Telegram…" : "Link my Telegram"}
             </Button>
-            <p className="field-label" style={{ margin: "6px 0 0" }}>
-              Opens @{data.bot_username} in Telegram; press Start there and
-              you're linked.
-            </p>
+            {scan ? (
+              <div style={{ marginTop: 8 }}>
+                <p className="field-label" style={{ margin: 0 }}>
+                  {scan.qr ? "Scan this with your phone's camera, then press Start in Telegram. " : ""}
+                  The link works once, for 15 minutes.
+                </p>
+                {scan.qr ? <QrCode qr={scan.qr} label={`QR code: link your Telegram to @${data.bot_username}`} /> : null}
+                <a href={scan.link} target="_blank" rel="noreferrer">
+                  Or open Telegram on this computer
+                </a>
+              </div>
+            ) : (
+              <p className="field-label" style={{ margin: "6px 0 0" }}>
+                Opens @{data.bot_username} in Telegram; press Start there and
+                you're linked.
+              </p>
+            )}
           </div>
         ) : null}
         <p className="field-label" style={{ marginBottom: 8 }}>

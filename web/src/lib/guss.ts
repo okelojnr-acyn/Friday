@@ -1,8 +1,13 @@
 import { api } from "./api";
 
 /** The org's Guss, reached through the kernel (kernel/internal/guss). */
-/** linked: this person's Telegram is linked (missing on an older kernel). */
-export const gussStatus = () => api.get<{ connected: boolean; linked?: boolean }>("/guss/status");
+/** linked: this person's Telegram is linked (missing on an older kernel).
+ * shared: the business uses Friday Host's shared Guss; shared_available:
+ * this Friday has one to turn on (Friday Cloud). */
+export const gussStatus = () =>
+  api.get<{ connected: boolean; linked?: boolean; shared?: boolean; shared_available?: boolean }>("/guss/status");
+/** The owner turns on the shared Guss (Friday Cloud): no bot to make. */
+export const turnOnSharedGuss = () => api.post<{ shared: boolean; bot: string }>("/guss/shared");
 export const gussChat = (text: string) => api.post<{ reply: string }>("/guss/chat", { text });
 export const gussReport = (window: "day" | "week" | "month") =>
   api.get<{ reply: string }>(`/guss/report?window=${window}`);
