@@ -370,7 +370,7 @@ func main() {
 	mux.Handle("POST /me/push/unsubscribe", requireAuth(http.HandlerFunc(pushes.Unsubscribe)))
 	gussHandlers := &guss.Handlers{Pool: pool, Box: secretsBox, Issuer: issuer, WebURL: corsOrigin,
 		// The demo Friday: someone trying it links Telegram only for that sign-in.
-		SessionOnly: len(authHandlers.Demo) > 0}
+		SessionOnly: len(authHandlers.Demo) > 0, Shared: guss.SharedFromEnv()}
 	// Guss's buttons follow apps, roles and jobs: told when they change, never polled.
 	org.OnAccessChange = gussHandlers.AccessChanged
 	org.OnAppsTurnedOn = gussHandlers.ReadNewApps
@@ -378,6 +378,8 @@ func main() {
 	mux.Handle("GET /guss/access", requireAuth(http.HandlerFunc(gussHandlers.Access)))
 	mux.Handle("PUT /guss/access", requireAuth(http.HandlerFunc(gussHandlers.SetAccess)))
 	mux.Handle("POST /guss/service-key", requireAuth(http.HandlerFunc(gussHandlers.NewServiceKey)))
+	mux.Handle("POST /guss/shared", requireAuth(http.HandlerFunc(gussHandlers.SetShared)))
+	mux.HandleFunc("POST /guss/svc/shared/whois", gussHandlers.Whois)
 	mux.Handle("POST /guss/link", requireAuth(http.HandlerFunc(gussHandlers.Link)))
 	mux.Handle("DELETE /guss/links/{telegram_id}", requireAuth(http.HandlerFunc(gussHandlers.Unlink)))
 	// Called by Guss itself with its service key (not a user session).

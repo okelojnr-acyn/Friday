@@ -72,8 +72,7 @@ func (h *Handlers) WebLinkCode(w http.ResponseWriter, r *http.Request) {
 // writeWebLink answers with a one-time t.me link (15 minutes) that ties
 // whoever opens it in Telegram to `userID`, once (Redeem).
 func (h *Handlers) writeWebLink(w http.ResponseWriter, r *http.Request, orgID, userID, sid string) {
-	var bot string
-	h.Pool.QueryRow(r.Context(), `SELECT bot_username FROM core.guss_service WHERE org_id = $1`, orgID).Scan(&bot)
+	bot := botUsername(r, h, orgID)
 	if bot == "" {
 		writeError(w, http.StatusConflict, "Guss hasn't told Friday its Telegram bot yet; update Guss, or send /link to it")
 		return
@@ -131,8 +130,11 @@ func (h *Handlers) CashierLinkCode(w http.ResponseWriter, r *http.Request) {
 // Guss's /start link-<code>: links that Telegram user to the person who
 // made the code, once.
 func (h *Handlers) Redeem(w http.ResponseWriter, r *http.Request) {
-	org, ok := h.requireService(w, r)
-	if !ok {
+	// The shared Guss doesn't know the business yet: the code says which.
+	org, ok := h.service(r)
+	byCode := !ok && h.sharedCaller(r) && r.Header.Get(OrgHeader) == ""
+	if !ok && !byCode {
+		writeError(w, http.StatusUnauthorized, "invalid Guss service key")
 		return
 	}
 	var body struct {
@@ -145,9 +147,12 @@ func (h *Handlers) Redeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var userID, sid string
-	err := h.Pool.QueryRow(r.Context(),
-		`DELETE FROM core.guss_web_codes WHERE code_hash = $1 AND org_id = $2 AND expires_at > now() RETURNING user_id::text, sid`,
-		sha("web:"+body.Code), org).Scan(&userID, &sid)
+	q := `DELETE FROM core.guss_web_codes WHERE code_hash = $1 AND org_id::text = $2 AND expires_at > now() RETURNING org_id::text, user_id::text, sid`
+	if byCode {
+		q = `DELETE FROM core.guss_web_codes WHERE code_hash = $1 AND $2 = '' AND expires_at > now()
+			AND org_id IN (SELECT org_id FROM core.guss_service WHERE shared) RETURNING org_id::text, user_id::text, sid`
+	}
+	err := h.Pool.QueryRow(r.Context(), q, sha("web:"+body.Code), org).Scan(&org, &userID, &sid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		log.Printf("guss redeem: no open web code for org %s", org)
 		writeError(w, http.StatusNotFound, "that link has expired or was used; press Link my Telegram in Friday again")
@@ -159,7 +164,8 @@ func (h *Handlers) Redeem(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := h.Pool.Exec(r.Context(),
 		`INSERT INTO core.guss_links (org_id, telegram_id, telegram_name, user_id, sid) VALUES ($1, $2, $3, $4::uuid, $5)
-		 ON CONFLICT (org_id, telegram_id) DO UPDATE SET user_id = EXCLUDED.user_id, telegram_name = EXCLUDED.telegram_name, sid = EXCLUDED.sid`,
+		 ON CONFLICT (org_id, telegram_id) DO UPDATE SET user_id = EXCLUDED.user_id, telegram_name = EXCLUDED.telegram_name, sid = EXCLUDED.sid,
+		   created_at = now()`,
 		org, body.TelegramID, body.Name, userID, sid); err != nil {
 		writeError(w, http.StatusInternalServerError, "couldn't save the link")
 		return
@@ -168,7 +174,7 @@ func (h *Handlers) Redeem(w http.ResponseWriter, r *http.Request) {
 	h.Pool.QueryRow(r.Context(), `SELECT u.email, m.role FROM core.users u JOIN core.memberships m ON m.user_id = u.id AND m.org_id = $1 WHERE u.id::text = $2`,
 		org, userID).Scan(&email, &role)
 	log.Printf("guss linked by web code: org %s, telegram %d, user %s", org, body.TelegramID, userID)
-	writeJSON(w, http.StatusOK, map[string]any{"email": email, "role": role, "guss_role": GussRole(role)})
+	writeJSON(w, http.StatusOK, map[string]any{"org_id": org, "email": email, "role": role, "guss_role": GussRole(role)})
 }
 
 // linkSid is the session a new link is tied to: "" for a lasting link, or
