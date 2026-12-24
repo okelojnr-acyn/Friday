@@ -79,4 +79,25 @@ func TestPosKernelRoutes(t *testing.T) {
 	if posKernelRoute("guss", httptest.NewRequest("POST", "/auth/pos/resume", nil)) {
 		t.Error("only a till PIN session may resume")
 	}
+	// Guss reads what its person may do and who's in the business; nothing else.
+	for _, c := range []struct {
+		method, path string
+		want         bool
+	}{
+		{"GET", "/orgs/me/permissions", true},
+		{"GET", "/orgs/members", true},
+		{"GET", "/orgs/locations", true},
+		{"POST", "/orgs/locations", false},
+		{"POST", "/orgs/members", false},
+		{"GET", "/orgs/settings", false},
+		{"GET", "/auth/me", false},
+		{"PUT", "/orgs/trade", false},
+	} {
+		if got := posKernelRoute("guss", httptest.NewRequest(c.method, c.path, nil)); got != c.want {
+			t.Errorf("guss %s %s = %v, want %v", c.method, c.path, got, c.want)
+		}
+	}
+	if posKernelRoute("supplier", httptest.NewRequest("GET", "/orgs/me/permissions", nil)) {
+		t.Error("a supplier's token reads no kernel route")
+	}
 }
