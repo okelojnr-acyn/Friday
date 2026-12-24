@@ -1203,9 +1203,9 @@ async def _restock(
     ids = [p.id for p in products]
     if not ids:
         return []
-    # shortcut: days are UTC days; use the business's timezone if late-evening sales skew a day.
-    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-    since = today - timedelta(days=restock.WINDOW_DAYS - 1)
+    # Rolling 24-hour days back from now: a calendar "today" that has only
+    # just begun would count as a whole day with no sales (CI caught it at 00:07).
+    since = datetime.now(UTC) - timedelta(days=restock.WINDOW_DAYS)
     # Day number since `since`, worked out in SQL so the session's TimeZone can't shift it.
     day = func.floor(func.extract("epoch", StockMove.created_at - since) / 86400)
     sold_rows = await session.execute(
