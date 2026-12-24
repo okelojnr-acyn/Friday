@@ -3725,6 +3725,9 @@
 .setup-step.is-done .setup-step-title { color: var(--text-muted); font-weight: 500; }
 .setup-step-body { padding: 0 2px 14px 34px; }
 .setup-step-body p { margin: 0 0 12px; color: var(--text-muted); font-size: 14px; line-height: 1.45; }
+.setup-skip { margin-left: 8px; height: 36px; padding: 0 12px; border: 0; background: transparent; color: var(--text-muted); font-size: 14px; cursor: pointer; border-radius: 8px; }
+.setup-skip:hover { color: var(--text); }
+.setup-skipped { margin-left: auto; font-size: 12px; color: var(--text-muted); }
 .setup-hide {
   margin-top: 6px;
   padding: 8px 2px;
