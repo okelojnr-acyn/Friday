@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { TillSheet } from "./TillSheet";
 import { useAuth } from "../../lib/auth";
 import { ApiError } from "../../lib/api";
+import { qrShape, type QrShape } from "../../lib/qr";
 import {
   clearPosPin,
   forgetThisTill,
@@ -155,7 +156,7 @@ function ManagerPanel() {
   const [error, setError] = useState<string | null>(null);
   const [tillName, setTillName] = useState("Till");
   const [settingFor, setSettingFor] = useState<string | null>(null);
-  const [telegram, setTelegram] = useState<{ userId: string; link: string } | null>(null);
+  const [telegram, setTelegram] = useState<{ userId: string; link: string; qr: QrShape | null } | null>(null);
   const [trusted, setTrusted] = useState(!!posDeviceToken());
   const thisId = posDeviceId();
 
@@ -268,7 +269,8 @@ function ManagerPanel() {
                     onClick={act(async () => {
                       try {
                         const { link } = await cashierTelegramLink(p.user_id);
-                        setTelegram({ userId: p.user_id, link });
+                        // No QR (encoder didn't load): the link and Copy/Share still work.
+                        setTelegram({ userId: p.user_id, link, qr: await qrShape(link).catch(() => null) });
                       } catch (err) {
                         // A kernel from before cashier links: say so plainly.
                         if (err instanceof ApiError && err.status === 404 && !err.message.includes("person")) {
@@ -285,9 +287,24 @@ function ManagerPanel() {
               {telegram?.userId === p.user_id ? (
                 <div style={{ flexBasis: "100%" }} className="till-text">
                   <p>
-                    Send this to {p.name || "the cashier"} and have them open it on their phone in Telegram. It works once,
-                    for 15 minutes, and links their Telegram to Guss as this cashier.
+                    {telegram.qr ? "Have " + (p.name || "the cashier") + " scan this with their phone camera, or send them the link. " : "Send this to " + (p.name || "the cashier") + " and have them open it on their phone in Telegram. "}
+                    It works once, for 15 minutes, and links their Telegram to Guss as this cashier.
                   </p>
+                  {telegram.qr ? (
+                    // Dark on white in either theme: phone cameras need the contrast.
+                    <svg
+                      role="img"
+                      aria-label={`QR code: Telegram link for ${p.name || "the cashier"}`}
+                      width={220}
+                      height={220}
+                      viewBox={`-4 -4 ${telegram.qr.size + 8} ${telegram.qr.size + 8}`}
+                      shapeRendering="crispEdges"
+                      style={{ display: "block", background: "#fff", borderRadius: 8, margin: "8px 0" }}
+                    >
+                      <rect x={-4} y={-4} width={telegram.qr.size + 8} height={telegram.qr.size + 8} fill="#fff" />
+                      <path d={telegram.qr.d} fill="#000" />
+                    </svg>
+                  ) : null}
                   <p style={{ wordBreak: "break-all" }}>
                     <a href={telegram.link} target="_blank" rel="noreferrer">
                       {telegram.link}
