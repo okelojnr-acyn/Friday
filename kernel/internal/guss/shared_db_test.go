@@ -174,11 +174,12 @@ func TestSharedGuss(t *testing.T) {
 	}
 
 	// Pushes reach the shared Guss naming the business; Status says connected.
-	// (SetShared's own push may land too: it runs in the background.)
+	// (SetShared's own pushes may land too, the second business's among them:
+	// they run in the background.)
 	h.AccessChanged(on)
 	mu.Lock()
 	for _, p := range pushed {
-		if p != on+" /api/access-changed" {
+		if p != on+" /api/access-changed" && p != two+" /api/access-changed" {
 			t.Fatalf("pushes %v", pushed)
 		}
 	}
