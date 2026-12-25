@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -135,6 +137,33 @@ func TestSharedGuss(t *testing.T) {
 		t.Fatalf("whois unlinked: %d", c)
 	}
 
+	// One person in two shared businesses (owner 2026-12-25): the newest link
+	// first, both listed; /switch picks the other; a business they aren't
+	// linked to (or one without shared Guss) can't be picked.
+	two, twoOwner := newOrg()
+	w2 := httptest.NewRecorder()
+	h.SetShared(w2, as(two, twoOwner, httptest.NewRequest(http.MethodPost, "/guss/shared", nil)))
+	// A Telegram id of its own, so links left by earlier runs don't count.
+	tg := fmt.Sprint(time.Now().UnixNano()%1_000_000_000 + 1000)
+	for _, b := range [][2]string{{on, onOwner}, {two, twoOwner}} {
+		code := strings.TrimPrefix(link(b[0], b[1]), "https://t.me/FridayGussBot?start=link-")
+		if c, body := svc(h.Redeem, "/guss/svc/redeem", "", `{"code": "`+code+`", "telegram_id": `+tg+`, "name": "Amina"}`); c != 200 {
+			t.Fatalf("redeem: %d %s", c, body)
+		}
+	}
+	if c, body := svc(h.Whois, "/guss/svc/shared/whois", "", `{"telegram_id": `+tg+`}`); c != 200 || !strings.HasPrefix(body, `{"businesses":[{"org_id":"`+two+`"`) || !strings.Contains(body, `"org_id":"`+on+`"`) || !strings.Contains(body, `"org_id":"`+two+`","time_zone"`) {
+		t.Fatalf("whois in two: %d %s", c, body)
+	}
+	if c, body := svc(h.Whois, "/guss/svc/shared/whois", "", `{"telegram_id": `+tg+`, "choose": "`+on+`"}`); c != 200 || !strings.HasSuffix(strings.TrimSpace(body), `"org_id":"`+on+`","time_zone":"`+mustTZ(body)+`"}`) {
+		t.Fatalf("switch: %d %s", c, body)
+	}
+	if c, body := svc(h.Whois, "/guss/svc/shared/whois", "", `{"telegram_id": `+tg+`}`); c != 200 || !strings.Contains(body, `"name":"Shop","org_id":"`+on+`"`) {
+		t.Fatalf("the choice stays: %d %s", c, body)
+	}
+	if c, _ := svc(h.Whois, "/guss/svc/shared/whois", "", `{"telegram_id": `+tg+`, "choose": "`+off+`"}`); c != http.StatusNotFound {
+		t.Fatalf("picking a business without shared Guss: %d", c)
+	}
+
 	// A code from a business without shared Guss can't be redeemed by it.
 	other := "other-" + off
 	_, err = pool.Exec(ctx, `INSERT INTO core.guss_web_codes (code_hash, org_id, user_id, expires_at) VALUES ($1, $2, $3, now() + interval '5 minutes')`,
@@ -162,4 +191,14 @@ func TestSharedGuss(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"connected":true`) || !strings.Contains(w.Body.String(), `"linked":true`) {
 		t.Fatalf("status %s", w.Body.String())
 	}
+}
+
+// mustTZ is the time zone at the end of a whois answer.
+func mustTZ(body string) string {
+	i := strings.LastIndex(body, `"time_zone":"`)
+	if i < 0 {
+		return ""
+	}
+	rest := body[i+len(`"time_zone":"`):]
+	return rest[:strings.Index(rest, `"`)]
 }
