@@ -191,4 +191,21 @@ func TestCatalogSuggestsByTrade(t *testing.T) {
 	if _, body := do("owner", "PUT", "/orgs/trade", `{"trade":"restaurant","turn_on":true}`); !bytes.Contains(body, []byte(`"turned_on":[]`)) {
 		t.Fatalf("again: %s", body)
 	}
+
+	// Friday Host takes the type over (system/dev/PLAN-BUSINESS-TYPE.md): an
+	// exact switch while trying things out turns the old type's apps off;
+	// from then on Friday's own settings can't change it.
+	code, body = do("owner", "PUT", "/orgs/trade", `{"trade":"rentals","turn_on":true,"managed":true,"exact":true}`)
+	if code != 200 || !bytes.Contains(body, []byte(`"properties"`)) || !bytes.Contains(body, []byte(`"turned_off":[`)) || !bytes.Contains(body, []byte(`"hospitality"`)) {
+		t.Fatalf("managed exact switch: %d %s", code, body)
+	}
+	if apps = list(); apps["hospitality"].Installed || apps["inventory"].Installed || !apps["properties"].Installed {
+		t.Fatalf("after an exact switch to rentals: %+v", apps)
+	}
+	if code, _ := do("owner", "PUT", "/orgs/trade", `{"trade":"shop"}`); code != http.StatusConflict {
+		t.Fatalf("Friday changed a managed type: %d", code)
+	}
+	if _, body := do("owner", "GET", "/orgs/trade", ""); !bytes.Contains(body, []byte(`"managed":true`)) || !bytes.Contains(body, []byte(`"trade":"rentals"`)) {
+		t.Fatalf("managed trade: %s", body)
+	}
 }

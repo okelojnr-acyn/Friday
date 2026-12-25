@@ -175,12 +175,14 @@ func (c *Catalog) Trade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var trade string
-	if err := c.Pool.QueryRow(r.Context(), `SELECT trade FROM core.orgs WHERE id = $1`, claims.OrgID).Scan(&trade); err != nil {
+	var managed bool
+	if err := c.Pool.QueryRow(r.Context(), `SELECT trade, trade_managed FROM core.orgs WHERE id = $1`, claims.OrgID).Scan(&trade, &managed); err != nil {
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"trade": trade, "trades": Trades})
+	// managed: Friday Host sets the type; Friday shows it read-only.
+	json.NewEncoder(w).Encode(map[string]any{"trade": trade, "trades": Trades, "managed": managed})
 }
 
 // SetTrade (PUT /orgs/trade {"trade": "pharmacy"}): owners and admins.
@@ -188,6 +190,10 @@ func (c *Catalog) Trade(w http.ResponseWriter, r *http.Request) {
 // "turn_on": true it turns on the trade's apps that are off (a supermarket
 // that becomes a restaurant gets Hospitality, and Guss its buttons) and
 // answers {"trade", "turned_on": [...]}; without it, 204 as before.
+// "managed": true is Friday Host setting it: the type is Friday Host's from
+// then on (a change from Friday itself is refused). "exact": true (Friday
+// Host, while the business is still trying things out) also turns off the
+// apps the new type doesn't use and answers "turned_off".
 func (c *Catalog) SetTrade(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -199,8 +205,10 @@ func (c *Catalog) SetTrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Trade  string `json:"trade"`
-		TurnOn bool   `json:"turn_on"`
+		Trade   string `json:"trade"`
+		TurnOn  bool   `json:"turn_on"`
+		Managed bool   `json:"managed"`
+		Exact   bool   `json:"exact"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "send {\"trade\": \"...\"}", http.StatusBadRequest)
@@ -210,9 +218,34 @@ func (c *Catalog) SetTrade(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown trade", http.StatusBadRequest)
 		return
 	}
-	if _, err := c.Pool.Exec(r.Context(), `UPDATE core.orgs SET trade = $2 WHERE id = $1`, claims.OrgID, in.Trade); err != nil {
+	var managed bool
+	if err := c.Pool.QueryRow(r.Context(), `SELECT trade_managed FROM core.orgs WHERE id = $1`, claims.OrgID).Scan(&managed); err != nil {
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
+	}
+	if managed && !in.Managed {
+		http.Error(w, "change the business type in Friday Host (Settings, Business type)", http.StatusConflict)
+		return
+	}
+	if _, err := c.Pool.Exec(r.Context(), `UPDATE core.orgs SET trade = $2, trade_managed = trade_managed OR $3 WHERE id = $1`, claims.OrgID, in.Trade, in.Managed); err != nil {
+		http.Error(w, "db error", http.StatusInternalServerError)
+		return
+	}
+	off := []string{}
+	if in.Exact && in.Managed {
+		rows, err := c.Pool.Query(r.Context(), `DELETE FROM core.app_installs WHERE org_id = $1 AND NOT (app_name = ANY($2)) RETURNING app_name`, claims.OrgID, TradeApps[in.Trade])
+		if err != nil {
+			http.Error(w, "db error", http.StatusInternalServerError)
+			return
+		}
+		for rows.Next() {
+			var a string
+			if rows.Scan(&a) == nil {
+				off = append(off, a)
+			}
+		}
+		rows.Close()
+		c.On.Forget(claims.OrgID)
 	}
 	if !in.TurnOn {
 		w.WriteHeader(http.StatusNoContent)
@@ -235,5 +268,5 @@ func (c *Catalog) SetTrade(w http.ResponseWriter, r *http.Request) {
 	appsTurnedOn(claims.OrgID, on)
 	c.On.Forget(claims.OrgID)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"trade": in.Trade, "turned_on": on})
+	json.NewEncoder(w).Encode(map[string]any{"trade": in.Trade, "turned_on": on, "turned_off": off})
 }

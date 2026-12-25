@@ -139,6 +139,15 @@ function TradeCard({ apps, onChanged }: { apps: AppCatalogEntry[]; onChanged: ()
     setKept(seen);
   }
 
+  // Friday Host sets the type (one source for websites, samples and Guss).
+  if (info.managed) {
+    return (
+      <div className="hub-trade-line">
+        <span className="field-label">Business: {tradeLabel || "not set"}</span>
+        <span className="field-label">Set in Friday Host (Settings, Business type), so your website, samples and Guss follow it.</span>
+      </div>
+    );
+  }
   if (!info.trade || editing) {
     return (
       <Card className="hub-trade">

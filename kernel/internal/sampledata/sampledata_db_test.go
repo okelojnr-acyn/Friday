@@ -324,3 +324,36 @@ func TestRestaurantSampleHasRecipes(t *testing.T) {
 		t.Fatalf("only %d ingredients", n)
 	}
 }
+
+// Samples aren't real data; the owner's first invoice is (Friday Host locks
+// the business type on it).
+func TestRealDataIgnoresSamples(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	org := newOrg(t, pool)
+	h := &Handler{Pool: pool, Seed: fakeSeed(pool, org, false), Settle: 10 * time.Second}
+	real := func() string {
+		h.Claims = func(r *http.Request) (string, string, string, bool) { return org, "owner", "", true }
+		w := httptest.NewRecorder()
+		h.RealData(w, httptest.NewRequest("GET", "/orgs/real-data", nil))
+		if w.Code != 200 {
+			t.Fatalf("real data: %d %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	if b := real(); !strings.Contains(b, `"real":false`) {
+		t.Fatalf("new business: %s", b)
+	}
+	if w := do(h, "POST", org, "owner"); w.Code != http.StatusCreated {
+		t.Fatalf("seed: %d %s", w.Code, w.Body)
+	}
+	if b := real(); !strings.Contains(b, `"real":false`) {
+		t.Fatalf("samples counted as real: %s", b)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO invoicing.invoices (org_id) VALUES ($1)`, org); err != nil {
+		t.Fatal(err)
+	}
+	if b := real(); !strings.Contains(b, `"real":true`) || !strings.Contains(b, `invoicing`) {
+		t.Fatalf("own invoice: %s", b)
+	}
+}

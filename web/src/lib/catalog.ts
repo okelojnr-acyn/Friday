@@ -9,6 +9,8 @@ export interface TradeInfo {
   /** "" when not known yet. */
   trade: string;
   trades: { key: string; label: string }[];
+  /** Friday Host sets the type; Friday shows it read-only (an older kernel: absent). */
+  managed?: boolean;
 }
 /** What the business does (an older kernel: null, and nothing is suggested). */
 export const fetchTrade = () => api.cached<TradeInfo>("/orgs/trade", LONG).catch(() => null);
