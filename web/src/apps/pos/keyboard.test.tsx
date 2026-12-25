@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const resumeTill = vi.fn();
@@ -57,10 +57,12 @@ describe("PIN sign-in", () => {
     const onClockedIn = vi.fn();
     render(<PinSignIn onClockedIn={onClockedIn} onBack={() => {}} />);
     await screen.findByText("Amina");
-    type(["9", "8", "7"]);
-    expect(dots()).toBe("3 of 6 digits");
-    type(["Escape"]);
-    expect(dots()).toBe("0 of 6 digits");
+    // The keypad listens from an effect: let it attach before typing (CI is slower).
+    await act(async () => {});
+    await act(async () => type(["9", "8", "7"]));
+    await waitFor(() => expect(dots()).toBe("3 of 6 digits"));
+    await act(async () => type(["Escape"]));
+    await waitFor(() => expect(dots()).toBe("0 of 6 digits"));
     await act(async () => type(["1", "2", "3", "4", "5", "6"]));
     expect(loginWithPin).toHaveBeenCalledWith("u1", "123456");
     expect(onClockedIn).toHaveBeenCalled();

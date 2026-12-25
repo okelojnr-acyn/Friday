@@ -68,41 +68,153 @@ func TradeSeeder(base string) Seeder {
 		switch trade {
 		case "restaurant", "bar", "hotel", "guesthouse":
 			return seedRestaurant(api)
-		case "rentals", "property":
+		case "rentals", "property", "real estate":
 			return seedLandlord(api)
+		case "hire", "boat hire", "water sports":
+			return seedHire(api)
 		}
-		return seedShop(api)
+		return seedCatalog(api, catalogFor(trade))
 	}
 }
 
 type apiFunc func(method, path string, body, out any) error
 
-// seedShop is the old public demo's shop (deploy/demo/seed.py).
-func seedShop(api apiFunc) error {
-	// Shelf prices include VAT (the Kenyan default the preset sets).
-	type p struct {
-		name, cat   string
-		price, cost int64
-		qty         int
+// item is a sample product (prices include VAT, the Kenyan default the
+// preset sets); a service has no stock.
+type item struct {
+	name, cat   string
+	price, cost int64
+	qty         int
+	service     bool
+}
+
+type line struct {
+	name string
+	qty  int64
+}
+
+// catalog is a trade's sample shop: what it sells, cash sales at the till,
+// and two customers who buy on account.
+type catalog struct {
+	items     []item
+	sales     [][]line
+	accounts  [2]string
+	onAccount [2][]line
+}
+
+// catalogFor is the sample shop for a trade (owner 2026-12-25: a fashion
+// shop or a pharmacy must not get groceries); groceries for the rest.
+func catalogFor(trade string) catalog {
+	switch trade {
+	case "fashion":
+		return catalog{items: []item{
+			{"Linen shirt", "Men", 250000, 140000, 20, false},
+			{"Chino trousers", "Men", 320000, 180000, 18, false},
+			{"Wrap dress", "Women", 380000, 210000, 15, false},
+			{"Kitenge skirt", "Women", 220000, 120000, 25, false},
+			{"Denim jacket", "Unisex", 450000, 260000, 10, false},
+			{"Leather sandals", "Shoes", 280000, 150000, 16, false},
+			{"Canvas sneakers", "Shoes", 350000, 200000, 14, false},
+			{"Leather handbag", "Bags", 520000, 300000, 8, false},
+			{"Kikoy scarf", "Accessories", 90000, 45000, 30, false},
+			{"Alterations", "Services", 50000, 0, 0, true},
+		}, sales: [][]line{
+			{{"Linen shirt", 1}, {"Chino trousers", 1}},
+			{{"Wrap dress", 1}},
+			{{"Kitenge skirt", 2}, {"Kikoy scarf", 1}},
+			{{"Canvas sneakers", 1}},
+			{{"Leather handbag", 1}, {"Alterations", 1}},
+		}, accounts: [2]string{"Savannah Hotel", "Hillside School"},
+			onAccount: [2][]line{{{"Linen shirt", 6}}, {{"Kitenge skirt", 10}}}}
+	case "liquor":
+		return catalog{items: []item{
+			{"Red wine 750ml", "Wine", 120000, 80000, 24, false},
+			{"White wine 750ml", "Wine", 110000, 72000, 24, false},
+			{"Whisky 750ml", "Spirits", 280000, 200000, 12, false},
+			{"Vodka 750ml", "Spirits", 150000, 100000, 18, false},
+			{"Gin 750ml", "Spirits", 180000, 120000, 15, false},
+			{"Lager 500ml", "Beer", 25000, 17000, 120, false},
+			{"Cider 330ml", "Beer", 30000, 20000, 48, false},
+			{"Tonic water 300ml", "Mixers", 8000, 5000, 60, false},
+			{"Ice 2kg", "Mixers", 15000, 8000, 30, false},
+		}, sales: [][]line{
+			{{"Lager 500ml", 6}},
+			{{"Red wine 750ml", 1}, {"Ice 2kg", 1}},
+			{{"Gin 750ml", 1}, {"Tonic water 300ml", 4}},
+			{{"Whisky 750ml", 1}},
+			{{"Cider 330ml", 4}, {"Lager 500ml", 2}},
+		}, accounts: [2]string{"Savannah Hotel", "Lakeside Lounge"},
+			onAccount: [2][]line{{{"Red wine 750ml", 12}, {"White wine 750ml", 12}}, {{"Lager 500ml", 48}}}}
+	case "pharmacy":
+		return catalog{items: []item{
+			{"Paracetamol 500mg (20)", "Pain relief", 15000, 8000, 80, false},
+			{"Ibuprofen 400mg (20)", "Pain relief", 25000, 14000, 60, false},
+			{"Cough syrup 100ml", "Cold and flu", 38000, 22000, 30, false},
+			{"Vitamin C (30)", "Vitamins", 45000, 26000, 40, false},
+			{"Oral rehydration salts (10)", "First aid", 20000, 11000, 50, false},
+			{"Plasters (20)", "First aid", 18000, 9000, 40, false},
+			{"Hand sanitiser 250ml", "Hygiene", 30000, 17000, 35, false},
+			{"Dairy meal 70kg", "Animal feeds", 340000, 290000, 10, false},
+			{"Dog dewormer (4)", "Animal health", 60000, 35000, 20, false},
+			{"Blood pressure check", "Services", 20000, 0, 0, true},
+		}, sales: [][]line{
+			{{"Paracetamol 500mg (20)", 1}, {"Cough syrup 100ml", 1}},
+			{{"Vitamin C (30)", 2}},
+			{{"Oral rehydration salts (10)", 1}, {"Plasters (20)", 1}},
+			{{"Blood pressure check", 1}},
+			{{"Dog dewormer (4)", 1}, {"Dairy meal 70kg", 1}},
+		}, accounts: [2]string{"St. Mary's Clinic", "Hillside School"},
+			onAccount: [2][]line{{{"Ibuprofen 400mg (20)", 20}}, {{"Plasters (20)", 10}, {"Hand sanitiser 250ml", 10}}}}
+	case "services", "ngo":
+		return catalog{items: []item{
+			{"Consultation (1 hour)", "Services", 250000, 0, 0, true},
+			{"Standard service", "Services", 500000, 0, 0, true},
+			{"Call-out fee", "Services", 100000, 0, 0, true},
+			{"Monthly support", "Services", 1500000, 0, 0, true},
+		}, sales: [][]line{
+			{{"Consultation (1 hour)", 1}},
+			{{"Standard service", 1}, {"Call-out fee", 1}},
+			{{"Consultation (1 hour)", 2}},
+		}, accounts: [2]string{"Savannah Hotel", "Hillside School"},
+			onAccount: [2][]line{{{"Monthly support", 1}}, {{"Standard service", 2}}}}
 	}
-	products := []p{
-		{"Unga wa Ugali 2kg", "Flour & grains", 21000, 17500, 60},
-		{"Rice Pishori 1kg", "Flour & grains", 22000, 18000, 45},
-		{"Sugar 1kg", "Flour & grains", 18500, 15500, 50},
-		{"Cooking Oil 1L", "Cooking", 32000, 26500, 30},
-		{"Milk 500ml", "Dairy", 6500, 5200, 80},
-		{"Yoghurt 500ml", "Dairy", 13000, 10000, 24},
-		{"Bread 400g", "Bakery", 6500, 5200, 40},
-		{"Eggs (tray of 30)", "Fresh", 48000, 42000, 12},
-		{"Tomatoes 1kg", "Fresh", 12000, 8000, 25},
-		{"Bar Soap 800g", "Household", 25000, 20000, 30},
-		{"Tissue (10 rolls)", "Household", 52000, 44000, 15},
-		{"Soda 500ml", "Drinks", 7000, 5000, 96},
-	}
+	return catalog{items: []item{
+		{"Unga wa Ugali 2kg", "Flour & grains", 21000, 17500, 60, false},
+		{"Rice Pishori 1kg", "Flour & grains", 22000, 18000, 45, false},
+		{"Sugar 1kg", "Flour & grains", 18500, 15500, 50, false},
+		{"Cooking Oil 1L", "Cooking", 32000, 26500, 30, false},
+		{"Milk 500ml", "Dairy", 6500, 5200, 80, false},
+		{"Yoghurt 500ml", "Dairy", 13000, 10000, 24, false},
+		{"Bread 400g", "Bakery", 6500, 5200, 40, false},
+		{"Eggs (tray of 30)", "Fresh", 48000, 42000, 12, false},
+		{"Tomatoes 1kg", "Fresh", 12000, 8000, 25, false},
+		{"Bar Soap 800g", "Household", 25000, 20000, 30, false},
+		{"Tissue (10 rolls)", "Household", 52000, 44000, 15, false},
+		{"Soda 500ml", "Drinks", 7000, 5000, 96, false},
+	}, sales: [][]line{
+		{{"Unga wa Ugali 2kg", 2}, {"Sugar 1kg", 1}, {"Milk 500ml", 4}},
+		{{"Bread 400g", 2}, {"Milk 500ml", 2}},
+		{{"Cooking Oil 1L", 1}, {"Rice Pishori 1kg", 2}, {"Tomatoes 1kg", 1}},
+		{{"Soda 500ml", 6}},
+		{{"Eggs (tray of 30)", 1}, {"Bread 400g", 1}},
+		{{"Bar Soap 800g", 2}, {"Tissue (10 rolls)", 1}},
+		{{"Yoghurt 500ml", 3}, {"Soda 500ml", 2}},
+	}, accounts: [2]string{"Savannah Hotel", "Hillside School"},
+		onAccount: [2][]line{{{"Eggs (tray of 30)", 10}, {"Milk 500ml", 40}}, {{"Unga wa Ugali 2kg", 20}, {"Sugar 1kg", 10}}}}
+}
+
+// seedCatalog fills a shop: the products (on the website too), a till, cash
+// sales, two customers on account with sent invoices, and CRM deals.
+func seedCatalog(api apiFunc, c catalog) error {
 	var bulk []map[string]any
-	for _, x := range products {
-		bulk = append(bulk, map[string]any{"name": x.name, "category": x.cat, "price_cents": x.price, "cost_cents": x.cost,
-			"on_hand_qty": x.qty, "reorder_point": max(5, x.qty/5)})
+	for _, x := range c.items {
+		p := map[string]any{"name": x.name, "category": x.cat, "price_cents": x.price, "cost_cents": x.cost}
+		if x.service {
+			p["kind"] = "service"
+		} else {
+			p["on_hand_qty"], p["reorder_point"] = x.qty, max(5, x.qty/5)
+		}
+		bulk = append(bulk, p)
 	}
 	var made []product
 	if err := api("POST", "/api/inventory/products/bulk", map[string]any{"products": bulk}, &made); err != nil {
@@ -115,20 +227,7 @@ func seedShop(api apiFunc) error {
 	if err := api("POST", "/api/invoicing/pos/registers", map[string]any{"name": "Till 1"}, nil); err != nil {
 		return err
 	}
-	type line struct {
-		name string
-		qty  int64
-	}
-	sales := [][]line{
-		{{"Unga wa Ugali 2kg", 2}, {"Sugar 1kg", 1}, {"Milk 500ml", 4}},
-		{{"Bread 400g", 2}, {"Milk 500ml", 2}},
-		{{"Cooking Oil 1L", 1}, {"Rice Pishori 1kg", 2}, {"Tomatoes 1kg", 1}},
-		{{"Soda 500ml", 6}},
-		{{"Eggs (tray of 30)", 1}, {"Bread 400g", 1}},
-		{{"Bar Soap 800g", 2}, {"Tissue (10 rolls)", 1}},
-		{{"Yoghurt 500ml", 3}, {"Soda 500ml", 2}},
-	}
-	for i, ls := range sales {
+	for i, ls := range c.sales {
 		var total int64
 		var lines []map[string]any
 		for _, l := range ls {
@@ -147,27 +246,21 @@ func seedShop(api apiFunc) error {
 		}
 	}
 	// Customers who buy on account, and their invoices.
-	var hotel, school struct {
-		ID string `json:"id"`
-	}
-	if err := api("POST", "/api/invoicing/customers", map[string]any{"name": "Savannah Hotel", "company": "Savannah Hotel Ltd", "payment_terms_days": 14}, &hotel); err != nil {
-		return err
-	}
-	if err := api("POST", "/api/invoicing/customers", map[string]any{"name": "Hillside School", "payment_terms_days": 30, "credit_limit_cents": 5000000}, &school); err != nil {
-		return err
-	}
-	for _, c := range []struct {
-		id    string
-		lines []line
-	}{{hotel.ID, []line{{"Eggs (tray of 30)", 10}, {"Milk 500ml", 40}}}, {school.ID, []line{{"Unga wa Ugali 2kg", 20}, {"Sugar 1kg", 10}}}} {
+	for i, name := range c.accounts {
+		var cust struct {
+			ID string `json:"id"`
+		}
+		if err := api("POST", "/api/invoicing/customers", map[string]any{"name": name, "payment_terms_days": 14 + 16*i}, &cust); err != nil {
+			return err
+		}
 		var lines []map[string]any
-		for _, l := range c.lines {
+		for _, l := range c.onAccount[i] {
 			lines = append(lines, map[string]any{"description": l.name, "quantity": l.qty, "unit_price_cents": by[l.name].PriceCents, "product_id": by[l.name].ID})
 		}
 		var inv struct {
 			ID string `json:"id"`
 		}
-		if err := api("POST", "/api/invoicing/invoices", map[string]any{"customer_id": c.id, "currency": "KES", "lines": lines}, &inv); err != nil {
+		if err := api("POST", "/api/invoicing/invoices", map[string]any{"customer_id": cust.ID, "currency": "KES", "lines": lines}, &inv); err != nil {
 			return err
 		}
 		if err := api("PATCH", "/api/invoicing/invoices/"+inv.ID+"/status", map[string]any{"status": "sent"}, nil); err != nil {
@@ -192,6 +285,30 @@ func seedShop(api apiFunc) error {
 		}
 	}
 	return nil
+}
+
+// seedHire: machines in Fleets (what the website's hire section counts and
+// books) and the packages sold as Inventory services, with till sales.
+func seedHire(api apiFunc) error {
+	for _, v := range []struct{ name, kind string }{
+		{"Jet ski 1", "jetski"}, {"Jet ski 2", "jetski"}, {"Jet ski 3", "jetski"}, {"Speedboat", "boat"},
+	} {
+		if err := api("POST", "/api/fleets/vehicles", map[string]any{"name": v.name, "kind": v.kind, "fuel_type": "gasoline", "status": "active"}, nil); err != nil {
+			return err
+		}
+	}
+	return seedCatalog(api, catalog{items: []item{
+		{"Jet ski 30 min", "Jet ski", 400000, 0, 0, true},
+		{"Jet ski 1 hour", "Jet ski", 700000, 0, 0, true},
+		{"Boat trip 2 hours", "Boat", 1200000, 0, 0, true},
+		{"Snorkel set hire", "Extras", 50000, 0, 0, true},
+		{"Life jacket", "Shop", 350000, 220000, 10, false},
+	}, sales: [][]line{
+		{{"Jet ski 30 min", 2}},
+		{{"Boat trip 2 hours", 1}, {"Snorkel set hire", 4}},
+		{{"Jet ski 1 hour", 1}},
+	}, accounts: [2]string{"Savannah Hotel", "Coral Beach Resort"},
+		onAccount: [2][]line{{{"Boat trip 2 hours", 3}}, {{"Jet ski 30 min", 6}}}})
 }
 
 // seedRestaurant: a menu (on the website too) and the floor's tables.
