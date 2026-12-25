@@ -415,6 +415,7 @@ func main() {
 			return c.OrgID, c.Role, c.Via, true
 		}}
 	mux.Handle("GET /orgs/sample-data", requireAuth(http.HandlerFunc(samples.Status)))
+	mux.Handle("GET /orgs/real-data", requireAuth(http.HandlerFunc(samples.RealData)))
 	mux.Handle("POST /orgs/sample-data", requireAuth(http.HandlerFunc(samples.Create)))
 	mux.Handle("DELETE /orgs/sample-data", requireAuth(http.HandlerFunc(samples.Delete)))
 	// Plan 2.4: read a customer's old database for the import screen.
