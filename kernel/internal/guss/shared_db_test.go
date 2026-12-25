@@ -160,6 +160,12 @@ func TestSharedGuss(t *testing.T) {
 	if c, body := svc(h.Whois, "/guss/svc/shared/whois", "", `{"telegram_id": `+tg+`}`); c != 200 || !strings.Contains(body, `"name":"Shop","org_id":"`+on+`"`) {
 		t.Fatalf("the choice stays: %d %s", c, body)
 	}
+	// Paused (unpaid in Friday Host): Guss is told, and stays quiet for it.
+	pool.Exec(ctx, `UPDATE core.orgs SET suspended_at = now() WHERE id::text = $1`, on)
+	if c, body := svc(h.Whois, "/guss/svc/shared/whois", "", `{"telegram_id": `+tg+`}`); c != http.StatusPaymentRequired || !strings.Contains(body, `"code":"suspended"`) {
+		t.Fatalf("paused business: %d %s", c, body)
+	}
+	pool.Exec(ctx, `UPDATE core.orgs SET suspended_at = NULL WHERE id::text = $1`, on)
 	if c, _ := svc(h.Whois, "/guss/svc/shared/whois", "", `{"telegram_id": `+tg+`, "choose": "`+off+`"}`); c != http.StatusNotFound {
 		t.Fatalf("picking a business without shared Guss: %d", c)
 	}

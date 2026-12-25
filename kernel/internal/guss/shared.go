@@ -146,7 +146,7 @@ func (h *Handlers) Whois(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rows, err := h.Pool.Query(ctx, `SELECT l.org_id::text, o.name, o.currency, o.time_zone FROM core.guss_links l
+	rows, err := h.Pool.Query(ctx, `SELECT l.org_id::text, o.name, o.currency, o.time_zone, o.suspended_at IS NOT NULL FROM core.guss_links l
 		JOIN core.guss_service s ON s.org_id = l.org_id AND s.shared JOIN core.orgs o ON o.id = l.org_id
 		WHERE l.telegram_id = $1 ORDER BY l.chosen_at DESC NULLS LAST, l.created_at DESC`, body.TelegramID)
 	if err != nil {
@@ -154,14 +154,15 @@ func (h *Handlers) Whois(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type business struct {
-		OrgID    string `json:"org_id"`
-		Name     string `json:"name"`
-		Currency string `json:"currency"`
-		TimeZone string `json:"time_zone"`
+		OrgID     string `json:"org_id"`
+		Name      string `json:"name"`
+		Currency  string `json:"currency"`
+		TimeZone  string `json:"time_zone"`
+		suspended bool
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (business, error) {
 		var b business
-		return b, row.Scan(&b.OrgID, &b.Name, &b.Currency, &b.TimeZone)
+		return b, row.Scan(&b.OrgID, &b.Name, &b.Currency, &b.TimeZone, &b.suspended)
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
@@ -172,6 +173,12 @@ func (h *Handlers) Whois(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cur := list[0]
+	// A paused business (an unpaid Friday Host trial or renewal): Guss stays
+	// quiet for it and says why, like Friday's own 402.
+	if cur.suspended {
+		writeJSON(w, http.StatusPaymentRequired, map[string]string{"error": cur.Name + " is paused until it's paid in Friday Host", "code": "suspended", "name": cur.Name})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"org_id": cur.OrgID, "name": cur.Name, "currency": cur.Currency,
 		"time_zone": cur.TimeZone, "businesses": list})
 }
