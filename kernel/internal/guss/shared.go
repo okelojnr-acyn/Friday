@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -115,34 +114,64 @@ func (h *Handlers) SetShared(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"shared": true, "bot": h.Shared.Bot})
 }
 
-// Whois (POST /guss/svc/shared/whois, shared key): {"telegram_id"} -> the
-// business that Telegram user is in, with what Guss needs to talk like it
-// (name, currency, time zone). Linked to several: the newest link.
-// shortcut: no way to pick another business from Telegram yet; add
-// /switch when someone works in two.
+// Whois (POST /guss/svc/shared/whois, shared key): {"telegram_id",
+// "choose"?} -> the business that Telegram user works in, with what Guss needs
+// to talk like it (name, currency, time zone), and every shared business
+// they're linked to ("businesses", for /switch). "choose" (an org id) makes
+// that business the one they work in, only if they're linked there.
+// Without a choice: the newest chosen, else the newest link.
 func (h *Handlers) Whois(w http.ResponseWriter, r *http.Request) {
 	if !h.sharedCaller(r) {
 		writeError(w, http.StatusUnauthorized, "invalid Guss service key")
 		return
 	}
 	var body struct {
-		TelegramID int64 `json:"telegram_id"`
+		TelegramID int64  `json:"telegram_id"`
+		Choose     string `json:"choose"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil || body.TelegramID == 0 {
 		writeError(w, http.StatusBadRequest, `send {"telegram_id": 123}`)
 		return
 	}
-	var org, name, currency, tz string
-	err := h.Pool.QueryRow(r.Context(), `SELECT l.org_id::text, o.name, o.currency, o.time_zone FROM core.guss_links l
-		JOIN core.guss_service s ON s.org_id = l.org_id AND s.shared JOIN core.orgs o ON o.id = l.org_id
-		WHERE l.telegram_id = $1 ORDER BY l.created_at DESC LIMIT 1`, body.TelegramID).Scan(&org, &name, &currency, &tz)
-	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "not linked")
-		return
+	ctx := r.Context()
+	if body.Choose != "" {
+		tag, err := h.Pool.Exec(ctx, `UPDATE core.guss_links l SET chosen_at = now() FROM core.guss_service s
+			WHERE l.telegram_id = $1 AND l.org_id::text = $2 AND s.org_id = l.org_id AND s.shared`, body.TelegramID, body.Choose)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "db error")
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			writeError(w, http.StatusNotFound, "not linked to that business")
+			return
+		}
 	}
+	rows, err := h.Pool.Query(ctx, `SELECT l.org_id::text, o.name, o.currency, o.time_zone FROM core.guss_links l
+		JOIN core.guss_service s ON s.org_id = l.org_id AND s.shared JOIN core.orgs o ON o.id = l.org_id
+		WHERE l.telegram_id = $1 ORDER BY l.chosen_at DESC NULLS LAST, l.created_at DESC`, body.TelegramID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"org_id": org, "name": name, "currency": currency, "time_zone": tz})
+	type business struct {
+		OrgID    string `json:"org_id"`
+		Name     string `json:"name"`
+		Currency string `json:"currency"`
+		TimeZone string `json:"time_zone"`
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (business, error) {
+		var b business
+		return b, row.Scan(&b.OrgID, &b.Name, &b.Currency, &b.TimeZone)
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	if len(list) == 0 {
+		writeError(w, http.StatusNotFound, "not linked")
+		return
+	}
+	cur := list[0]
+	writeJSON(w, http.StatusOK, map[string]any{"org_id": cur.OrgID, "name": cur.Name, "currency": cur.Currency,
+		"time_zone": cur.TimeZone, "businesses": list})
 }
