@@ -16,6 +16,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/acyn-innovation/friday/kernel/internal/access"
 	"github.com/acyn-innovation/friday/kernel/internal/db"
 	"github.com/acyn-innovation/friday/kernel/internal/mail"
 )
@@ -560,12 +561,16 @@ func (h *Handlers) Me(w http.ResponseWriter, r *http.Request) {
 	if h.Pool != nil {
 		h.Pool.QueryRow(r.Context(), `SELECT coalesce(full_name, '') FROM core.users WHERE id::text = $1`, claims.Subject).Scan(&name)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"user_id":   claims.Subject,
 		"org_id":    claims.OrgID,
 		"role":      claims.Role,
 		"email":     claims.Email,
 		"full_name": name,
+		// Who sees what (least privilege): rule -> scope, from the same
+		// rules every app enforces. The web gates nav, tiles and actions
+		// on this instead of a second call to /orgs/me/permissions.
+		"rules": access.All(claims.Role, claims.Perms),
 	})
 }
 
