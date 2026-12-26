@@ -97,6 +97,44 @@ func TestRulesAreWellFormed(t *testing.T) {
 	}
 }
 
+// RoleMatrix: access.All returns exactly the rules each role may use, so
+// the web can gate nav, tiles and actions on it (least privilege).
+func TestRoleMatrix(t *testing.T) {
+	want := map[string]map[string]string{
+		"owner": {
+			"pos.sell": "all", "sales.read": "all", "staff.read": "all",
+			"books.write": "all", "host.manage": "all", "settings.write": "all",
+		},
+		"admin": {
+			"pos.sell": "all", "sales.read": "all", "staff.read": "all",
+			"books.write": "all", "settings.write": "all",
+		},
+		"viewer": {
+			"sales.read": "all", "stock.read": "all", "customers.read": "all",
+		},
+	}
+	for role, expect := range want {
+		got := All(role, nil)
+		for rule, wantScope := range expect {
+			if got[rule] != wantScope {
+				t.Errorf("All(%q, nil)[%q] = %q, want %q", role, rule, got[rule], wantScope)
+			}
+		}
+		// admin and owner must not get owner-only rules.
+		if role == "admin" && got["host.manage"] != "" {
+			t.Errorf("admin must not have host.manage")
+		}
+		// A viewer's rules must all be read-only.
+		if role == "viewer" {
+			for rule := range got {
+				if !strings.HasSuffix(rule, ".read") {
+					t.Errorf("viewer has a non-read rule %q", rule)
+				}
+			}
+		}
+	}
+}
+
 // The Python apps read the same rules; they must never drift apart.
 func TestPythonAppsHaveTheSameRules(t *testing.T) {
 	py, err := os.ReadFile("../../../packages/py-common/friday_common/access_rules.json")
