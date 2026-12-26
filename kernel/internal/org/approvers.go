@@ -82,10 +82,25 @@ type Approver struct {
 	Email  string `json:"email"`
 }
 
+// Delegate is the business's named approver (core.orgs.delegate).
+type Delegate struct {
+	UserID string `json:"user_id"`
+	Name   string `json:"name"`
+	Email  string `json:"email"`
+}
+
+// functionPerms are the jobs a request can route to by function instead of
+// by reporting line: a raise or people matter reaches hr, spend reaches
+// accounting, at the requester's location.
+var functionPerms = []string{"hr", "accounting"}
+
 // Approvers (GET /internal/people/{org_id}/approvers/{user_id}): who a
 // request from user_id goes to. chain: who they report to, then who that
-// person reports to, and so on (nearest first). top: the owners and
-// admins, who decide anything nobody in the chain may. Apps only.
+// person reports to, and so on (nearest first). function: the perm holder
+// at the requester's location, per job (hr for people and raises,
+// accounting for spend). delegate: the business's named approver, a new org
+// setting. top: the owners and admins, who decide anything nobody in the
+// chain, function or delegate may. Apps only.
 func (p *People) Approvers(w http.ResponseWriter, r *http.Request) {
 	if !svcauth.Bearer(r, p.InternalToken) {
 		peopleError(w, http.StatusUnauthorized, "unauthorized")
@@ -137,7 +152,79 @@ func (p *People) Approvers(w http.ResponseWriter, r *http.Request) {
 		peopleError(w, http.StatusInternalServerError, "couldn't load approvers")
 		return
 	}
-	peopleJSON(w, http.StatusOK, map[string]any{"limits": l, "chain": chain, "top": top})
+	// Where the requester works: function holders share one of these locations.
+	locRows, err := p.Pool.Query(r.Context(),
+		`SELECT location_id::text FROM core.membership_locations WHERE org_id::text = $1 AND user_id::text = $2`, orgID, userID)
+	if err != nil {
+		peopleError(w, http.StatusInternalServerError, "couldn't load approvers")
+		return
+	}
+	defer locRows.Close()
+	locIDs := []string{}
+	for locRows.Next() {
+		var loc string
+		if err := locRows.Scan(&loc); err != nil {
+			peopleError(w, http.StatusInternalServerError, "couldn't load approvers")
+			return
+		}
+		locIDs = append(locIDs, loc)
+	}
+	if err := locRows.Err(); err != nil {
+		peopleError(w, http.StatusInternalServerError, "couldn't load approvers")
+		return
+	}
+	function := map[string][]Approver{}
+	if len(locIDs) > 0 {
+		fn, err := p.Pool.Query(r.Context(), `
+			SELECT m.user_id::text, m.role, u.full_name, u.email, m.perms
+			FROM core.memberships m
+			JOIN core.users u ON u.id = m.user_id
+			WHERE m.org_id::text = $1
+			  AND m.user_id::text <> $2
+			  AND m.perms && $3::text[]
+			  AND EXISTS (
+				SELECT 1 FROM core.membership_locations ml
+				WHERE ml.org_id = $1 AND ml.user_id::text = m.user_id
+				  AND ml.location_id::text = ANY($4::text[])
+			  )
+			ORDER BY m.role DESC, m.created_at`, orgID, userID, functionPerms, locIDs)
+		if err != nil {
+			peopleError(w, http.StatusInternalServerError, "couldn't load approvers")
+			return
+		}
+		defer fn.Close()
+		for fn.Next() {
+			var a Approver
+			var perms []string
+			if err := fn.Scan(&a.UserID, &a.Role, &a.Name, &a.Email, &perms); err != nil {
+				peopleError(w, http.StatusInternalServerError, "couldn't load approvers")
+				return
+			}
+			for _, perm := range functionPerms {
+				for _, p := range perms {
+					if p == perm {
+						function[perm] = append(function[perm], a)
+						break
+					}
+				}
+			}
+		}
+		if err := fn.Err(); err != nil {
+			peopleError(w, http.StatusInternalServerError, "couldn't load approvers")
+			return
+		}
+	}
+	// The business's named delegate, never the requester.
+	var delegate *Delegate
+	var del []byte
+	if err := p.Pool.QueryRow(r.Context(),
+		`SELECT delegate FROM core.orgs WHERE id::text = $1`, orgID).Scan(&del); err == nil && len(del) > 0 {
+		var d Delegate
+		if json.Unmarshal(del, &d) == nil && d.UserID != "" && d.UserID != userID {
+			delegate = &d
+		}
+	}
+	peopleJSON(w, http.StatusOK, map[string]any{"limits": l, "chain": chain, "function": function, "delegate": delegate, "top": top})
 }
 
 // Person (GET /internal/people/{org_id}/person?user_id=...|email=...): one
