@@ -63,6 +63,8 @@ class ImportBatch(BaseModel):
     rows: list[ImportRow] = Field(max_length=MAX_ROWS)
     # Rows this batch creates are recorded under it, for undo.
     batch_id: uuid.UUID | None = None
+    # Preview only: run the same checks and counts, then roll back.
+    dry_run: bool = False
 
 
 # (session, principal, coerced values by field name) -> the columns to
@@ -185,6 +187,9 @@ def import_router(targets: list[ImportTarget]) -> APIRouter:
             {
                 "entity": t.entity,
                 "label": t.label,
+                # Capability flag: Friday Host only sends dry_run when set,
+                # so an older app never ignores it and writes.
+                "dry_run": True,
                 "fields": [
                     {"name": f.name, "label": f.label, "kind": f.kind, "required": f.required}
                     for f in t.fields
@@ -282,7 +287,12 @@ def import_router(targets: list[ImportTarget]) -> APIRouter:
                 inserted += 1
             else:
                 updated += 1
-        await session.commit()
+        if batch.dry_run:
+            # Roll the whole preview back: counts and per-row errors are real
+            # (same checks, same writes inside the transaction), nothing stays.
+            await session.rollback()
+        else:
+            await session.commit()
         return ImportResult(inserted=inserted, updated=updated, errors=errors)
 
     @router.delete("/batches/{batch_id}", response_model=UndoResult)

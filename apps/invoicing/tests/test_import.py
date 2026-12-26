@@ -64,3 +64,27 @@ async def test_customer_targets_include_phone(client, as_principal, principal):
     as_principal(replace(principal, role="admin"))
     [target] = (await client.get("/import/targets")).json()
     assert {"name": "phone", "label": "Phone", "kind": "phone", "required": False} in target["fields"]
+    assert target["dry_run"] is True
+
+
+async def test_dry_run_reports_counts_and_writes_nothing(client, as_principal, principal):
+    as_principal(replace(principal, role="admin"))
+    rows = [
+        {"external_id": "C-1", "values": {"name": "Mama Mboga"}},
+        {"external_id": "C-2", "values": {"name": ""}},
+    ]
+    dry = await client.post("/import/customer", json={"source": "old-crm", "rows": rows, "dry_run": True})
+    assert dry.json() == {
+        "inserted": 1,
+        "updated": 0,
+        "errors": [{"external_id": "C-2", "message": "Name is empty"}],
+    }
+    assert (await client.get("/customers")).json() == []
+
+    real = await client.post("/import/customer", json={"source": "old-crm", "rows": rows})
+    assert real.json()["inserted"] == 1
+    again = await client.post(
+        "/import/customer", json={"source": "old-crm", "rows": rows[:1], "dry_run": True}
+    )
+    assert again.json() == {"inserted": 0, "updated": 1, "errors": []}
+    assert [c["name"] for c in (await client.get("/customers")).json()] == ["Mama Mboga"]
