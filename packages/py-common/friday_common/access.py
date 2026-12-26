@@ -16,7 +16,7 @@ owners and admins hold every permission.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import jwt
 from pathlib import Path
@@ -156,21 +156,38 @@ async def people_in(scope: Scope, org_id: str) -> set[str] | None:
 class Approvers:
     """Who a request from one person goes to (kernel
     /internal/people/{org}/approvers/{user}): `chain` up reports_to,
-    nearest first; `top` the owners and admins; `limits` per role, cents."""
+    nearest first; `function` the perm holder at the requester's location
+    per job (hr for people and raises, accounting for spend); `delegate`
+    the business's named approver; `top` the owners and admins; `limits`
+    per role, cents."""
 
     limits: dict[str, int]
     chain: tuple[dict, ...]
     top: tuple[dict, ...]
+    function: dict[str, tuple[dict, ...]] = field(default_factory=dict)
+    delegate: dict | None = None
 
-    def pick(self, amount_cents: int) -> dict | None:
-        """The nearest person up the line who may decide this amount; None
-        when nobody in the line may (it goes to the owners and admins)."""
+    def pick(self, amount_cents: int, perm: str | None = None) -> dict | None:
+        """The nearest person up the line who may decide this amount; else a
+        function holder at the requester's location (hr for people, accounting
+        for spend); else the named delegate; else None (it goes to the owners
+        and admins). Above someone's limit the request escalates; never the
+        requester."""
         for person in self.chain:
             if person.get("role") in ("owner", "admin"):
                 return person
             limit = self.limits.get(person.get("role", ""))
             if limit is not None and amount_cents <= limit:
                 return person
+        if perm and self.function:
+            for person in self.function.get(perm, ()):
+                limit = self.limits.get(person.get("role", ""))
+                if limit is not None and amount_cents <= limit:
+                    return person
+        if self.delegate:
+            limit = self.limits.get(self.delegate.get("role", "member"))
+            if limit is None or amount_cents <= limit:
+                return self.delegate
         return None
 
 
@@ -189,7 +206,9 @@ async def approvers_for(org_id: str, user_id: str) -> Approvers:
             resp.raise_for_status()
             body = resp.json()
         limits = {k: int(v) for k, v in body["limits"].items()}
-        return Approvers(limits=limits, chain=tuple(body["chain"]), top=tuple(body["top"]))
+        function = {k: tuple(v) for k, v in body.get("function", {}).items()}
+        return Approvers(limits=limits, chain=tuple(body["chain"]), top=tuple(body["top"]),
+                         function=function, delegate=body.get("delegate"))
     except (httpx.HTTPError, KeyError, ValueError, TypeError):
         return Approvers(limits=dict(APPROVAL_LIMIT_CENTS), chain=(), top=())
 
